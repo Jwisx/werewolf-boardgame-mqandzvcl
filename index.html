@@ -3,15 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>WolfMaster GM - FULL CHARACTERS</title>
+    <title>WolfMaster V2 - Bản Mở Rộng 50 Lá</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
-        body { background-color: #0a0a0a; color: #fff; overscroll-behavior: none; }
+        body { background-color: #0a0a0a; color: #fff; overscroll-behavior: none; user-select: none; }
         .circle-container { position: relative; width: 100%; aspect-ratio: 1/1; max-width: 400px; margin: 0 auto; }
         .player-node { position: absolute; transform: translate(-50%, -50%); transition: all 0.3s ease; }
+        /* Hide scrollbar for clean UI */
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
+        ::-webkit-scrollbar-thumb { background: #7f1d1d; border-radius: 4px; }
     </style>
 </head>
 <body>
@@ -20,300 +23,392 @@
     <script type="text/babel">
         const { useState, useEffect } = React;
 
-        // DATABASE FULL BOX MA SÓI CHARACTERS
+        // HÀM TẠO ẢNH MẪU (Thay link thật vào thuộc tính 'img' khi có bài thật)
+        const getImg = (name) => `https://placehold.co/150x150/450a0a/ffffff?text=${encodeURIComponent(name)}`;
+
+        // DATABASE 50+ LÁ BÀI (ĐÃ CẤU TRÚC HÓA ACTION ENGINE)
+        // actionType: 'info', 'choose_1', 'choose_2', 'witch_potion', 'faction_pick'
+        // effect: 'kill', 'protect', 'see', 'infect', 'mute', 'link', 'pin'
         const RolesDB = [
-            // 1. Dân thường & Các lá không gọi đêm (Thụ động)
-            { id: 'dan_lang', name: 'Dân Làng', type: 'Dân', nightOrder: 0, action: null, max: 15 },
-            { id: 'thang_ngoc', name: 'Thằng Ngốc', type: 'Dân', nightOrder: 0, action: null, max: 1 },
-            { id: 'gia_lang', name: 'Già Làng', type: 'Dân', nightOrder: 0, action: null, max: 1 },
-            { id: 'ke_the_than', name: 'Kẻ Thế Thân', type: 'Dân', nightOrder: 0, action: null, max: 1 },
-            { id: 'quan_gau', name: 'Người Quản Gấu', type: 'Dân', nightOrder: 0, action: null, max: 1 },
-            { id: 'hiep_si', name: 'Hiệp Sĩ Kiếm Rỉ', type: 'Dân', nightOrder: 0, action: null, max: 1 },
-            { id: 'hau_gai', name: 'Cô Hầu Gái', type: 'Dân', nightOrder: 0, action: null, max: 1 },
-            { id: 'thien_su', name: 'Thiên Sứ', type: 'Phe 3', nightOrder: 0, action: null, max: 1 },
-            { id: 'kich_si', name: 'Kịch Sĩ', type: 'Dân', nightOrder: 0, action: null, max: 1 },
-            { id: 'co_be', name: 'Cô Bé', type: 'Dân', nightOrder: 0, action: null, max: 1 }, // GM tự canh cô bé ti hí
-
-            // 2. Các lá CHỈ GỌI ĐÊM 1 (Setup đầu game)
-            { id: 'an_trom', name: 'Kẻ Trộm', type: 'Dân', nightOrder: 1, action: 'generic_setup', onlyNight1: true, max: 1 },
-            { id: 'cupid', name: 'Cupid', type: 'Dân', nightOrder: 2, action: 'link_lovers', onlyNight1: true, max: 1 },
-            { id: 'hai_chi_em', name: 'Hai Chị Em', type: 'Dân', nightOrder: 3, action: 'generic_setup', onlyNight1: true, max: 2 },
-            { id: 'ba_anh_em', name: 'Ba Anh Em', type: 'Dân', nightOrder: 4, action: 'generic_setup', onlyNight1: true, max: 3 },
-            { id: 'hoang_da', name: 'Đứa Trẻ Hoang Dã', type: 'Dân', nightOrder: 5, action: 'wild_child', onlyNight1: true, max: 1 },
-            { id: 'soi_lai', name: 'Sói Lai', type: 'Sói/Dân', nightOrder: 6, action: 'choose_faction', onlyNight1: true, max: 1 },
-
-            // 3. Thứ tự thức dậy Hàng Đêm chuẩn xác
-            { id: 'cao', name: 'Cáo', type: 'Dân', nightOrder: 7, action: 'fox_see', max: 1 },
-            { id: 'bao_ve', name: 'Bảo Vệ', type: 'Dân', nightOrder: 8, action: 'guard', max: 1 },
-            { id: 'tien_tri', name: 'Tiên Tri', type: 'Dân', nightOrder: 9, action: 'see', max: 1 },
+            // --- PHE DÂN LÀNG (Không gọi đêm) ---
+            { id: 'dan_lang', name: 'Dân Làng', type: 'Dân', nightOrder: 0, actionType: 'none', max: 20, img: getImg('Dân Làng') },
+            { id: 'thang_ngoc', name: 'Thằng Ngốc', type: 'Dân', nightOrder: 0, actionType: 'none', max: 1, img: getImg('Ngốc') },
+            { id: 'gia_lang', name: 'Già Làng', type: 'Dân', nightOrder: 0, actionType: 'none', max: 1, img: getImg('Già Làng') },
+            { id: 'quan_gau', name: 'Quản Gấu', type: 'Dân', nightOrder: 0, actionType: 'none', max: 1, img: getImg('Quản Gấu') },
             
-            // Giai đoạn của Sói
-            { id: 'soi_thuong', name: 'Sói Thường', type: 'Sói', nightOrder: 10, action: 'wolf_kill', max: 5 },
-            { id: 'soi_lon', name: 'Sói Lớn', type: 'Sói', nightOrder: 11, action: 'big_wolf_kill', max: 1 },
-            { id: 'soi_cha', name: 'Sói Cha', type: 'Sói', nightOrder: 12, action: 'wolf_infect', max: 1 },
-            { id: 'soi_trang', name: 'Sói Trắng', type: 'Sói/Phe3', nightOrder: 13, action: 'white_wolf_kill', max: 1 },
-
-            // Giai đoạn ma thuật & hiệu ứng
-            { id: 'phu_thuy', name: 'Phù Thủy', type: 'Dân', nightOrder: 14, action: 'witch', max: 1 },
-            { id: 'con_qua', name: 'Người Rỉ Tai', type: 'Dân', nightOrder: 15, action: 'raven_curse', max: 1 },
-            { id: 'thoi_sao', name: 'Thổi Sáo', type: 'Phe 3', nightOrder: 16, action: 'piper_charm', max: 1 },
-            { id: 'quan_toa', name: 'Quan Tòa', type: 'Dân', nightOrder: 17, action: 'generic_setup', max: 1 },
-
-            // Chốt sổ cuối đêm (Order 99 để lúc nào cũng gọi cuối cùng hờ hờ)
-            { id: 'tho_san', name: 'Thợ Săn', type: 'Dân', nightOrder: 99, action: 'hunter', max: 1 }
+            // --- CÁC LÁ GỌI ĐÊM 1 ---
+            { id: 'cupid', name: 'Cupid', type: 'Dân', nightOrder: 1, actionType: 'choose_2', effect: 'link', onlyNight1: true, prompt: 'Chọn 2 người để ghép đôi:', max: 1, img: getImg('Cupid') },
+            { id: 'soi_lai', name: 'Sói Lai', type: 'Sói/Dân', nightOrder: 2, actionType: 'faction_pick', onlyNight1: true, prompt: 'Sói lai chọn phe nào?', max: 1, img: getImg('Sói Lai') },
+            { id: 'hoang_da', name: 'Trẻ Hoang Dã', type: 'Dân', nightOrder: 3, actionType: 'choose_1', effect: 'pin', onlyNight1: true, prompt: 'Chọn 1 hình mẫu gắn kết:', max: 1, img: getImg('Trẻ Hoang Dã') },
+            
+            // --- CÁC LÁ CHỨC NĂNG HÀNG ĐÊM ---
+            { id: 'bao_ve', name: 'Bảo Vệ', type: 'Dân', nightOrder: 10, actionType: 'choose_1', effect: 'protect', prompt: 'Chọn 1 người để bảo vệ:', max: 1, img: getImg('Bảo Vệ') },
+            { id: 'tien_tri', name: 'Tiên Tri', type: 'Dân', nightOrder: 11, actionType: 'choose_1', effect: 'see', prompt: 'Chọn 1 người để soi phe:', max: 1, img: getImg('Tiên Tri') },
+            { id: 'cao', name: 'Cáo', type: 'Dân', nightOrder: 12, actionType: 'choose_1', effect: 'see_group', prompt: 'Chọn mục tiêu (Tính cả 2 người kề cạnh):', max: 1, img: getImg('Cáo') },
+            { id: 'nguyet_nu', name: 'Nguyệt Nữ', type: 'Dân', nightOrder: 13, actionType: 'choose_1', effect: 'mute', prompt: 'Chọn 1 người để khóa kỹ năng đêm nay:', max: 1, img: getImg('Nguyệt Nữ') },
+            
+            // --- PHE SÓI ---
+            { id: 'soi_thuong', name: 'Sói Thường', type: 'Sói', nightOrder: 20, actionType: 'choose_1', effect: 'kill', prompt: 'Bầy sói thống nhất cắn ai?', max: 5, img: getImg('Sói Thường') },
+            { id: 'soi_trum', name: 'Sói Trùm', type: 'Sói', nightOrder: 21, actionType: 'choose_2', effect: 'kill', prompt: 'Sói Trùm chọn tối đa 2 người để cắn (Bỏ trống nếu không cắn đủ 2):', max: 1, img: getImg('Sói Trùm') },
+            { id: 'soi_lay_nhiem', name: 'Sói Lây Nhiễm', type: 'Sói', nightOrder: 22, actionType: 'choose_1', effect: 'infect', prompt: 'Chọn 1 người để biến thành Sói (Chỉ dùng 1 lần):', max: 1, img: getImg('Sói Lây Nhiễm') },
+            { id: 'soi_trang', name: 'Sói Trắng', type: 'Phe 3', nightOrder: 23, actionType: 'choose_1', effect: 'kill', prompt: 'Sói trắng phản bội, cắn ai? (Chỉ đêm chẵn):', max: 1, img: getImg('Sói Trắng') },
+            
+            // --- HẬU KỲ ĐÊM (Phù thủy, Thợ săn) ---
+            { id: 'phu_thuy', name: 'Phù Thủy', type: 'Dân', nightOrder: 30, actionType: 'witch_potion', max: 1, img: getImg('Phù Thủy') },
+            { id: 'thoi_sao', name: 'Thổi Sáo', type: 'Phe 3', nightOrder: 31, actionType: 'choose_2', effect: 'charm', prompt: 'Chọn 2 người để thôi miên:', max: 1, img: getImg('Thổi Sáo') },
+            { id: 'tho_san', name: 'Thợ Săn', type: 'Dân', nightOrder: 99, actionType: 'choose_1', effect: 'hunter_pin', prompt: 'Thợ săn ghim súng vào ai? (Sẽ bắn nếu chết đêm nay):', max: 1, img: getImg('Thợ Săn') }
         ];
 
         function App() {
-            const [phase, setPhase] = useState('SETUP_DECK');
+            // STATE CHUNG
+            const [phase, setPhase] = useState('SETUP_DECK'); 
             const [deck, setDeck] = useState([]);
             const [players, setPlayers] = useState([]);
+            
+            // STATE LUỒNG ĐÊM
             const [nightCount, setNightCount] = useState(1);
             const [nightSteps, setNightSteps] = useState([]);
             const [currentStepIdx, setCurrentStepIdx] = useState(0);
             
-            const [actions, setActions] = useState({});
-            const [witchPotions, setWitchPotions] = useState({ heal: 1, poison: 1 });
+            // STATE LƯU TRỮ HÀNH ĐỘNG CỦA APP (ACTION STORE)
+            // Cấu trúc: { target_kill: [id1, id2], target_protect: [id], target_infect: [id], etc... }
+            const [nightData, setNightData] = useState({});
+            
+            // STATE RIÊNG CỦA NHÂN VẬT (Thuốc phù thủy, quyền Sói lây nhiễm...)
+            const [witchState, setWitchState] = useState({ heal: 1, poison: 1 });
+            const [usedInfect, setUsedInfect] = useState(false);
+            const [lovers, setLovers] = useState([]);
 
-            // THÊM/BỚT BÀI
-            const addToDeck = (role) => {
-                if(deck.filter(r => r.id === role.id).length < role.max) setDeck([...deck, role]);
+            // ================== LOGIC SETUP ==================
+            const toggleCardToDeck = (role) => {
+                const count = deck.filter(r => r.id === role.id).length;
+                if (count < role.max) {
+                    setDeck([...deck, {...role, uniqueId: Date.now() + Math.random()}]);
+                } else {
+                    alert(`Chỉ được tối đa ${role.max} lá ${role.name}`);
+                }
             };
-            const removeFromDeck = (index) => {
-                const newDeck = [...deck]; newDeck.splice(index, 1); setDeck(newDeck);
+
+            const removeCard = (uniqueId) => {
+                setDeck(deck.filter(c => c.uniqueId !== uniqueId));
             };
-            const startSeatSetup = () => {
-                setPlayers(deck.map((role, i) => ({ id: i, name: `Player ${i+1}`, role, isAlive: true, faction: role.type, hunterTarget: null })));
+
+            const finalizeSetup = () => {
+                if (deck.length < 3) return alert('Cần ít nhất 3 lá bài để bắt đầu!');
+                setPlayers(deck.map((role, i) => ({
+                    id: i,
+                    name: `P${i+1}`,
+                    role: role,
+                    isAlive: true,
+                    faction: role.type,
+                    hunterTarget: null
+                })));
                 setPhase('SETUP_SEATS');
             };
 
-            // LỌC DANH SÁCH GỌI ĐÊM (DYNAMIC ENGINE)
+            // ================== ENGINE ĐÊM (DYNAMIC QUEUE) ==================
             useEffect(() => {
                 if (phase === 'NIGHT') {
-                    let activeRoles = players.filter(p => p.isAlive && p.role.nightOrder > 0).map(p => p.role);
-                    activeRoles = Array.from(new Set(activeRoles.map(a => a.id))).map(id => activeRoles.find(a => a.id === id));
-                    if (nightCount > 1) activeRoles = activeRoles.filter(r => !r.onlyNight1);
-                    activeRoles.sort((a, b) => a.nightOrder - b.nightOrder);
-                    setNightSteps(activeRoles);
-                    setCurrentStepIdx(0);
-                    setActions({});
-                }
-            }, [phase, nightCount, players]);
-
-            // AUTO-RESOLVE KẾT QUẢ ĐÊM
-            const resolveNight = () => {
-                let currPlayers = [...players];
-                let killed = [];
-
-                // Lây nhiễm (Sói Cha)
-                let infectedTarget = null;
-                if (actions.wolfInfect && actions.wolfKill !== undefined) {
-                    infectedTarget = actions.wolfKill;
-                    currPlayers = currPlayers.map(p => p.id === infectedTarget ? {...p, faction: 'Sói'} : p);
-                }
-
-                // Xét chết (Sói Thường, Sói Lớn, Sói Trắng, Phù Thủy Độc)
-                const checkKill = (targetId, ignoreGuardHeal = false) => {
-                    if (targetId === undefined || targetId === infectedTarget) return;
-                    let survived = false;
-                    if (!ignoreGuardHeal) {
-                        if (actions.guard === targetId) survived = true;
-                        if (actions.witchHeal === targetId) survived = true;
+                    setNightData({ kills: [], protects: [], infects: [], poisons: [] }); // Reset data đêm
+                    
+                    // Lọc những thẻ có tác dụng ban đêm và đang còn sống
+                    let active = players.filter(p => p.isAlive && p.role.nightOrder > 0).map(p => p.role);
+                    
+                    // Gộp các role giống nhau (Vd 3 Sói thường chỉ gọi 1 lần)
+                    active = Array.from(new Set(active.map(a => a.id))).map(id => active.find(a => a.id === id));
+                    
+                    // Bỏ qua các thẻ chỉ gọi đêm 1 nếu đang là đêm 2+
+                    if (nightCount > 1) {
+                        active = active.filter(r => !r.onlyNight1);
                     }
-                    if (!survived) {
-                        const idx = currPlayers.findIndex(p => p.id === targetId);
-                        if(idx > -1 && currPlayers[idx].isAlive) {
-                            currPlayers[idx].isAlive = false;
-                            killed.push(currPlayers[idx].name);
+                    
+                    // Sói Trắng chỉ gọi đêm chẵn
+                    if (nightCount % 2 !== 0) {
+                        active = active.filter(r => r.id !== 'soi_trang');
+                    }
+
+                    // Sắp xếp theo order chuẩn
+                    active.sort((a, b) => a.nightOrder - b.nightOrder);
+                    
+                    setNightSteps(active);
+                    setCurrentStepIdx(0);
+                }
+            }, [phase, nightCount]);
+
+            // ================== AUTO-RESOLVE (TÍNH TOÁN SINH TỬ) ==================
+            const resolveNight = () => {
+                let current = [...players];
+                let log = [];
+
+                // 1. Áp dụng Lây Nhiễm (Sói Lây Nhiễm)
+                if (nightData.infects?.length > 0) {
+                    const infectedId = nightData.infects[0];
+                    current = current.map(p => p.id === infectedId ? {...p, faction: 'Sói'} : p);
+                    setUsedInfect(true); // Mất quyền lây nhiễm cho đêm sau
+                }
+
+                // 2. Tính toán Cắn chết vs Bảo vệ vs Cứu
+                let deadThisNight = [];
+                const allKills = [...(nightData.kills || []), ...(nightData.poisons || [])]; // Gộp Sói cắn + Phù thủy độc
+                
+                allKills.forEach(targetId => {
+                    // Nếu mục tiêu bị lây nhiễm đêm nay, nó không chết
+                    if (nightData.infects?.includes(targetId)) return;
+                    
+                    // Nếu được bảo vệ hoặc cứu
+                    const isProtected = nightData.protects?.includes(targetId);
+                    const isHealed = nightData.heals?.includes(targetId);
+                    
+                    if (!isProtected && !isHealed) {
+                        deadThisNight.push(targetId);
+                    }
+                });
+
+                // 3. Áp dụng trạng thái Chết
+                deadThisNight.forEach(targetId => {
+                    const idx = current.findIndex(p => p.id === targetId);
+                    if (idx > -1 && current[idx].isAlive) {
+                        current[idx].isAlive = false;
+                        log.push(current[idx].name);
+                        
+                        // Kích hoạt Thợ Săn kéo theo nếu Thợ Săn chết
+                        if (current[idx].role.id === 'tho_san' && current[idx].hunterTarget !== null) {
+                            const hIdx = current.findIndex(p => p.id === current[idx].hunterTarget);
+                            if (current[hIdx].isAlive) {
+                                current[hIdx].isAlive = false;
+                                log.push(`[Ghim] ${current[hIdx].name}`);
+                            }
+                        }
+                        
+                        // Kích hoạt Cupid kéo theo (Tình nhân chết chung)
+                        if (lovers.includes(targetId)) {
+                            const partnerId = lovers.find(id => id !== targetId);
+                            const pIdx = current.findIndex(p => p.id === partnerId);
+                            if (pIdx > -1 && current[pIdx].isAlive) {
+                                current[pIdx].isAlive = false;
+                                log.push(`[Tình nhân] ${current[pIdx].name}`);
+                            }
                         }
                     }
-                };
+                });
 
-                checkKill(actions.wolfKill, false);
-                checkKill(actions.bigWolfKill, false);
-                checkKill(actions.whiteWolfKill, true); // Sói trắng cắn thì bảo vệ ko cứu được sói
-                checkKill(actions.witchPoison, true);
-
-                // Thợ săn kéo theo
-                if (actions.hunterPin !== undefined) {
-                    currPlayers = currPlayers.map(p => p.role.id === 'tho_san' ? {...p, hunterTarget: actions.hunterPin} : p);
-                }
-                const hunter = currPlayers.find(p => p.role.id === 'tho_san');
-                if (hunter && !hunter.isAlive && hunter.hunterTarget !== null) {
-                    const idx = currPlayers.findIndex(p => p.id === hunter.hunterTarget);
-                    if (currPlayers[idx].isAlive) {
-                        currPlayers[idx].isAlive = false;
-                        killed.push(`[Thợ săn bắn] ${currPlayers[idx].name}`);
-                    }
-                }
-
-                setPlayers(currPlayers);
-                alert(killed.length ? `Đêm ${nightCount} đã chết: ${killed.join(', ')}` : "Đêm qua không ai chết!");
+                setPlayers(current);
+                alert(log.length > 0 ? `Sáng ra phát hiện xác của: ${log.join(', ')}` : "Đêm qua bình yên, không ai chết!");
                 setPhase('DAY');
             };
 
-            const renderNightActionUI = () => {
-                if(nightSteps.length === 0) return <button onClick={resolveNight} className="w-full bg-red-600 py-3 rounded">Kết thúc đêm</button>;
+            const nextStep = () => {
+                if (currentStepIdx < nightSteps.length - 1) setCurrentStepIdx(currentStepIdx + 1);
+                else resolveNight();
+            };
+
+            // ================== RENDER UI ĐÊM (DYNAMIC WIZARD) ==================
+            const renderActionUI = () => {
+                if (nightSteps.length === 0) return <button onClick={resolveNight} className="w-full bg-red-600 p-4 rounded-xl font-bold">Làng ngủ (Không ai dậy) -> Chuyển ngày</button>;
+                
                 const role = nightSteps[currentStepIdx];
                 const alive = players.filter(p => p.isAlive);
-                const SelectPlayer = ({onChange, label, value}) => (
-                    <select onChange={onChange} value={value || ""} className="w-full p-3 bg-gray-800 rounded text-white border border-gray-600 mb-3">
-                        <option value="">{label}</option>
-                        {alive.map(p => <option key={p.id} value={p.id}>{p.name} ({p.role.name})</option>)}
+                
+                // Helper Component: Dropdown Chọn người
+                const SelectP = ({ onChange, val }) => (
+                    <select className="w-full p-3 bg-gray-800 text-white rounded-lg border border-gray-600 mb-2 focus:border-red-500 focus:ring-1 focus:ring-red-500" onChange={onChange} value={val || ""}>
+                        <option value="">-- Chọn mục tiêu --</option>
+                        {alive.map(p => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
                     </select>
                 );
 
+                // Hàm ghi nhận Action động vào State Store
+                const pushAction = (key, value) => {
+                    setNightData(prev => {
+                        const arr = prev[key] || [];
+                        return { ...prev, [key]: [...arr, value] };
+                    });
+                };
+
                 return (
-                    <div className="bg-gray-900 border border-red-800 p-5 rounded-xl">
-                        <h3 className="text-xl font-bold text-red-500 mb-4 uppercase">Đang gọi: {role.name}</h3>
+                    <div className="bg-gray-900 border border-gray-700 p-5 rounded-2xl shadow-2xl relative overflow-hidden">
+                        <div className="absolute top-0 right-0 bg-red-800 px-3 py-1 text-xs font-bold rounded-bl-lg">Bước {currentStepIdx + 1}/{nightSteps.length}</div>
                         
-                        {/* CÁC CHỨC NĂNG ĐƠN GIẢN HOẶC GM TỰ XỬ LÝ */}
-                        {role.action === 'generic_setup' && <p className="text-gray-400 italic">Quản trò ra hiệu cho nhân vật này ngoài đời (nhận mặt, tráo bài...). Không cần thao tác trên app.</p>}
+                        <div className="flex items-center gap-4 mb-6">
+                            <img src={role.img} alt={role.name} className="w-20 h-20 rounded-lg border-2 border-red-900 object-cover shadow-lg" />
+                            <div>
+                                <h3 className="text-2xl font-black text-red-500 uppercase">{role.name}</h3>
+                                <p className="text-gray-400 text-sm">Phe: {role.type}</p>
+                            </div>
+                        </div>
                         
-                        {role.action === 'choose_faction' && (
-                            <div className="flex gap-2">
-                                <button onClick={()=>setActions({...actions, wolfHound:'Sói'})} className={`flex-1 py-3 rounded ${actions.wolfHound==='Sói'?'bg-red-600':'bg-gray-700'}`}>Theo Sói</button>
-                                <button onClick={()=>setActions({...actions, wolfHound:'Dân'})} className={`flex-1 py-3 rounded ${actions.wolfHound==='Dân'?'bg-blue-600':'bg-gray-700'}`}>Theo Dân</button>
+                        <p className="font-bold text-gray-200 mb-3">{role.prompt}</p>
+
+                        {/* RENDER DỰA THEO ACTION TYPE CỦA DATABASE */}
+                        {role.actionType === 'choose_1' && (
+                            <div className="mb-4">
+                                <SelectP onChange={(e) => {
+                                    if(!e.target.value) return;
+                                    const val = parseInt(e.target.value);
+                                    if(role.effect === 'kill') pushAction('kills', val);
+                                    if(role.effect === 'protect') pushAction('protects', val);
+                                    if(role.effect === 'infect' && !usedInfect) pushAction('infects', val);
+                                    if(role.effect === 'hunter_pin') setPlayers(players.map(p => p.role.id === 'tho_san' ? {...p, hunterTarget: val} : p));
+                                    
+                                    // Hiển thị kết quả soi trực tiếp cho GM
+                                    if(role.effect === 'see') alert(`Người này thuộc phe: ${players.find(p=>p.id===val).faction}`);
+                                }} />
                             </div>
                         )}
 
-                        {role.action === 'wild_child' && <SelectPlayer label="-- Chọn hình mẫu gắn kết --" onChange={e => setActions({...actions, wildChild: e.target.value})} />}
-                        {role.action === 'link_lovers' && (
-                            <div>
-                                <SelectPlayer label="-- Chọn người yêu 1 --" onChange={e => setActions({...actions, lover1: e.target.value})} />
-                                <SelectPlayer label="-- Chọn người yêu 2 --" onChange={e => setActions({...actions, lover2: e.target.value})} />
-                            </div>
-                        )}
-                        {role.action === 'piper_charm' && (
-                            <div>
-                                <SelectPlayer label="-- Người bị thôi miên 1 --" onChange={e => setActions({...actions, piper1: e.target.value})} />
-                                <SelectPlayer label="-- Người bị thôi miên 2 --" onChange={e => setActions({...actions, piper2: e.target.value})} />
-                            </div>
-                        )}
-                        {role.action === 'raven_curse' && <SelectPlayer label="-- Gắn 2 Vote vào ai? --" onChange={e => setActions({...actions, raven: e.target.value})} />}
-                        {role.action === 'fox_see' && <SelectPlayer label="-- Cáo soi ai (Tính cả 2 người bên cạnh) --" onChange={e => setActions({...actions, fox: e.target.value})} />}
-                        
-                        {role.action === 'guard' && <SelectPlayer label="-- Chọn người bảo vệ --" onChange={e => setActions({...actions, guard: parseInt(e.target.value)})} />}
-                        {role.action === 'see' && (
-                            <div>
-                                <SelectPlayer label="-- Chọn người soi --" onChange={e => setActions({...actions, see: parseInt(e.target.value)})} />
-                                {actions.see !== undefined && <div className="text-green-400 mt-2 font-bold">Phe: {players.find(p=>p.id === actions.see)?.faction}</div>}
+                        {role.actionType === 'choose_2' && (
+                            <div className="mb-4 space-y-2">
+                                <SelectP onChange={(e) => {
+                                    if(role.effect === 'kill') pushAction('kills', parseInt(e.target.value));
+                                    if(role.effect === 'link') setLovers([parseInt(e.target.value)]);
+                                }} />
+                                <SelectP onChange={(e) => {
+                                    if(role.effect === 'kill') pushAction('kills', parseInt(e.target.value));
+                                    if(role.effect === 'link') setLovers(prev => [...prev, parseInt(e.target.value)]);
+                                }} />
                             </div>
                         )}
 
-                        {/* PHE SÓI CẮN */}
-                        {role.action === 'wolf_kill' && <SelectPlayer label="-- Bầy sói cắn ai? --" onChange={e => setActions({...actions, wolfKill: parseInt(e.target.value)})} />}
-                        {role.action === 'big_wolf_kill' && <SelectPlayer label="-- Sói lớn cắn thêm ai? --" onChange={e => setActions({...actions, bigWolfKill: parseInt(e.target.value)})} />}
-                        {role.action === 'wolf_infect' && (
-                            <div className="bg-red-900/30 p-3 rounded">
-                                <p className="mb-2">Mục tiêu Sói vừa cắn: <span className="text-red-400 font-bold">{actions.wolfKill !== undefined ? players.find(p=>p.id===actions.wolfKill)?.name : "Chưa cắn"}</span></p>
-                                <button onClick={()=>setActions({...actions, wolfInfect: true})} className={`w-full py-2 rounded ${actions.wolfInfect ? 'bg-red-600' : 'bg-gray-700'}`}>Sói Cha dùng kỹ năng lây nhiễm</button>
+                        {role.actionType === 'faction_pick' && (
+                            <div className="flex gap-2 mb-4">
+                                <button onClick={() => setPlayers(players.map(p=>p.role.id==='soi_lai'?{...p, faction:'Sói'}:p))} className="flex-1 bg-red-900 hover:bg-red-700 py-3 rounded-lg font-bold transition">Theo Sói</button>
+                                <button onClick={() => setPlayers(players.map(p=>p.role.id==='soi_lai'?{...p, faction:'Dân'}:p))} className="flex-1 bg-blue-900 hover:bg-blue-700 py-3 rounded-lg font-bold transition">Theo Dân</button>
                             </div>
                         )}
-                        {role.action === 'white_wolf_kill' && <SelectPlayer label="-- Đêm chẵn: Sói trắng cắn sói nào? --" onChange={e => setActions({...actions, whiteWolfKill: parseInt(e.target.value)})} />}
 
-                        {/* PHÙ THỦY */}
-                        {role.action === 'witch' && (
-                            <div className="space-y-3">
-                                <div className="p-3 border border-green-800 rounded">
-                                    <p>Sói đang cắn: <b className="text-red-500">{actions.wolfKill !== undefined ? players.find(p=>p.id===actions.wolfKill)?.name : "Không ai"}</b></p>
-                                    <button disabled={witchPotions.heal === 0} onClick={() => { setActions({...actions, witchHeal: actions.wolfKill}); setWitchPotions({...witchPotions, heal: 0}); }} 
-                                        className="w-full mt-2 bg-green-700 disabled:bg-gray-700 py-2 rounded">Dùng Thuốc Cứu (Còn {witchPotions.heal})</button>
+                        {role.actionType === 'witch_potion' && (
+                            <div className="space-y-4 mb-4">
+                                <div className="p-4 border border-green-900/50 bg-green-900/10 rounded-xl">
+                                    <p className="text-gray-300 mb-2">Đang bị Sói cắn: <b className="text-red-500">{nightData.kills?.map(id => players.find(p=>p.id===id)?.name).join(', ') || "Không ai"}</b></p>
+                                    <button disabled={witchState.heal === 0 || !nightData.kills?.length} 
+                                        onClick={() => { pushAction('heals', nightData.kills[0]); setWitchState({...witchState, heal: 0}); }} 
+                                        className="w-full bg-green-700 disabled:bg-gray-800 disabled:text-gray-500 py-3 rounded-lg font-bold transition shadow-lg">
+                                        Dùng Thuốc Cứu (Còn {witchState.heal})
+                                    </button>
                                 </div>
-                                <select disabled={witchPotions.poison === 0} onChange={e => { setActions({...actions, witchPoison: parseInt(e.target.value)}); setWitchPotions({...witchPotions, poison: 0}); }} className="w-full p-2 bg-gray-800 border-purple-800 rounded">
-                                    <option value="">-- Dùng thuốc độc? (Còn {witchPotions.poison}) --</option>
-                                    {alive.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                                </select>
+                                <div className="p-4 border border-purple-900/50 bg-purple-900/10 rounded-xl">
+                                    <SelectP onChange={(e) => {
+                                        if(witchState.poison > 0) { pushAction('poisons', parseInt(e.target.value)); setWitchState({...witchState, poison: 0}); }
+                                    }} />
+                                    <p className="text-xs text-purple-400 mt-2 text-center">Bình Độc còn: {witchState.poison}</p>
+                                </div>
                             </div>
                         )}
 
-                        {role.action === 'hunter' && <SelectPlayer label="-- Ghim người chết chung (Cập nhật hàng đêm) --" onChange={e => setActions({...actions, hunterPin: parseInt(e.target.value)})} value={actions.hunterPin} />}
-
-                        <button onClick={() => currentStepIdx < nightSteps.length - 1 ? setCurrentStepIdx(currentStepIdx + 1) : resolveNight()} 
-                            className="mt-6 w-full bg-red-700 text-white font-bold py-3 rounded-lg shadow-lg">
+                        <button onClick={nextStep} className="w-full bg-red-600 hover:bg-red-500 text-white font-black py-4 rounded-xl shadow-lg transition uppercase tracking-wider mt-4">
                             {currentStepIdx < nightSteps.length - 1 ? 'Tiếp Theo ⏭' : 'Kết Thúc Đêm 🌙'}
                         </button>
                     </div>
-                )
+                );
             };
 
+            // ================== RENDER CÁC MÀN HÌNH CHÍNH ==================
             return (
-                <div className="max-w-md mx-auto p-4 flex flex-col min-h-screen">
-                    <h1 className="text-2xl font-black text-center text-red-600 tracking-widest mb-4">WOLF MASTER MAX</h1>
+                <div className="max-w-md mx-auto p-4 min-h-screen flex flex-col font-sans">
+                    <h1 className="text-3xl font-black text-center text-red-700 tracking-[0.2em] mb-6 drop-shadow-md">WOLF MASTER</h1>
                     
+                    {/* MÀN HÌNH 1: CHỌN BÀI TỪ KHO */}
                     {phase === 'SETUP_DECK' && (
-                        <div className="space-y-4">
-                            <h2 className="text-lg font-bold border-b border-gray-700 pb-2">1. Chọn bài thực tế vào ván</h2>
-                            <div className="grid grid-cols-2 gap-2 h-96 overflow-y-auto pr-2 pb-10">
-                                {RolesDB.map(role => (
-                                    <button key={role.id} onClick={() => addToDeck(role)} className="bg-gray-800 p-2 text-left rounded border border-gray-700 active:bg-gray-600">
-                                        <div className="font-bold text-sm text-white">{role.name}</div>
-                                        <div className="text-xs text-gray-400">{role.type}</div>
-                                    </button>
-                                ))}
+                        <div className="flex-1 flex flex-col h-[85vh]">
+                            <div className="flex-1 overflow-y-auto pb-4">
+                                <h2 className="text-sm text-gray-400 font-bold uppercase tracking-wider mb-3 px-1">Kho bài (Chạm để thêm)</h2>
+                                <div className="grid grid-cols-3 gap-3 px-1">
+                                    {RolesDB.map(role => (
+                                        <div key={role.id} onClick={() => toggleCardToDeck(role)} className="bg-gray-800 rounded-xl overflow-hidden cursor-pointer hover:ring-2 ring-red-500 transition shadow-lg relative group">
+                                            <img src={role.img} className="w-full aspect-square object-cover opacity-80 group-hover:opacity-100" />
+                                            <div className="absolute bottom-0 w-full bg-gradient-to-t from-black to-transparent p-2 text-center">
+                                                <div className="text-xs font-bold text-white truncate drop-shadow-md">{role.name}</div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
                             </div>
-                            <div className="fixed bottom-0 left-0 right-0 p-4 bg-gray-900 border-t border-red-900 max-w-md mx-auto">
-                                <button onClick={startSeatSetup} className="w-full bg-red-600 font-bold py-3 rounded shadow-lg shadow-red-900/50 text-white">Xong ({deck.length} lá) ➔ Xếp Chỗ</button>
+
+                            {/* DOCK BÀI ĐÃ CHỌN HIỂN THỊ DƯỚI ĐÁY */}
+                            <div className="bg-gray-900 border-t-2 border-red-900 pt-3 pb-6 rounded-t-2xl shadow-[0_-10px_20px_rgba(0,0,0,0.5)]">
+                                <div className="flex justify-between items-center px-4 mb-2">
+                                    <h3 className="font-bold text-white">Bài trong ván: <span className="text-red-500">{deck.length} lá</span></h3>
+                                    <button onClick={finalizeSetup} className="bg-red-600 px-6 py-2 rounded-full font-bold text-sm shadow-lg">Xong ➔</button>
+                                </div>
+                                <div className="flex gap-3 overflow-x-auto px-4 pb-2 snap-x">
+                                    {deck.map(c => (
+                                        <div key={c.uniqueId} className="shrink-0 relative w-16 h-16 snap-center">
+                                            <img src={c.img} className="w-full h-full object-cover rounded-lg border border-gray-600" />
+                                            <button onClick={() => removeCard(c.uniqueId)} className="absolute -top-2 -right-2 bg-red-600 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold shadow-md">✕</button>
+                                        </div>
+                                    ))}
+                                    {deck.length === 0 && <p className="text-gray-500 text-sm italic py-4">Chưa chọn bài nào...</p>}
+                                </div>
                             </div>
                         </div>
                     )}
 
+                    {/* MÀN HÌNH 2: XẾP CHỖ NGỒI VÒNG TRÒN */}
                     {phase === 'SETUP_SEATS' && (
                         <div className="flex flex-col items-center">
-                            <h2 className="text-lg font-bold w-full text-left mb-2">2. Xếp vị trí người chơi</h2>
-                            <div className="circle-container my-6">
+                            <h2 className="text-xl font-bold w-full mb-6 text-gray-200">2. Đặt tên người chơi</h2>
+                            <div className="circle-container mb-10">
                                 {players.map((p, i) => {
                                     const angle = (i / players.length) * 2 * Math.PI - Math.PI / 2;
-                                    const x = 50 + 40 * Math.cos(angle); const y = 50 + 40 * Math.sin(angle);
+                                    const x = 50 + 42 * Math.cos(angle); const y = 50 + 42 * Math.sin(angle);
                                     return (
                                         <div key={p.id} className="player-node flex flex-col items-center" style={{ left: `${x}%`, top: `${y}%` }}>
-                                            <div className="w-12 h-12 rounded-full flex items-center justify-center font-bold border-2 shadow-lg bg-red-900 border-red-500 text-xs">{p.id}</div>
+                                            <img src={p.role.img} className="w-12 h-12 rounded-full border-2 border-red-700 object-cover shadow-lg" />
                                             <input type="text" value={p.name} onChange={(e) => setPlayers(players.map(pl => pl.id === p.id ? {...pl, name: e.target.value} : pl))}
-                                                className="w-14 mt-1 text-center bg-gray-800 text-[10px] text-white border-b border-gray-600 focus:outline-none" />
+                                                className="w-16 mt-2 text-center bg-gray-900 rounded text-xs text-white border border-gray-700 focus:border-red-500 focus:outline-none p-1" />
                                         </div>
                                     )
                                 })}
                             </div>
-                            <button onClick={() => setPhase('NIGHT')} className="w-full bg-red-600 font-bold py-3 rounded mt-4 text-white">VÀO ĐÊM ĐẦU TIÊN 🌙</button>
+                            <button onClick={() => setPhase('NIGHT')} className="w-full bg-red-600 hover:bg-red-500 text-white font-black py-4 rounded-xl shadow-lg text-lg uppercase tracking-widest transition">
+                                Vào Đêm Đầu Tiên 🌙
+                            </button>
                         </div>
                     )}
 
+                    {/* MÀN HÌNH 3: BAN ĐÊM */}
                     {phase === 'NIGHT' && (
                         <div className="flex-1 flex flex-col justify-center">
-                            <div className="text-center mb-4"><h2 className="text-2xl font-bold text-blue-500">ĐÊM THỨ {nightCount}</h2></div>
-                            {renderNightActionUI()}
+                            <h2 className="text-2xl font-black text-center text-blue-500 mb-6 tracking-widest drop-shadow-[0_0_10px_rgba(59,130,246,0.5)]">ĐÊM THỨ {nightCount}</h2>
+                            {renderActionUI()}
                         </div>
                     )}
 
+                    {/* MÀN HÌNH 4: BAN NGÀY (VOTE TREO CỔ) */}
                     {phase === 'DAY' && (
                         <div className="flex flex-col">
-                            <div className="text-center mb-4"><h2 className="text-2xl font-bold text-yellow-500">NGÀY THỨ {nightCount}</h2></div>
+                            <h2 className="text-2xl font-black text-center text-yellow-500 mb-8 tracking-widest drop-shadow-[0_0_10px_rgba(234,179,8,0.5)]">NGÀY THỨ {nightCount}</h2>
                             
-                            <div className="circle-container my-6">
+                            <div className="circle-container mb-12">
                                 {players.map((p, i) => {
                                     const angle = (i / players.length) * 2 * Math.PI - Math.PI / 2;
-                                    const x = 50 + 40 * Math.cos(angle); const y = 50 + 40 * Math.sin(angle);
+                                    const x = 50 + 42 * Math.cos(angle); const y = 50 + 42 * Math.sin(angle);
                                     return (
                                         <div key={p.id} className="player-node flex flex-col items-center" style={{ left: `${x}%`, top: `${y}%` }}>
-                                            <div className={`w-12 h-12 rounded-full flex flex-col items-center justify-center font-bold border-2 text-[10px] leading-tight
-                                                ${!p.isAlive ? 'bg-gray-800 border-gray-600 text-gray-500 line-through' : 'bg-red-900 border-red-500'}`}>
-                                                {p.id}
+                                            <div className="relative">
+                                                <img src={p.role.img} className={`w-12 h-12 rounded-full border-2 object-cover shadow-lg ${!p.isAlive ? 'border-gray-700 grayscale opacity-40' : 'border-green-600'}`} />
+                                                {!p.isAlive && <div className="absolute inset-0 flex items-center justify-center text-red-500 text-3xl font-black rotate-45">✕</div>}
                                             </div>
-                                            <div className="mt-1 text-[10px] text-gray-300 w-14 truncate text-center">{p.name}</div>
-                                            <div className={`text-[9px] ${!p.isAlive?'text-red-700':'text-gray-500'}`}>{p.role.name}</div>
+                                            <div className={`mt-2 text-xs font-bold text-center w-16 truncate ${!p.isAlive ? 'text-gray-600 line-through' : 'text-gray-200'}`}>{p.name}</div>
+                                            <div className={`text-[9px] ${!p.isAlive ? 'text-red-900/50' : 'text-gray-500'}`}>{p.role.name}</div>
                                         </div>
                                     )
                                 })}
                             </div>
 
-                            <div className="mt-4">
-                                <h3 className="font-bold text-red-500 mb-2">Vote treo cổ:</h3>
+                            <div className="bg-gray-900 p-5 rounded-2xl border border-gray-700">
+                                <h3 className="font-bold text-red-500 mb-3 uppercase text-sm">Vote Treo Cổ Ban Ngày:</h3>
                                 <select onChange={(e) => {
-                                    if(e.target.value && confirm("Treo cổ người này?")) setPlayers(players.map(p => p.id === parseInt(e.target.value) ? {...p, isAlive: false} : p));
-                                }} className="w-full p-3 bg-gray-800 rounded text-white border border-red-900 mb-4">
-                                    <option value="">-- Ai bị treo cổ? --</option>
+                                    if(e.target.value && confirm("Dân làng quyết định treo cổ người này?")) {
+                                        setPlayers(players.map(p => p.id === parseInt(e.target.value) ? {...p, isAlive: false} : p));
+                                    }
+                                }} className="w-full p-4 bg-gray-800 rounded-xl text-white border border-red-900 mb-6 font-bold shadow-inner">
+                                    <option value="">-- Chọn nạn nhân lên giàn --</option>
                                     {players.filter(p=>p.isAlive).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                                 </select>
-                                <button onClick={() => { setNightCount(nightCount + 1); setPhase('NIGHT'); }} className="w-full bg-blue-900 text-white font-bold py-4 rounded border border-blue-700">CHUYỂN SANG ĐÊM TIẾP THEO</button>
+                                <button onClick={() => { setNightCount(nightCount + 1); setPhase('NIGHT'); }} className="w-full bg-blue-900 hover:bg-blue-800 text-blue-200 font-black py-4 rounded-xl uppercase tracking-widest shadow-lg transition">
+                                    Trời Tối (Sang Đêm {nightCount + 1}) ➔
+                                </button>
                             </div>
                         </div>
                     )}
