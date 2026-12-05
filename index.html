@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>WolfMaster V10 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
+    <title>WolfMaster V11 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -836,6 +836,63 @@
             }
         };
 
+        // COMPONENT CHỌN MỤC TIÊU DẠNG LƯỚI ẢNH + TÊN (HỖ TRỢ CHỌN 1 HOẶC CHỌN 2)
+        const PlayerPicker = ({ list, selectedIds = [], maxSelect = 1, disabledId = null, onToggle, emptyText = 'Không có mục tiêu hợp lệ.' }) => {
+            if (!list || list.length === 0) {
+                return <p className="text-xs text-gray-500 italic py-2">{emptyText}</p>;
+            }
+            return (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                    {list.map(p => {
+                        const selIdx = selectedIds.indexOf(p.id);
+                        const isSelected = selIdx > -1;
+                        const isDisabled = disabledId === p.id;
+                        return (
+                            <button
+                                key={p.id}
+                                type="button"
+                                disabled={isDisabled}
+                                onClick={() => !isDisabled && onToggle(p.id)}
+                                className={`flex flex-col items-center p-2 rounded-xl border transition-all relative ${
+                                    isDisabled
+                                        ? 'bg-gray-900/50 border-gray-800 opacity-40 cursor-not-allowed'
+                                        : isSelected
+                                            ? 'bg-red-950/70 border-red-400 ring-2 ring-red-500/80 shadow-[0_0_16px_rgba(239,68,68,0.45)] scale-[1.02]'
+                                            : 'bg-gray-800/80 border-gray-700 hover:border-gray-400 hover:bg-gray-800 active:scale-95'
+                                }`}
+                            >
+                                <div className="relative">
+                                    <img
+                                        src={p.role ? p.role.img : CARD_BACK_IMG}
+                                        alt={p.name}
+                                        className={`w-14 h-14 shrink-0 aspect-square rounded-full object-cover border-2 ${
+                                            isSelected ? 'border-yellow-400' : isWolfFaction(p) ? 'border-red-600' : 'border-green-600'
+                                        }`}
+                                    />
+                                    {isSelected && (
+                                        <span className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-red-600 border-2 border-yellow-300 text-white text-xs font-black flex items-center justify-center shadow">
+                                            {maxSelect > 1 ? selIdx + 1 : '✓'}
+                                        </span>
+                                    )}
+                                    {isDisabled && (
+                                        <span className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-gray-800 border border-gray-600 text-xs flex items-center justify-center" title="Không thể chọn">
+                                            🔒
+                                        </span>
+                                    )}
+                                </div>
+                                <div className={`mt-1.5 text-xs font-black truncate max-w-full ${isSelected ? 'text-yellow-200' : 'text-white'}`}>
+                                    {p.name}
+                                </div>
+                                <div className="text-[10px] text-gray-400 truncate max-w-full">
+                                    {p.role ? p.role.name : ''}
+                                </div>
+                            </button>
+                        );
+                    })}
+                </div>
+            );
+        };
+
         function App() {
             const initialSession = useMemo(() => loadSavedSession(), []);
 
@@ -1555,19 +1612,17 @@
                 const isMutedThisNight = !role.isBluff && role.id !== 'nguyet_nu' && aliveHolders.length > 0 &&
                     aliveHolders.every(h => h.id === nightData.mutedId);
 
-                const SelectP = ({ value, onChange, list = alive, placeholder = '-- Chọn mục tiêu --', disabledId = null }) => (
-                    <select
-                        className="w-full p-3 bg-gray-800 text-white rounded-lg border border-gray-600 mb-2 focus:border-red-500 focus:outline-none"
-                        onChange={onChange}
-                        value={value === null || value === undefined ? '' : String(value)}
-                    >
-                        <option value="">{placeholder}</option>
-                        {list.map(p => (
-                            <option key={p.id} value={p.id} disabled={disabledId === p.id}>
-                                {p.name} ({p.role.name}){disabledId === p.id ? ' [Không thể chọn]' : ''}
-                            </option>
-                        ))}
-                    </select>
+                const SelectP = ({ value, onChange, list = alive, disabledId = null }) => (
+                    <PlayerPicker
+                        list={list}
+                        selectedIds={value === null || value === undefined ? [] : [value]}
+                        maxSelect={1}
+                        disabledId={disabledId}
+                        onToggle={(pid) => {
+                            const nextVal = value === pid ? '' : String(pid);
+                            onChange({ target: { value: nextVal } });
+                        }}
+                    />
                 );
 
                 const currentWolfVictims = Array.from(new Set([
@@ -1822,31 +1877,26 @@
                                 )}
 
                                 {role.actionType === 'choose_2' && (() => {
-                                    const val1 = role.effect === 'link' ? (gameState.lovers[0] ?? null) : (nightData.charmIds?.[0] ?? null);
-                                    const val2 = role.effect === 'link' ? (gameState.lovers[1] ?? null) : (nightData.charmIds?.[1] ?? null);
+                                    const selected = role.effect === 'link' ? (gameState.lovers || []) : (nightData.charmIds || []);
+                                    const toggleTwo = (pid) => {
+                                        let next;
+                                        if (selected.includes(pid)) {
+                                            next = selected.filter(id => id !== pid);
+                                        } else if (selected.length < 2) {
+                                            next = [...selected, pid];
+                                        } else {
+                                            next = [selected[1], pid];
+                                        }
+                                        if (role.effect === 'link') setGameState(prev => ({ ...prev, lovers: next }));
+                                        if (role.effect === 'charm') setNightData(prev => ({ ...prev, charmIds: next }));
+                                    };
                                     return (
-                                        <div className="mb-4 space-y-2">
-                                            <SelectP
-                                                placeholder="-- Chọn mục tiêu 1 --"
-                                                value={val1}
+                                        <div className="mb-4">
+                                            <PlayerPicker
                                                 list={validTargets}
-                                                disabledId={val2}
-                                                onChange={(e) => {
-                                                    const val = e.target.value === '' ? null : parseInt(e.target.value, 10);
-                                                    if (role.effect === 'link') setGameState(prev => ({ ...prev, lovers: [val, val2].filter(x => x !== null && x !== undefined) }));
-                                                    if (role.effect === 'charm') setNightData(prev => ({ ...prev, charmIds: [val, val2].filter(x => x !== null && x !== undefined) }));
-                                                }}
-                                            />
-                                            <SelectP
-                                                placeholder="-- Chọn mục tiêu 2 --"
-                                                value={val2}
-                                                list={validTargets}
-                                                disabledId={val1}
-                                                onChange={(e) => {
-                                                    const val = e.target.value === '' ? null : parseInt(e.target.value, 10);
-                                                    if (role.effect === 'link') setGameState(prev => ({ ...prev, lovers: [val1, val].filter(x => x !== null && x !== undefined) }));
-                                                    if (role.effect === 'charm') setNightData(prev => ({ ...prev, charmIds: [val1, val].filter(x => x !== null && x !== undefined) }));
-                                                }}
+                                                selectedIds={selected}
+                                                maxSelect={2}
+                                                onToggle={toggleTwo}
                                             />
                                         </div>
                                     );
@@ -2964,78 +3014,107 @@
                             </div>
 
                             {(hasLivingRole('ki_si') && !gameState.usedKnight) || hasLivingRole('sat_thu') || gameState.pendingAvengerIds.length > 0 || gameState.pendingHunterIds.length > 0 ? (
-                                <div className="bg-gray-900 p-4 rounded-2xl border border-gray-700 space-y-3 mb-4">
-                                    <h3 className="font-bold text-amber-400 uppercase text-xs">Kỹ Năng Ban Ngày</h3>
+                                <div className="bg-gray-900 p-4 rounded-2xl border border-gray-700 space-y-4 mb-4">
+                                    <h3 className="font-bold text-amber-400 uppercase text-xs tracking-wider">⚡ Kỹ Năng Ban Ngày</h3>
 
-                                    {hasLivingRole('ki_si') && !gameState.usedKnight && (
-                                        <div className="p-3 rounded-xl bg-gray-800/80 space-y-2">
-                                            <p className="text-xs font-bold text-blue-300">⚔️ Kị Sĩ chỉ đích danh (đúng Sói ➔ Sói chết, sai ➔ Kị Sĩ chết):</p>
-                                            <div className="flex gap-2">
-                                                <select value={knightTarget} onChange={(e) => setKnightTarget(e.target.value)} className="flex-1 p-2 bg-gray-900 rounded-lg text-xs border border-gray-700">
-                                                    <option value="">-- Chọn mục tiêu --</option>
-                                                    {alivePlayers.filter(p => p.role.id !== 'ki_si').map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                                                </select>
-                                                <button onClick={handleKnightChallenge} disabled={knightTarget === ''} className="px-3 py-2 bg-blue-700 disabled:bg-gray-700 rounded-lg text-xs font-bold">
-                                                    Chỉ định
+                                    {hasLivingRole('ki_si') && !gameState.usedKnight && (() => {
+                                        const knightHolder = alivePlayers.find(p => p.role.id === 'ki_si');
+                                        return (
+                                            <div className="p-3.5 rounded-xl bg-gray-800/80 border border-blue-900/60 space-y-3">
+                                                <div className="flex items-center gap-3">
+                                                    <img src={getImg('ki_si')} alt="Kị Sĩ" className="w-12 h-12 rounded-xl border-2 border-blue-600 object-cover shrink-0" />
+                                                    <div>
+                                                        <div className="text-sm font-black text-blue-300 uppercase">⚔️ Kị Sĩ — <span className="text-white">{knightHolder?.name}</span></div>
+                                                        <p className="text-[11px] text-gray-300">Chỉ đích danh 1 người (đúng Sói ➔ Sói chết, sai ➔ Kị Sĩ chết):</p>
+                                                    </div>
+                                                </div>
+                                                <PlayerPicker
+                                                    list={alivePlayers.filter(p => p.role.id !== 'ki_si')}
+                                                    selectedIds={knightTarget === '' ? [] : [parseInt(knightTarget, 10)]}
+                                                    onToggle={(pid) => setKnightTarget(knightTarget === String(pid) ? '' : String(pid))}
+                                                />
+                                                <button onClick={handleKnightChallenge} disabled={knightTarget === ''} className="w-full py-2.5 bg-blue-700 hover:bg-blue-600 disabled:bg-gray-700 disabled:text-gray-400 rounded-xl text-xs font-black uppercase">
+                                                    Xác nhận Kị Sĩ chỉ định
                                                 </button>
                                             </div>
-                                        </div>
-                                    )}
+                                        );
+                                    })()}
 
-                                    {hasLivingRole('sat_thu') && (
-                                        <div className="p-3 rounded-xl bg-gray-800/80 space-y-2">
-                                            <div className="flex justify-between items-center">
-                                                <p className="text-xs font-bold text-purple-300">🗡️ Sát Thủ: {gameState.assassinPoints}/4 điểm</p>
-                                                <button
-                                                    onClick={() => setGameState(prev => ({ ...prev, assassinPoints: prev.assassinPoints + 1 }))}
-                                                    className="px-2.5 py-1 bg-purple-800 hover:bg-purple-700 rounded-lg text-xs font-bold"
-                                                >
-                                                    +1 điểm (bị vote không chết)
-                                                </button>
-                                            </div>
-                                            {gameState.assassinPoints >= 4 && (
-                                                <div className="flex gap-2">
-                                                    <select value={assassinTarget} onChange={(e) => setAssassinTarget(e.target.value)} className="flex-1 p-2 bg-gray-900 rounded-lg text-xs border border-purple-700">
-                                                        <option value="">-- Đủ 4 điểm: chọn nạn nhân --</option>
-                                                        {alivePlayers.filter(p => p.role.id !== 'sat_thu').map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                                                    </select>
-                                                    <button onClick={handleAssassinKill} disabled={assassinTarget === ''} className="px-3 py-2 bg-purple-700 disabled:bg-gray-700 rounded-lg text-xs font-bold">
-                                                        Giết
+                                    {hasLivingRole('sat_thu') && (() => {
+                                        const assassinHolder = alivePlayers.find(p => p.role.id === 'sat_thu');
+                                        return (
+                                            <div className="p-3.5 rounded-xl bg-gray-800/80 border border-purple-900/60 space-y-3">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-3">
+                                                        <img src={getImg('sat_thu')} alt="Sát Thủ" className="w-12 h-12 rounded-xl border-2 border-purple-600 object-cover shrink-0" />
+                                                        <div>
+                                                            <div className="text-sm font-black text-purple-300 uppercase">🗡️ Sát Thủ — <span className="text-white">{assassinHolder?.name}</span></div>
+                                                            <p className="text-xs text-purple-200 font-bold">{gameState.assassinPoints}/4 điểm</p>
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => setGameState(prev => ({ ...prev, assassinPoints: prev.assassinPoints + 1 }))}
+                                                        className="px-3 py-1.5 bg-purple-800 hover:bg-purple-700 rounded-lg text-xs font-bold shrink-0"
+                                                    >
+                                                        +1 điểm
                                                     </button>
                                                 </div>
-                                            )}
-                                        </div>
-                                    )}
+                                                {gameState.assassinPoints >= 4 && (
+                                                    <div className="space-y-2.5">
+                                                        <PlayerPicker
+                                                            list={alivePlayers.filter(p => p.role.id !== 'sat_thu')}
+                                                            selectedIds={assassinTarget === '' ? [] : [parseInt(assassinTarget, 10)]}
+                                                            onToggle={(pid) => setAssassinTarget(assassinTarget === String(pid) ? '' : String(pid))}
+                                                        />
+                                                        <button onClick={handleAssassinKill} disabled={assassinTarget === ''} className="w-full py-2.5 bg-purple-700 hover:bg-purple-600 disabled:bg-gray-700 rounded-xl text-xs font-black uppercase">
+                                                            🗡️ Xác nhận Sát Thủ ám sát
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
 
-                                    {gameState.pendingHunterIds.length > 0 && (
-                                        <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-700 space-y-2">
-                                            <p className="text-xs font-bold text-amber-300">🔫 Thợ Săn chết (chưa ghim sẵn) — chọn 1 người bắn kéo theo:</p>
-                                            <div className="flex gap-2">
-                                                <select value={hunterDayTarget} onChange={(e) => setHunterDayTarget(e.target.value)} className="flex-1 p-2 bg-gray-900 rounded-lg text-xs border border-amber-700">
-                                                    <option value="">-- Chọn mục tiêu Thợ Săn bắn --</option>
-                                                    {alivePlayers.map(p => <option key={p.id} value={p.id}>{p.name} ({p.role?.name})</option>)}
-                                                </select>
-                                                <button onClick={handleHunterDayShot} disabled={hunterDayTarget === ''} className="px-3 py-2 bg-amber-700 disabled:bg-gray-700 rounded-lg text-xs font-bold">
-                                                    Bắn
+                                    {gameState.pendingHunterIds.length > 0 && (() => {
+                                        const hunterHolder = players.find(p => p.id === gameState.pendingHunterIds[0]);
+                                        return (
+                                            <div className="p-3.5 rounded-xl bg-amber-950/60 border border-amber-600 space-y-3">
+                                                <div className="flex items-center gap-3">
+                                                    <img src={getImg('tho_san')} alt="Thợ Săn" className="w-12 h-12 rounded-xl border-2 border-amber-500 object-cover shrink-0" />
+                                                    <div>
+                                                        <div className="text-sm font-black text-amber-300 uppercase">🔫 Thợ Săn — <span className="text-white">{hunterHolder?.name}</span></div>
+                                                        <p className="text-[11px] text-amber-100">Chết khi chưa ghim súng — chọn 1 người bắn kéo theo:</p>
+                                                    </div>
+                                                </div>
+                                                <PlayerPicker
+                                                    list={alivePlayers}
+                                                    selectedIds={hunterDayTarget === '' ? [] : [parseInt(hunterDayTarget, 10)]}
+                                                    onToggle={(pid) => setHunterDayTarget(hunterDayTarget === String(pid) ? '' : String(pid))}
+                                                />
+                                                <button onClick={handleHunterDayShot} disabled={hunterDayTarget === ''} className="w-full py-2.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 rounded-xl text-xs font-black text-black uppercase">
+                                                    🔫 Xác nhận Thợ Săn bắn
                                                 </button>
                                             </div>
-                                        </div>
-                                    )}
+                                        );
+                                    })()}
 
                                     {gameState.pendingAvengerIds.length > 0 && (
-                                        <div className="p-3 rounded-xl bg-red-950/60 border border-red-700 space-y-2">
-                                            <p className="text-xs font-bold text-red-300">
-                                                ⚡ Kẻ Báo Thù ({activeAvenger?.name}, theo {activeAvenger?.faction}) chết — chọn 1 người phe ngược lại kéo theo:
-                                            </p>
-                                            <div className="flex gap-2">
-                                                <select value={avengerTarget} onChange={(e) => setAvengerTarget(e.target.value)} className="flex-1 p-2 bg-gray-900 rounded-lg text-xs border border-red-700">
-                                                    <option value="">-- Chọn nạn nhân phe ngược lại --</option>
-                                                    {avengerValidTargets.map(p => <option key={p.id} value={p.id}>{p.name} ({p.faction})</option>)}
-                                                </select>
-                                                <button onClick={handleAvengerPull} disabled={avengerTarget === ''} className="px-3 py-2 bg-red-700 disabled:bg-gray-700 rounded-lg text-xs font-bold">
-                                                    Kéo theo
-                                                </button>
+                                        <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-600 space-y-3">
+                                            <div className="flex items-center gap-3">
+                                                <img src={getImg('ke_bao_thu')} alt="Kẻ Báo Thù" className="w-12 h-12 rounded-xl border-2 border-red-500 object-cover shrink-0" />
+                                                <div>
+                                                    <div className="text-sm font-black text-red-300 uppercase">⚡ Kẻ Báo Thù — <span className="text-white">{activeAvenger?.name}</span></div>
+                                                    <p className="text-[11px] text-red-100">Theo phe {activeAvenger?.faction} — chọn 1 người phe ngược lại kéo chết chung:</p>
+                                                </div>
                                             </div>
+                                            <PlayerPicker
+                                                list={avengerValidTargets}
+                                                selectedIds={avengerTarget === '' ? [] : [parseInt(avengerTarget, 10)]}
+                                                onToggle={(pid) => setAvengerTarget(avengerTarget === String(pid) ? '' : String(pid))}
+                                            />
+                                            <button onClick={handleAvengerPull} disabled={avengerTarget === ''} className="w-full py-2.5 bg-red-700 hover:bg-red-600 disabled:bg-gray-700 rounded-xl text-xs font-black uppercase">
+                                                ⚡ Xác nhận kéo chết chung
+                                            </button>
                                         </div>
                                     )}
                                 </div>
