@@ -2,14 +2,15 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>WolfMaster V12 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>WolfMaster V13 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body { background-color: #0a0a0a; color: #fff; overscroll-behavior: none; user-select: none; }
+        .safe-top-wrap { padding-top: max(1rem, calc(env(safe-area-inset-top) + 0.5rem)); padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
         .bg-theme-layer {
             position: fixed;
             inset: 0;
@@ -944,6 +945,7 @@
             const [players, setPlayers] = useState(initialSession?.players || []);
             const [savedNames, setSavedNames] = useState(() => loadSavedNames());
             const [bluffMode, setBluffMode] = useState(initialSession?.bluffMode !== undefined ? initialSession.bluffMode : true);
+            const [layoutMode, setLayoutMode] = useState('auto'); // 'auto' (<=12 circle, >12 grid) | 'circle' | 'grid'
 
             const [groupFilter, setGroupFilter] = useState('all');
             const [searchTerm, setSearchTerm] = useState('');
@@ -2108,6 +2110,32 @@
                 startNextNight();
             };
 
+            const effectiveLayout = layoutMode === 'auto' ? (players.length > 12 ? 'grid' : 'circle') : layoutMode;
+
+            const LayoutToggleBar = () => (
+                <div className="flex items-center justify-between mb-3 px-1">
+                    <span className="text-[11px] font-bold text-white/80 drop-shadow">
+                        Bàn {players.length} người {layoutMode === 'auto' && players.length > 12 ? '(tự động dạng Lưới)' : ''}
+                    </span>
+                    <div className="inline-flex bg-gray-900/90 border border-gray-700 rounded-lg p-0.5 text-[11px] font-bold">
+                        <button
+                            type="button"
+                            onClick={() => setLayoutMode('circle')}
+                            className={`px-2.5 py-1 rounded-md transition ${effectiveLayout === 'circle' ? 'bg-red-600 text-white' : 'text-gray-400 hover:text-white'}`}
+                        >
+                            ⭕ Vòng tròn
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setLayoutMode('grid')}
+                            className={`px-2.5 py-1 rounded-md transition ${effectiveLayout === 'grid' ? 'bg-red-600 text-white' : 'text-gray-400 hover:text-white'}`}
+                        >
+                            ⊞ Lưới
+                        </button>
+                    </div>
+                </div>
+            );
+
             const bgThemeClass =
                 phase === 'NIGHT' ? 'bg-night' :
                 phase === 'DAY' ? (dayStage === 'VOTE' ? 'bg-day-vote' : 'bg-day-discuss') :
@@ -2115,7 +2143,7 @@
 
             // ================== RENDER MÀN HÌNH CHÍNH ==================
             return (
-                <div className="max-w-xl mx-auto p-4 min-h-screen flex flex-col font-sans relative">
+                <div className="max-w-xl mx-auto px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative">
                     <div className={`bg-theme-layer ${bgThemeClass}`} />
                     <div className="flex items-center justify-between mb-3 gap-2">
                         <h1 className="text-xl font-black text-red-500 tracking-[0.12em] drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">WOLF MASTER</h1>
@@ -2564,24 +2592,44 @@
                                 </span>
                             </div>
 
-                            <div className="circle-container mb-6">
-                                {players.map((p, i) => {
-                                    const angle = (i / players.length) * 2 * Math.PI - Math.PI / 2;
-                                    const x = 50 + 40 * Math.cos(angle);
-                                    const y = 50 + 40 * Math.sin(angle);
-                                    return (
-                                        <div key={p.id} className="player-node flex flex-col items-center" style={{ left: `${x}%`, top: `${y}%` }}>
+                            <LayoutToggleBar />
+
+                            {effectiveLayout === 'grid' ? (
+                                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 mb-5 max-h-64 overflow-y-auto pr-1">
+                                    {players.map((p, i) => (
+                                        <div key={p.id} className="flex flex-col items-center p-2 rounded-xl bg-gray-900/90 border border-gray-700 relative">
+                                            <span className="absolute top-1 left-1.5 text-[10px] font-black text-gray-400">#{i + 1}</span>
                                             <img
                                                 src={p.role ? p.role.img : CARD_BACK_IMG}
                                                 alt={p.role ? p.role.name : 'Chưa gán'}
-                                                className={`w-16 h-16 sm:w-20 sm:h-20 shrink-0 aspect-square rounded-full border-2 object-cover shadow-xl ${p.role ? 'border-red-600' : 'border-gray-600 opacity-75'}`}
+                                                className={`w-14 h-14 shrink-0 aspect-square rounded-full border-2 object-cover ${p.role ? 'border-red-600' : 'border-gray-600 opacity-75'}`}
                                             />
-                                            <div className="mt-1.5 text-xs sm:text-sm font-black text-white text-center max-w-[88px] truncate">{p.name}</div>
-                                            <div className="text-[11px] sm:text-xs text-gray-300 text-center max-w-[92px] truncate">{p.role ? p.role.name : 'Chưa gán'}</div>
+                                            <div className="mt-1 text-xs font-black text-white truncate max-w-full">{p.name}</div>
+                                            <div className="text-[10px] text-gray-400 truncate max-w-full">{p.role ? p.role.name : 'Chưa gán'}</div>
                                         </div>
-                                    );
-                                })}
-                            </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="circle-container mb-6">
+                                    {players.map((p, i) => {
+                                        const angle = (i / players.length) * 2 * Math.PI - Math.PI / 2;
+                                        const x = 50 + 40 * Math.cos(angle);
+                                        const y = 50 + 40 * Math.sin(angle);
+                                        const sizeClass = players.length >= 10 ? 'w-14 h-14 sm:w-16 sm:h-16' : 'w-16 h-16 sm:w-20 sm:h-20';
+                                        return (
+                                            <div key={p.id} className="player-node flex flex-col items-center" style={{ left: `${x}%`, top: `${y}%` }}>
+                                                <img
+                                                    src={p.role ? p.role.img : CARD_BACK_IMG}
+                                                    alt={p.role ? p.role.name : 'Chưa gán'}
+                                                    className={`${sizeClass} shrink-0 aspect-square rounded-full border-2 object-cover shadow-xl ${p.role ? 'border-red-600' : 'border-gray-600 opacity-75'}`}
+                                                />
+                                                <div className="mt-1.5 text-xs sm:text-sm font-black text-white text-center max-w-[88px] truncate">{p.name}</div>
+                                                <div className="text-[11px] sm:text-xs text-gray-300 text-center max-w-[92px] truncate">{p.role ? p.role.name : 'Chưa gán'}</div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
 
                             {/* HÀNG NÚT RANDOM / XÓA GÁN / ĐIỀN NHANH DÂN / XÓA TÊN LƯU */}
                             <div className="grid grid-cols-2 gap-2 mb-3">
@@ -2904,7 +2952,140 @@
                                 </div>
                             )}
 
-                            {/* VÒNG TRÒN NGƯỜI CHƠI LỚN — SÁNG VIỀN NGƯỜI ĐẾN LƯỢT VOTE */}
+                            <LayoutToggleBar />
+
+                            {effectiveLayout === 'grid' ? (
+                                <div className="mb-6 space-y-3">
+                                    {/* THANH TRẠNG THÁI ĐÊM QUA / LƯỢT VOTE KHI Ở DẠNG LƯỚI */}
+                                    {dayStage === 'VOTE' ? (
+                                        <div className={`p-3 rounded-2xl border-2 flex items-center justify-between gap-2 shadow-lg ${voteFinished ? 'bg-red-950/85 border-red-500' : 'bg-slate-950/90 border-cyan-400'}`}>
+                                            {currentVoter ? (
+                                                <React.Fragment>
+                                                    <div className="min-w-0">
+                                                        <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                                                            ✋ Lượt vote ({ballots.length + 1}/{eligibleVoters.length})
+                                                        </div>
+                                                        <div className="text-lg font-black text-white truncate">{currentVoter.name}</div>
+                                                    </div>
+                                                    <div className="flex gap-1.5 shrink-0">
+                                                        <button
+                                                            onClick={() => castBallot(null)}
+                                                            className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-500 text-xs font-bold text-gray-100"
+                                                        >
+                                                            ⏭ Phiếu trắng
+                                                        </button>
+                                                        <button
+                                                            onClick={undoLastBallot}
+                                                            disabled={ballots.length === 0}
+                                                            className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-35 border border-gray-500 text-xs font-bold text-amber-300"
+                                                        >
+                                                            ↩ Quay lại
+                                                        </button>
+                                                    </div>
+                                                </React.Fragment>
+                                            ) : (
+                                                <div className="w-full text-center text-sm font-black text-white">
+                                                    ⚖️ Kết quả Vote: {voteSummary.winner ? `${voteSummary.winner.name} (${voteSummary.maxVotes} phiếu)` : voteSummary.isTie ? 'Hòa phiếu' : 'Phiếu trắng'}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : morningReport && (
+                                        <div className={`p-3 rounded-2xl border flex items-center justify-center gap-2 text-sm font-black shadow-lg ${
+                                            morningReport.deadNames.length > 0
+                                                ? 'bg-red-950/85 border-red-500/70 text-red-200'
+                                                : 'bg-slate-950/85 border-emerald-500/60 text-emerald-300'
+                                        }`}>
+                                            <span>{morningReport.deadNames.length > 0 ? '💀' : '🌅'}</span>
+                                            <span>
+                                                {morningReport.deadNames.length > 0
+                                                    ? `Đêm qua phát hiện xác: ${morningReport.deadNames.join(', ')}`
+                                                    : 'Đêm qua bình yên, không ai chết!'}
+                                            </span>
+                                            {morningReport.bearGrowl && (
+                                                <span className="px-2 py-0.5 rounded-full bg-amber-900 text-amber-200 text-xs">🐻 Gầm!</span>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* LƯỚI THẺ NGƯỜI CHƠI ĐÁNH SỐ GHẾ #1..#N (KHÔNG BAO GIỜ DÍU DÍT KHI CHƠI ĐÔNG) */}
+                                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                                        {players.map((p, i) => {
+                                            const isLover = gameState.lovers.includes(p.id);
+                                            const isRaven = gameState.ravenTargetId === p.id;
+                                            const isMutedDay = gameState.mutedDayTargetId === p.id;
+                                            const isCharmed = gameState.charmedIds.includes(p.id);
+                                            const votes = voteCounts[p.id] || 0;
+                                            const isCurrentVoter = currentVoter && currentVoter.id === p.id;
+                                            const hasAlreadyVoted = dayStage === 'VOTE' && ballots.some(b => b.voterId === p.id);
+                                            const canBeVoted = dayStage === 'VOTE' && !!currentVoter && p.isAlive && !isCurrentVoter;
+                                            const isTopVoted = dayStage === 'VOTE' && votes > 0 && votes === voteSummary.maxVotes;
+
+                                            return (
+                                                <div
+                                                    key={p.id}
+                                                    onClick={() => canBeVoted && castBallot(p.id)}
+                                                    className={`flex flex-col items-center p-2.5 rounded-2xl border backdrop-blur-sm transition-all relative ${
+                                                        !p.isAlive
+                                                            ? 'bg-slate-950/55 border-gray-800 opacity-55'
+                                                            : isCurrentVoter
+                                                                ? 'bg-cyan-950/90 border-cyan-300 ring-2 ring-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.65)] cursor-not-allowed'
+                                                                : isTopVoted
+                                                                    ? 'bg-red-950/85 border-yellow-400 ring-2 ring-red-500 cursor-pointer'
+                                                                    : 'bg-slate-950/80 border-white/15 hover:border-white/40'
+                                                    } ${canBeVoted ? 'cursor-pointer active:scale-95' : ''}`}
+                                                >
+                                                    <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{i + 1}</span>
+
+                                                    {isCurrentVoter && (
+                                                        <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-cyan-400 text-black text-[9px] font-black shadow">
+                                                            ✋ LƯỢT VOTE
+                                                        </span>
+                                                    )}
+
+                                                    <div className="relative mt-1">
+                                                        <img
+                                                            src={p.role ? p.role.img : CARD_BACK_IMG}
+                                                            alt={p.role ? p.role.name : ''}
+                                                            className={`w-14 h-14 shrink-0 aspect-square rounded-full border-2 object-cover ${
+                                                                !p.isAlive ? 'border-gray-700 grayscale opacity-45' :
+                                                                isCurrentVoter ? 'border-cyan-300' :
+                                                                isWolfFaction(p) ? 'border-red-500' : 'border-green-500'
+                                                            }`}
+                                                        />
+                                                        {!p.isAlive && <div className="absolute inset-0 flex items-center justify-center text-red-500 text-2xl font-black">✕</div>}
+                                                        {dayStage === 'VOTE' && p.isAlive && votes > 0 && (
+                                                            <div className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow">
+                                                                🗳️ {votes}
+                                                            </div>
+                                                        )}
+                                                        {hasAlreadyVoted && p.isAlive && (
+                                                            <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-600 border border-white text-white text-[10px] font-black flex items-center justify-center">
+                                                                ✓
+                                                            </div>
+                                                        )}
+                                                    </div>
+
+                                                    <div className="absolute top-1.5 right-1.5 flex gap-0.5 text-[10px]">
+                                                        {isLover && <span title="Cặp đôi Cupid">💘</span>}
+                                                        {isRaven && <span title="Quạ +2 phiếu">🐦</span>}
+                                                        {isMutedDay && <span title="Dược Sĩ cấm nói/vote">🤐</span>}
+                                                        {isCharmed && <span title="Thổi Sáo thôi miên">🪈</span>}
+                                                        {p.skillStripped && <span title="Bị Sói Lửa xóa kỹ năng">🔥</span>}
+                                                        {!p.canVote && <span title="Mất quyền vote">🚫</span>}
+                                                    </div>
+
+                                                    <div className={`mt-1.5 text-xs font-black text-center truncate max-w-full ${!p.isAlive ? 'text-gray-400 line-through' : isCurrentVoter ? 'text-cyan-300' : 'text-white'}`}>
+                                                        {p.name}
+                                                    </div>
+                                                    <div className={`text-[10px] font-medium truncate max-w-full ${!p.isAlive ? 'text-red-400/70' : 'text-gray-300'}`}>
+                                                        {p.role ? p.role.name : 'Chưa gán'}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            ) : (
                             <div className="circle-container mb-8">
                                 {/* TÂM VÒNG TRÒN: HIỆN LƯỢT VOTE KHI ĐANG VOTE, HOẶC KẾT QUẢ ĐÊM KHI THẢO LUẬN */}
                                 {dayStage === 'VOTE' ? (
@@ -3018,7 +3199,7 @@
                                                 <img
                                                     src={p.role ? p.role.img : CARD_BACK_IMG}
                                                     alt={p.role ? p.role.name : ''}
-                                                    className={`w-16 h-16 sm:w-20 sm:h-20 shrink-0 aspect-square rounded-full border-2 object-cover shadow-xl transition-all ${
+                                                    className={`${players.length >= 10 ? 'w-14 h-14 sm:w-16 sm:h-16' : 'w-16 h-16 sm:w-20 sm:h-20'} shrink-0 aspect-square rounded-full border-2 object-cover shadow-xl transition-all ${
                                                         !p.isAlive ? 'border-gray-700 grayscale opacity-40' :
                                                         isCurrentVoter ? 'border-cyan-300 ring-4 ring-cyan-400 shadow-[0_0_26px_rgba(34,211,238,0.9)] scale-105' :
                                                         isTopVoted ? 'border-yellow-400 ring-4 ring-red-600/80' :
@@ -3063,6 +3244,8 @@
                                     );
                                 })}
                             </div>
+
+                            )}
 
                             {(hasLivingRole('ki_si') && !gameState.usedKnight) || hasLivingRole('sat_thu') || gameState.pendingAvengerIds.length > 0 || gameState.pendingHunterIds.length > 0 ? (
                                 <div className="bg-gray-900 p-4 rounded-2xl border border-gray-700 space-y-4 mb-4">
