@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>WolfMaster V7 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
+    <title>WolfMaster V8 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -14,6 +14,8 @@
         .player-node { position: absolute; transform: translate(-50%, -50%); transition: all 0.25s ease; }
         ::-webkit-scrollbar { width: 4px; height: 4px; }
         ::-webkit-scrollbar-thumb { background: #7f1d1d; border-radius: 4px; }
+        @keyframes shrinkBar5s { from { width: 100%; } to { width: 0%; } }
+        .animate-shrink-5s { animation: shrinkBar5s 5s linear forwards; }
     </style>
 </head>
 <body>
@@ -864,6 +866,8 @@
             // Giai đoạn ban ngày: DISCUSS (Thảo luận) -> VOTE (Chạm trên vòng tròn cộng phiếu)
             const [dayStage, setDayStage] = useState(initialSession?.dayStage || 'DISCUSS');
             const [voteCounts, setVoteCounts] = useState(initialSession?.voteCounts || {});
+            const [morningReport, setMorningReport] = useState(initialSession?.morningReport || null);
+            const [nightPopup, setNightPopup] = useState(null);
 
             // State thao tác ban ngày
             const [lynchTarget, setLynchTarget] = useState('');
@@ -906,11 +910,19 @@
                         discussLeft,
                         voteLeft,
                         dayStage,
-                        voteCounts
+                        voteCounts,
+                        morningReport
                     };
                     localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(payload));
                 } catch {}
-            }, [phase, deck, players, nightCount, nightSteps, currentStepIdx, nightData, gameState, winResult, logs, bluffMode, lynchDoneCount, maxLynchToday, discussLeft, voteLeft, dayStage, voteCounts]);
+            }, [phase, deck, players, nightCount, nightSteps, currentStepIdx, nightData, gameState, winResult, logs, bluffMode, lynchDoneCount, maxLynchToday, discussLeft, voteLeft, dayStage, voteCounts, morningReport]);
+
+            // Tự tắt popup thông báo kết quả đêm sau đúng 5 giây
+            useEffect(() => {
+                if (!nightPopup) return;
+                const tid = setTimeout(() => setNightPopup(null), 5000);
+                return () => clearTimeout(tid);
+            }, [nightPopup]);
 
             // Lưu cấu hình thời gian vào localStorage
             const updateTimerConfig = (patch, syncInputs = false) => {
@@ -1260,12 +1272,14 @@
                     return;
                 }
 
-                let summary = res.deadNames.length > 0
-                    ? `Sáng ngày ${nightCount}: phát hiện xác của ${res.deadNames.join(', ')}.`
-                    : `Sáng ngày ${nightCount}: Đêm qua bình yên, không ai chết!`;
-                if (res.bearGrowl) summary += ' 🐻 GẦM (có Sói ngồi cạnh Quản Gấu)!';
-
-                setBanner({ type: 'info', text: summary });
+                const report = {
+                    nightCount,
+                    deadNames: res.deadNames,
+                    bearGrowl: res.bearGrowl
+                };
+                setMorningReport(report);
+                setNightPopup(report);
+                setBanner(null);
                 setLynchTarget('');
                 setLynchDoneCount(0);
                 setMaxLynchToday(1);
@@ -1991,6 +2005,58 @@
                         </div>
                     </div>
 
+                    {/* POPUP THÔNG BÁO KẾT QUẢ ĐÊM GIỮA MÀN HÌNH (TỰ TẮT SAU 5 GIÂY) */}
+                    {nightPopup && (
+                        <div
+                            onClick={() => setNightPopup(null)}
+                            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
+                        >
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                className={`w-full max-w-sm rounded-3xl border-2 p-6 text-center shadow-[0_0_50px_rgba(0,0,0,0.9)] relative overflow-hidden ${
+                                    nightPopup.deadNames.length > 0
+                                        ? 'bg-gradient-to-b from-red-950 via-gray-950 to-black border-red-500'
+                                        : 'bg-gradient-to-b from-emerald-950 via-gray-950 to-black border-emerald-500'
+                                }`}
+                            >
+                                <div className="text-5xl mb-3">
+                                    {nightPopup.deadNames.length > 0 ? '💀' : '🌅'}
+                                </div>
+                                <div className="text-xs font-black uppercase tracking-[0.2em] text-gray-400 mb-1">
+                                    Sáng Ngày Thứ {nightPopup.nightCount}
+                                </div>
+                                {nightPopup.deadNames.length > 0 ? (
+                                    <div>
+                                        <p className="text-sm text-red-300 font-semibold mb-1.5">Đêm qua phát hiện xác của:</p>
+                                        <div className="text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_10px_rgba(239,68,68,0.6)] leading-snug">
+                                            {nightPopup.deadNames.join(' • ')}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="text-2xl font-black text-emerald-300 leading-snug">
+                                        Đêm qua bình yên,<br />không ai bị giết!
+                                    </div>
+                                )}
+
+                                {nightPopup.bearGrowl && (
+                                    <div className="mt-3 px-3 py-1.5 rounded-xl bg-amber-950/80 border border-amber-500 text-amber-200 text-xs font-black">
+                                        🐻 GẦM!! Có Sói ngồi cạnh Quản Gấu!
+                                    </div>
+                                )}
+
+                                <div className="mt-5 w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                                    <div className={`h-full animate-shrink-5s ${nightPopup.deadNames.length > 0 ? 'bg-red-500' : 'bg-emerald-400'}`} />
+                                </div>
+                                <button
+                                    onClick={() => setNightPopup(null)}
+                                    className="mt-3 text-[11px] text-gray-400 hover:text-white"
+                                >
+                                    Tự đóng sau 5s • Chạm để đóng ngay
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                     {/* MODAL QUẢN LÝ BÀN TRỰC TIẾP GIỮA VÁN */}
                     {showTableManager && (
                         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-3">
@@ -2661,6 +2727,35 @@
 
                             {/* VÒNG TRÒN NGƯỜI CHƠI LỚN — CHẠM TRỰC TIẾP ĐỂ VOTE */}
                             <div className="circle-container mb-8">
+                                {/* KHUNG THÔNG BÁO KẾT QUẢ ĐÊM Ở CHÍNH GIỮA VÒNG TRÒN (KHÔNG CHE NGƯỜI CHƠI) */}
+                                {morningReport && (
+                                    <div
+                                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[42%] aspect-square rounded-full flex flex-col items-center justify-center text-center px-3 pointer-events-none select-none shadow-[0_0_30px_rgba(0,0,0,0.7)] border"
+                                        style={{
+                                            background: morningReport.deadNames.length > 0
+                                                ? 'radial-gradient(circle, rgba(127,29,29,0.55) 0%, rgba(17,24,39,0.88) 75%)'
+                                                : 'radial-gradient(circle, rgba(6,78,59,0.45) 0%, rgba(17,24,39,0.88) 75%)',
+                                            borderColor: morningReport.deadNames.length > 0 ? 'rgba(239,68,68,0.55)' : 'rgba(16,185,129,0.45)'
+                                        }}
+                                    >
+                                        <span className="text-lg sm:text-2xl mb-0.5">
+                                            {morningReport.deadNames.length > 0 ? '💀' : '🌅'}
+                                        </span>
+                                        <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-gray-300">
+                                            {morningReport.deadNames.length > 0 ? 'Phát hiện xác' : 'Đêm qua'}
+                                        </span>
+                                        <div className={`text-sm sm:text-lg font-black leading-tight mt-0.5 line-clamp-2 break-words max-w-full ${
+                                            morningReport.deadNames.length > 0 ? 'text-red-300' : 'text-emerald-300'
+                                        }`}>
+                                            {morningReport.deadNames.length > 0 ? morningReport.deadNames.join(', ') : 'Bình yên'}
+                                        </div>
+                                        {morningReport.bearGrowl && (
+                                            <span className="mt-1 text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-full bg-amber-900/80 text-amber-200 font-bold">
+                                                🐻 Gầm!
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
                                 {players.map((p, i) => {
                                     const angle = (i / players.length) * 2 * Math.PI - Math.PI / 2;
                                     const x = 50 + 40 * Math.cos(angle);
@@ -2875,12 +2970,6 @@
                                 </div>
                             ) : null}
 
-                            <button
-                                onClick={startNextNight}
-                                className="w-full bg-blue-900 hover:bg-blue-800 text-blue-100 font-black py-4 rounded-xl uppercase tracking-widest shadow-lg transition"
-                            >
-                                Trời Tối (Sang Đêm {nightCount + 1}) ➔
-                            </button>
                         </div>
                     )}
 
