@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>WolfMaster V8 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
+    <title>WolfMaster V9 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -69,8 +69,21 @@
             };
         };
 
+        const getEligibleVoters = (players, mutedDayTargetId) =>
+            players.filter(p => p.isAlive && p.canVote !== false && p.id !== mutedDayTargetId);
+
         const getEligibleVoterCount = (players, mutedDayTargetId) =>
-            players.filter(p => p.isAlive && p.canVote !== false && p.id !== mutedDayTargetId).length;
+            getEligibleVoters(players, mutedDayTargetId).length;
+
+        const tallyBallots = (ballots, ravenTargetId) => {
+            const counts = createInitialVotes(ravenTargetId);
+            (ballots || []).forEach(b => {
+                if (b && b.targetId !== null && b.targetId !== undefined) {
+                    counts[b.targetId] = (counts[b.targetId] || 0) + 1;
+                }
+            });
+            return counts;
+        };
 
         const getPlayerVoteMin = (playerId, ravenTargetId) =>
             playerId === ravenTargetId ? 2 : 0;
@@ -863,9 +876,9 @@
             );
             const [voteRunning, setVoteRunning] = useState(false);
 
-            // Giai đoạn ban ngày: DISCUSS (Thảo luận) -> VOTE (Chạm trên vòng tròn cộng phiếu)
+            // Giai đoạn ban ngày: DISCUSS (Thảo luận) -> VOTE (Hỏi vote lần lượt từng người)
             const [dayStage, setDayStage] = useState(initialSession?.dayStage || 'DISCUSS');
-            const [voteCounts, setVoteCounts] = useState(initialSession?.voteCounts || {});
+            const [ballots, setBallots] = useState(initialSession?.ballots || []);
             const [morningReport, setMorningReport] = useState(initialSession?.morningReport || null);
             const [nightPopup, setNightPopup] = useState(null);
 
@@ -910,12 +923,12 @@
                         discussLeft,
                         voteLeft,
                         dayStage,
-                        voteCounts,
+                        ballots,
                         morningReport
                     };
                     localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(payload));
                 } catch {}
-            }, [phase, deck, players, nightCount, nightSteps, currentStepIdx, nightData, gameState, winResult, logs, bluffMode, lynchDoneCount, maxLynchToday, discussLeft, voteLeft, dayStage, voteCounts, morningReport]);
+            }, [phase, deck, players, nightCount, nightSteps, currentStepIdx, nightData, gameState, winResult, logs, bluffMode, lynchDoneCount, maxLynchToday, discussLeft, voteLeft, dayStage, ballots, morningReport]);
 
             // Tự tắt popup thông báo kết quả đêm sau đúng 5 giây
             useEffect(() => {
@@ -1285,7 +1298,7 @@
                 setMaxLynchToday(1);
                 setMaidTakeover(false);
                 setDayStage('DISCUSS');
-                setVoteCounts(createInitialVotes(res.nextState.ravenTargetId));
+                setBallots([]);
                 resetDayTimers();
                 setPhase('DAY');
             };
@@ -1351,7 +1364,7 @@
                     const msg = `🤡 ${target.name} lật bài Thằng Ngốc — thoát treo cổ nhưng từ hôm sau bị tước quyền vote!`;
                     setLynchDoneCount(nextLynchDone);
                     setLynchTarget('');
-                    setVoteCounts({});
+                    setBallots([]);
                     setVoteRunning(false);
                     finalizeDayAction(nextP, nextGS, [msg], { warn: true, autoNight: shouldAutoNight });
                     return;
@@ -1393,7 +1406,7 @@
                 const allLogs = [...(maidLog ? [maidLog] : []), ...res.logs];
                 setLynchDoneCount(nextLynchDone);
                 setLynchTarget('');
-                setVoteCounts({});
+                setBallots([]);
                 setVoteRunning(false);
                 setMaidTakeover(false);
                 finalizeDayAction(res.players, nextGS, allLogs, { angelWon: res.angelWon, autoNight: shouldAutoNight });
@@ -1958,27 +1971,37 @@
                 ? alivePlayers.filter(p => activeAvenger.faction === 'Sói' ? !isWolfFaction(p) : isWolfFaction(p))
                 : [];
 
+            const eligibleVoters = useMemo(() => getEligibleVoters(players, gameState.mutedDayTargetId), [players, gameState.mutedDayTargetId]);
+            const voteCounts = useMemo(() => tallyBallots(ballots, gameState.ravenTargetId), [ballots, gameState.ravenTargetId]);
             const voteSummary = useMemo(() => computeVoteLeader(players, voteCounts), [players, voteCounts]);
-            const eligibleVotersCount = useMemo(() => getEligibleVoterCount(players, gameState.mutedDayTargetId), [players, gameState.mutedDayTargetId]);
-            const castVotesUsed = useMemo(() => getCastVotesUsed(players, voteCounts, gameState.ravenTargetId), [players, voteCounts, gameState.ravenTargetId]);
 
-            const addVoteForPlayer = (playerId) => {
-                if (dayStage !== 'VOTE' || voteLeft <= 0 || lynchDoneCount >= maxLynchToday) return;
-                if (!canAddVoteToPlayer(players, voteCounts, playerId, gameState)) return;
-                setVoteCounts(prev => ({ ...prev, [playerId]: (prev[playerId] || 0) + 1 }));
+            const allVoted = eligibleVoters.length > 0 && ballots.length >= eligibleVoters.length;
+            const voteFinished = dayStage === 'VOTE' && (voteLeft <= 0 || allVoted);
+            const currentVoter = (dayStage === 'VOTE' && !voteFinished && lynchDoneCount < maxLynchToday)
+                ? (eligibleVoters[ballots.length] || null)
+                : null;
+
+            const castBallot = (targetId) => {
+                if (!currentVoter) return;
+                if (targetId !== null && targetId === currentVoter.id) return; // Không thể tự vote chính mình!
+                const nextBallots = [...ballots, { voterId: currentVoter.id, targetId }];
+                setBallots(nextBallots);
+                if (nextBallots.length >= eligibleVoters.length) {
+                    setVoteRunning(false);
+                }
             };
 
-            const subVoteForPlayer = (e, playerId) => {
-                e.stopPropagation();
-                if (voteLeft <= 0) return;
-                const minV = getPlayerVoteMin(playerId, gameState.ravenTargetId);
-                setVoteCounts(prev => {
-                    const nextVal = Math.max(minV, (prev[playerId] || 0) - 1);
-                    const next = { ...prev };
-                    if (nextVal === 0) delete next[playerId];
-                    else next[playerId] = nextVal;
-                    return next;
-                });
+            const undoLastBallot = () => {
+                if (ballots.length === 0) return;
+                setBallots(prev => prev.slice(0, -1));
+            };
+
+            const skipAllVotesToNight = () => {
+                setVoteRunning(false);
+                setDiscussRunning(false);
+                setBallots([]);
+                appendLogs([`🏳️ Ngày ${nightCount}: Cả làng thống nhất bỏ phiếu trắng — chuyển thẳng sang Đêm ${nightCount + 1}.`]);
+                startNextNight();
             };
 
             // ================== RENDER MÀN HÌNH CHÍNH ==================
@@ -2585,20 +2608,30 @@
                                 </div>
                             )}
 
-                            {/* GIAI ĐOẠN 2: ĐỒNG HỒ VOTE — HẾT GIỜ KHÓA NGAY & ĐỔI THÀNH NÚT TREO CỔ / QUA ĐÊM */}
+                            {/* GIAI ĐOẠN 2: VOTE LẦN LƯỢT TỪNG NGƯỜI */}
                             {dayStage === 'VOTE' && (
-                                voteLeft === 0 ? (
+                                voteFinished ? (
                                     <div className="p-4 rounded-2xl border-2 border-red-500 bg-red-950/60 mb-6 space-y-3 shadow-xl">
-                                        <div className="flex items-center justify-between">
-                                            <div className="flex items-center gap-2">
-                                                <span className="text-sm font-black uppercase text-red-300">🔒 Hết giờ Vote — Chốt kết quả</span>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-sm font-black uppercase text-red-300">
+                                                {allVoted ? '✅ Đã hỏi xong cả làng — Chốt kết quả' : '🔒 Hết giờ Vote — Chốt kết quả'}
+                                            </span>
+                                            <div className="flex gap-1.5">
+                                                {allVoted && ballots.length > 0 && voteLeft > 0 && (
+                                                    <button
+                                                        onClick={undoLastBallot}
+                                                        className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-bold text-amber-300"
+                                                    >
+                                                        ↩ Sửa lượt cuối
+                                                    </button>
+                                                )}
+                                                <button
+                                                    onClick={() => { setVoteRunning(false); setBallots([]); setVoteLeft(timerConfig.voteSec); }}
+                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-bold text-gray-300"
+                                                >
+                                                    ↺ Vote lại
+                                                </button>
                                             </div>
-                                            <button
-                                                onClick={() => { setVoteRunning(false); setVoteLeft(timerConfig.voteSec); }}
-                                                className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-bold text-gray-300"
-                                            >
-                                                ↺ Vote lại
-                                            </button>
                                         </div>
 
                                         {voteSummary.winner ? (
@@ -2623,7 +2656,7 @@
                                                 )}
                                             </div>
                                         ) : (
-                                            <p className="text-center text-xs text-gray-300">Không có ai bị bầu phiếu nào.</p>
+                                            <p className="text-center text-xs text-gray-300">Cả làng bỏ phiếu trắng, không ai bị treo cổ.</p>
                                         )}
 
                                         {hasLivingRole('co_hau_gai') && !gameState.usedMaid && voteSummary.winner && (
@@ -2644,7 +2677,7 @@
                                                 <button
                                                     onClick={() => {
                                                         setMaxLynchToday(2);
-                                                        setVoteCounts({});
+                                                        setBallots([]);
                                                         setVoteLeft(timerConfig.voteSec);
                                                         setGameState(prev => ({ ...prev, usedJudge: true }));
                                                         appendLogs(['⚖️ Quan Tòa kích hoạt vòng vote treo cổ thứ 2 trong ngày!']);
@@ -2660,10 +2693,12 @@
                                     <div className={`p-4 rounded-2xl border mb-6 transition ${voteLeft <= 10 ? 'bg-red-950/40 border-red-700' : 'bg-gray-900 border-red-900/70'}`}>
                                         <div className="flex items-center justify-between mb-2">
                                             <div>
-                                                <span className="text-sm font-black uppercase text-red-400">⏳ Vote Treo Cổ ({lynchDoneCount}/{maxLynchToday})</span>
-                                                <div className="text-[11px] text-gray-400 font-semibold mt-0.5">
-                                                    Đã bỏ phiếu: <b className="text-amber-300">{castVotesUsed}/{eligibleVotersCount}</b> (tối đa {Math.max(0, eligibleVotersCount - 1)} phiếu/người)
-                                                </div>
+                                                <span className="text-sm font-black uppercase text-red-400">⏳ Vote Lần Lượt ({ballots.length}/{eligibleVoters.length})</span>
+                                                {currentVoter && (
+                                                    <div className="text-xs text-cyan-300 font-bold mt-0.5">
+                                                        ✋ Đang tới lượt: <span className="text-white text-sm">{currentVoter.name}</span>
+                                                    </div>
+                                                )}
                                             </div>
                                             <span className={`text-3xl font-black font-mono tracking-wider ${voteLeft <= 10 ? 'text-red-400' : 'text-white'}`}>
                                                 {formatTimer(voteLeft)}
@@ -2675,6 +2710,7 @@
                                                 style={{ width: `${Math.min(100, (voteLeft / Math.max(1, timerConfig.voteSec)) * 100)}%` }}
                                             />
                                         </div>
+
                                         <div className="flex gap-2 mb-2.5">
                                             <button
                                                 onClick={() => setVoteRunning(r => !r)}
@@ -2685,6 +2721,7 @@
                                             <button
                                                 onClick={() => { setVoteRunning(false); setVoteLeft(timerConfig.voteSec); }}
                                                 className="px-3 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-200"
+                                                title="Đặt lại đồng hồ Vote"
                                             >
                                                 ↺
                                             </button>
@@ -2702,9 +2739,31 @@
                                                 ←
                                             </button>
                                         </div>
-                                        <p className="text-xs text-amber-300 font-semibold text-center">
-                                            👆 Chạm vào ảnh/tên người chơi bên dưới để cộng phiếu (+1 mỗi lần chạm)
-                                        </p>
+
+                                        {/* NÚT BỎ PHIẾU TRẮNG / QUAY LẠI / CẢ LÀNG PHIẾU TRẮNG */}
+                                        <div className="grid grid-cols-2 gap-2 mb-2">
+                                            <button
+                                                onClick={() => castBallot(null)}
+                                                disabled={!currentVoter}
+                                                className="py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-600 text-xs font-bold text-gray-200"
+                                            >
+                                                ⏭ {currentVoter ? `${currentVoter.name} phiếu trắng` : 'Phiếu trắng'}
+                                            </button>
+                                            <button
+                                                onClick={undoLastBallot}
+                                                disabled={ballots.length === 0}
+                                                className="py-2 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-40 border border-gray-600 text-xs font-bold text-amber-300"
+                                            >
+                                                ↩ Quay lại lượt trước
+                                            </button>
+                                        </div>
+
+                                        <button
+                                            onClick={skipAllVotesToNight}
+                                            className="w-full py-2.5 rounded-xl bg-blue-950 hover:bg-blue-900 border border-blue-700 text-xs font-black text-blue-200 uppercase tracking-wide"
+                                        >
+                                            🏳️ Cả làng phiếu trắng ➔ Qua Đêm {nightCount + 1} ngay
+                                        </button>
                                     </div>
                                 )
                             )}
@@ -2725,10 +2784,47 @@
                                 </div>
                             )}
 
-                            {/* VÒNG TRÒN NGƯỜI CHƠI LỚN — CHẠM TRỰC TIẾP ĐỂ VOTE */}
+                            {/* VÒNG TRÒN NGƯỜI CHƠI LỚN — SÁNG VIỀN NGƯỜI ĐẾN LƯỢT VOTE */}
                             <div className="circle-container mb-8">
-                                {/* KHUNG THÔNG BÁO KẾT QUẢ ĐÊM Ở CHÍNH GIỮA VÒNG TRÒN (KHÔNG CHE NGƯỜI CHƠI) */}
-                                {morningReport && (
+                                {/* TÂM VÒNG TRÒN: HIỆN LƯỢT VOTE KHI ĐANG VOTE, HOẶC KẾT QUẢ ĐÊM KHI THẢO LUẬN */}
+                                {dayStage === 'VOTE' ? (
+                                    <div
+                                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[42%] aspect-square rounded-full flex flex-col items-center justify-center text-center px-3 pointer-events-none select-none shadow-[0_0_30px_rgba(0,0,0,0.75)] border-2"
+                                        style={{
+                                            background: voteFinished
+                                                ? 'radial-gradient(circle, rgba(127,29,29,0.55) 0%, rgba(17,24,39,0.92) 75%)'
+                                                : 'radial-gradient(circle, rgba(8,145,178,0.45) 0%, rgba(17,24,39,0.92) 75%)',
+                                            borderColor: voteFinished ? 'rgba(239,68,68,0.65)' : 'rgba(34,211,238,0.75)'
+                                        }}
+                                    >
+                                        {currentVoter ? (
+                                            <React.Fragment>
+                                                <span className="text-lg sm:text-2xl mb-0.5">✋</span>
+                                                <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                                                    Lượt vote ({ballots.length + 1}/{eligibleVoters.length})
+                                                </span>
+                                                <div className="text-base sm:text-xl font-black text-white leading-tight mt-0.5 truncate max-w-full">
+                                                    {currentVoter.name}
+                                                </div>
+                                                <span className="text-[9px] sm:text-[10px] text-gray-300 mt-1">
+                                                    Chạm người muốn bầu
+                                                </span>
+                                            </React.Fragment>
+                                        ) : (
+                                            <React.Fragment>
+                                                <span className="text-lg sm:text-2xl mb-0.5">⚖️</span>
+                                                <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-red-300">
+                                                    Kết quả Vote
+                                                </span>
+                                                <div className="text-sm sm:text-lg font-black text-white leading-tight mt-0.5 truncate max-w-full">
+                                                    {voteSummary.winner
+                                                        ? `${voteSummary.winner.name} (${voteSummary.maxVotes})`
+                                                        : voteSummary.isTie ? 'Hòa phiếu' : 'Phiếu trắng'}
+                                                </div>
+                                            </React.Fragment>
+                                        )}
+                                    </div>
+                                ) : morningReport && (
                                     <div
                                         className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[42%] aspect-square rounded-full flex flex-col items-center justify-center text-center px-3 pointer-events-none select-none shadow-[0_0_30px_rgba(0,0,0,0.7)] border"
                                         style={{
@@ -2756,6 +2852,7 @@
                                         )}
                                     </div>
                                 )}
+
                                 {players.map((p, i) => {
                                     const angle = (i / players.length) * 2 * Math.PI - Math.PI / 2;
                                     const x = 50 + 40 * Math.cos(angle);
@@ -2765,22 +2862,32 @@
                                     const isMutedDay = gameState.mutedDayTargetId === p.id;
                                     const isCharmed = gameState.charmedIds.includes(p.id);
                                     const votes = voteCounts[p.id] || 0;
-                                    const canTapVote = dayStage === 'VOTE' && voteLeft > 0 && p.isAlive && lynchDoneCount < maxLynchToday && canAddVoteToPlayer(players, voteCounts, p.id, gameState);
+                                    const isCurrentVoter = currentVoter && currentVoter.id === p.id;
+                                    const hasAlreadyVoted = dayStage === 'VOTE' && ballots.some(b => b.voterId === p.id);
+                                    const canBeVoted = dayStage === 'VOTE' && !!currentVoter && p.isAlive && !isCurrentVoter;
                                     const isTopVoted = dayStage === 'VOTE' && votes > 0 && votes === voteSummary.maxVotes;
 
                                     return (
                                         <div
                                             key={p.id}
-                                            onClick={() => canTapVote && addVoteForPlayer(p.id)}
-                                            className={`player-node flex flex-col items-center ${canTapVote ? 'cursor-pointer group' : ''}`}
+                                            onClick={() => canBeVoted && castBallot(p.id)}
+                                            className={`player-node flex flex-col items-center ${canBeVoted ? 'cursor-pointer group' : isCurrentVoter ? 'cursor-not-allowed' : ''}`}
                                             style={{ left: `${x}%`, top: `${y}%` }}
                                         >
-                                            <div className={`relative transition-transform ${canTapVote ? 'group-hover:scale-105 group-active:scale-95' : ''}`}>
+                                            <div className={`relative transition-transform ${canBeVoted ? 'group-hover:scale-105 group-active:scale-95' : ''}`}>
+                                                {/* NHÃN SÁNG CHỈ RÕ ĐANG TỚI LƯỢT NGƯỜI NÀY VOTE */}
+                                                {isCurrentVoter && (
+                                                    <div className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-cyan-400 text-black text-[10px] font-black shadow-[0_0_12px_rgba(34,211,238,0.9)] animate-bounce">
+                                                        ✋ LƯỢT VOTE
+                                                    </div>
+                                                )}
+
                                                 <img
                                                     src={p.role ? p.role.img : CARD_BACK_IMG}
                                                     alt={p.role ? p.role.name : ''}
-                                                    className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full border-3 object-cover shadow-xl ${
+                                                    className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 object-cover shadow-xl transition-all ${
                                                         !p.isAlive ? 'border-gray-700 grayscale opacity-40' :
+                                                        isCurrentVoter ? 'border-cyan-300 ring-4 ring-cyan-400 shadow-[0_0_26px_rgba(34,211,238,0.9)] scale-105' :
                                                         isTopVoted ? 'border-yellow-400 ring-4 ring-red-600/80' :
                                                         votes > 0 ? 'border-amber-400 ring-2 ring-amber-500/60' :
                                                         isWolfFaction(p) ? 'border-red-500' : 'border-green-500'
@@ -2788,19 +2895,17 @@
                                                 />
                                                 {!p.isAlive && <div className="absolute inset-0 flex items-center justify-center text-red-500 text-3xl font-black">✕</div>}
 
-                                                {/* BADGE SỐ PHIẾU KHI ĐANG VOTE */}
+                                                {/* BADGE SỐ PHIẾU NHẬN ĐƯỢC */}
                                                 {dayStage === 'VOTE' && p.isAlive && votes > 0 && (
-                                                    <div className="absolute -top-2 -left-2 flex items-center gap-0.5 bg-red-600 text-white rounded-full px-2 py-0.5 text-xs font-black shadow-lg border border-yellow-300">
-                                                        <span>🗳️ {votes}</span>
-                                                        {voteLeft > 0 && votes > getPlayerVoteMin(p.id, gameState.ravenTargetId) && (
-                                                            <button
-                                                                onClick={(e) => subVoteForPlayer(e, p.id)}
-                                                                title="Trừ 1 phiếu"
-                                                                className="ml-1 w-4 h-4 rounded-full bg-black/40 hover:bg-black/70 flex items-center justify-center text-[11px] leading-none"
-                                                            >
-                                                                −
-                                                            </button>
-                                                        )}
+                                                    <div className="absolute -top-2 -left-2 bg-red-600 text-white rounded-full px-2 py-0.5 text-xs font-black shadow-lg border border-yellow-300">
+                                                        🗳️ {votes}
+                                                    </div>
+                                                )}
+
+                                                {/* DẤU ĐÃ VOTE XONG */}
+                                                {hasAlreadyVoted && p.isAlive && (
+                                                    <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-600 border border-white text-white text-[10px] font-black flex items-center justify-center shadow" title="Đã bỏ phiếu">
+                                                        ✓
                                                     </div>
                                                 )}
 
@@ -2813,7 +2918,7 @@
                                                     {!p.canVote && <span title="Mất quyền vote">🚫</span>}
                                                 </div>
                                             </div>
-                                            <div className={`mt-1.5 text-xs sm:text-sm font-black text-center max-w-[90px] truncate ${!p.isAlive ? 'text-gray-600 line-through' : 'text-white'}`}>
+                                            <div className={`mt-1.5 text-xs sm:text-sm font-black text-center max-w-[90px] truncate ${!p.isAlive ? 'text-gray-600 line-through' : isCurrentVoter ? 'text-cyan-300' : 'text-white'}`}>
                                                 {p.name}
                                             </div>
                                             <div className={`text-[11px] sm:text-xs font-medium truncate max-w-[92px] ${!p.isAlive ? 'text-red-900/50' : 'text-gray-300'}`}>
@@ -2823,74 +2928,6 @@
                                     );
                                 })}
                             </div>
-
-                            {/* THANH XÁC NHẬN KẾT QUẢ VOTE SỚM (KHI ĐỒNG HỒ VOTE CHƯA HẾT GIỜ) */}
-                            {dayStage === 'VOTE' && voteLeft > 0 && (
-                                <div className="bg-gray-900 p-4 rounded-2xl border border-red-900/60 space-y-3 mb-4">
-                                    {lynchDoneCount >= maxLynchToday ? (
-                                        <p className="text-center text-sm font-bold text-green-400">
-                                            ✓ Đã hoàn tất treo cổ hôm nay ({lynchDoneCount}/{maxLynchToday}).
-                                        </p>
-                                    ) : voteSummary.winner ? (
-                                        <button
-                                            onClick={() => executeLynch(voteSummary.winner.id)}
-                                            className="w-full bg-red-600 hover:bg-red-500 text-white py-3.5 rounded-xl font-black text-base shadow-lg"
-                                        >
-                                            ⚖️ Treo cổ {voteSummary.winner.name} ({voteSummary.maxVotes} phiếu)
-                                        </button>
-                                    ) : voteSummary.isTie ? (
-                                        <div className="space-y-2">
-                                            <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-600 text-amber-200 text-xs font-bold text-center">
-                                                ⚠️ Đang hòa {voteSummary.maxVotes} phiếu: {voteSummary.leaders.map(p => p.name).join(', ')}
-                                            </div>
-                                            {hasLivingRole('ke_the_than') && (
-                                                <button
-                                                    onClick={handleScapegoatTie}
-                                                    className="w-full bg-orange-700 hover:bg-orange-600 py-3 rounded-xl font-black text-sm text-white"
-                                                >
-                                                    ⚖️ Hòa phiếu ➔ Treo cổ Kẻ Thế Thân
-                                                </button>
-                                            )}
-                                        </div>
-                                    ) : (
-                                        <p className="text-center text-xs text-gray-400 italic">
-                                            Chưa có phiếu nào. Chạm vào người chơi trên vòng tròn để cộng phiếu, hoặc bấm Trời Tối để bỏ qua.
-                                        </p>
-                                    )}
-
-                                    {hasLivingRole('co_hau_gai') && !gameState.usedMaid && lynchDoneCount < maxLynchToday && (
-                                        <label className="flex items-center gap-2 text-xs text-pink-300 cursor-pointer">
-                                            <input type="checkbox" checked={maidTakeover} onChange={(e) => setMaidTakeover(e.target.checked)} />
-                                            <span>🧹 Cô Hầu Gái lật bài cướp lá bài người bị treo cổ này</span>
-                                        </label>
-                                    )}
-
-                                    <div className="flex gap-2">
-                                        {Object.keys(voteCounts).length > 0 && (
-                                            <button
-                                                onClick={() => setVoteCounts(createInitialVotes(gameState.ravenTargetId))}
-                                                className="flex-1 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-300"
-                                            >
-                                                ↺ Reset phiếu
-                                            </button>
-                                        )}
-                                        {hasLivingRole('quan_toa') && !gameState.usedJudge && (
-                                            <button
-                                                onClick={() => {
-                                                    setMaxLynchToday(2);
-                                                    setVoteCounts({});
-                                                    setGameState(prev => ({ ...prev, usedJudge: true }));
-                                                    appendLogs(['⚖️ Quan Tòa kích hoạt vòng vote treo cổ thứ 2 trong ngày!']);
-                                                    setBanner({ type: 'info', text: '⚖️ Quan Tòa đã mở thêm vòng vote treo cổ thứ 2!' });
-                                                }}
-                                                className="flex-1 py-2 bg-amber-800 hover:bg-amber-700 rounded-xl text-xs font-bold text-white"
-                                            >
-                                                ⚖️ Quan Tòa (+1 vòng)
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            )}
 
                             {(hasLivingRole('ki_si') && !gameState.usedKnight) || hasLivingRole('sat_thu') || gameState.pendingAvengerIds.length > 0 || gameState.pendingHunterIds.length > 0 ? (
                                 <div className="bg-gray-900 p-4 rounded-2xl border border-gray-700 space-y-3 mb-4">
