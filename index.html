@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>WolfMaster V9 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
+    <title>WolfMaster V10 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -16,6 +16,7 @@
         ::-webkit-scrollbar-thumb { background: #7f1d1d; border-radius: 4px; }
         @keyframes shrinkBar5s { from { width: 100%; } to { width: 0%; } }
         .animate-shrink-5s { animation: shrinkBar5s 5s linear forwards; }
+        .animate-shrink-25s { animation: shrinkBar5s 2.5s linear forwards; }
     </style>
 </head>
 <body>
@@ -881,6 +882,7 @@
             const [ballots, setBallots] = useState(initialSession?.ballots || []);
             const [morningReport, setMorningReport] = useState(initialSession?.morningReport || null);
             const [nightPopup, setNightPopup] = useState(null);
+            const [nightIntroPopup, setNightIntroPopup] = useState(null);
 
             // State thao tác ban ngày
             const [lynchTarget, setLynchTarget] = useState('');
@@ -936,6 +938,13 @@
                 const tid = setTimeout(() => setNightPopup(null), 5000);
                 return () => clearTimeout(tid);
             }, [nightPopup]);
+
+            // Tự tắt màn hình chuyển cảnh "Màn đêm buông xuống" sau 2.5 giây
+            useEffect(() => {
+                if (!nightIntroPopup) return;
+                const tid = setTimeout(() => setNightIntroPopup(null), 2500);
+                return () => clearTimeout(tid);
+            }, [nightIntroPopup]);
 
             // Lưu cấu hình thời gian vào localStorage
             const updateTimerConfig = (patch, syncInputs = false) => {
@@ -1028,6 +1037,8 @@
                 setNightSteps(steps);
                 setCurrentStepIdx(0);
                 setNightCount(targetNightCount);
+                setNightPopup(null);
+                setNightIntroPopup({ nightCount: targetNightCount });
                 setPhase('NIGHT');
             };
 
@@ -2028,38 +2039,65 @@
                         </div>
                     </div>
 
-                    {/* POPUP THÔNG BÁO KẾT QUẢ ĐÊM GIỮA MÀN HÌNH (TỰ TẮT SAU 5 GIÂY) */}
+                    {/* MÀN HÌNH CHUYỂN CẢNH: MÀN ĐÊM BUÔNG XUỐNG (2.5 GIÂY) */}
+                    {nightIntroPopup && (
+                        <div
+                            onClick={() => setNightIntroPopup(null)}
+                            className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-5 cursor-pointer"
+                        >
+                            <div className="w-full max-w-sm rounded-3xl border-2 border-indigo-500/80 bg-gradient-to-b from-indigo-950 via-slate-950 to-black p-8 text-center shadow-[0_0_60px_rgba(79,70,229,0.45)]">
+                                <div className="text-6xl mb-4 animate-pulse">🌙</div>
+                                <div className="text-2xl sm:text-3xl font-black uppercase tracking-widest text-indigo-200 drop-shadow-[0_2px_12px_rgba(99,102,241,0.7)]">
+                                    Màn đêm buông xuống
+                                </div>
+                                <div className="mt-2 text-lg sm:text-xl font-black text-blue-400 tracking-wider">
+                                    Đêm thứ {nightIntroPopup.nightCount}
+                                </div>
+                                <p className="text-xs text-gray-400 mt-3">Cả làng nhắm mắt đi ngủ...</p>
+                                <div className="mt-5 w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                                    <div className="h-full bg-indigo-400 animate-shrink-25s" />
+                                </div>
+                                <p className="mt-2.5 text-[11px] text-gray-500">Chạm bất kỳ đâu để bỏ qua</p>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* POPUP BÌNH MINH: MẶT TRỜI TỈNH GIẤC + KẾT QUẢ ĐÊM (TỰ TẮT SAU 5 GIÂY) */}
                     {nightPopup && (
                         <div
                             onClick={() => setNightPopup(null)}
-                            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
+                            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
                         >
                             <div
                                 onClick={(e) => e.stopPropagation()}
-                                className={`w-full max-w-sm rounded-3xl border-2 p-6 text-center shadow-[0_0_50px_rgba(0,0,0,0.9)] relative overflow-hidden ${
+                                className={`w-full max-w-sm rounded-3xl border-2 p-6 text-center shadow-[0_0_55px_rgba(0,0,0,0.9)] relative overflow-hidden ${
                                     nightPopup.deadNames.length > 0
-                                        ? 'bg-gradient-to-b from-red-950 via-gray-950 to-black border-red-500'
-                                        : 'bg-gradient-to-b from-emerald-950 via-gray-950 to-black border-emerald-500'
+                                        ? 'bg-gradient-to-b from-amber-950/90 via-red-950/90 to-black border-amber-500'
+                                        : 'bg-gradient-to-b from-amber-900/80 via-emerald-950/90 to-black border-amber-400'
                                 }`}
                             >
-                                <div className="text-5xl mb-3">
-                                    {nightPopup.deadNames.length > 0 ? '💀' : '🌅'}
+                                <div className="text-5xl mb-2">☀️</div>
+                                <div className="text-xl sm:text-2xl font-black uppercase tracking-wider text-yellow-300 drop-shadow-[0_2px_10px_rgba(250,204,21,0.5)]">
+                                    Mặt trời tỉnh giấc
                                 </div>
-                                <div className="text-xs font-black uppercase tracking-[0.2em] text-gray-400 mb-1">
-                                    Sáng Ngày Thứ {nightPopup.nightCount}
+                                <div className="text-sm font-black uppercase tracking-[0.2em] text-amber-200/90 mt-0.5 mb-4">
+                                    Ngày thứ {nightPopup.nightCount}
                                 </div>
-                                {nightPopup.deadNames.length > 0 ? (
-                                    <div>
-                                        <p className="text-sm text-red-300 font-semibold mb-1.5">Đêm qua phát hiện xác của:</p>
-                                        <div className="text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_10px_rgba(239,68,68,0.6)] leading-snug">
-                                            {nightPopup.deadNames.join(' • ')}
+
+                                <div className="p-3.5 rounded-2xl bg-black/45 border border-white/10">
+                                    {nightPopup.deadNames.length > 0 ? (
+                                        <div>
+                                            <p className="text-xs text-red-300 font-bold uppercase tracking-wider mb-1">💀 Đêm qua phát hiện xác của:</p>
+                                            <div className="text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_10px_rgba(239,68,68,0.6)] leading-snug">
+                                                {nightPopup.deadNames.join(' • ')}
+                                            </div>
                                         </div>
-                                    </div>
-                                ) : (
-                                    <div className="text-2xl font-black text-emerald-300 leading-snug">
-                                        Đêm qua bình yên,<br />không ai bị giết!
-                                    </div>
-                                )}
+                                    ) : (
+                                        <div className="text-xl sm:text-2xl font-black text-emerald-300 leading-snug">
+                                            🌅 Đêm qua bình yên,<br />không ai bị giết!
+                                        </div>
+                                    )}
+                                </div>
 
                                 {nightPopup.bearGrowl && (
                                     <div className="mt-3 px-3 py-1.5 rounded-xl bg-amber-950/80 border border-amber-500 text-amber-200 text-xs font-black">
@@ -2068,7 +2106,7 @@
                                 )}
 
                                 <div className="mt-5 w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
-                                    <div className={`h-full animate-shrink-5s ${nightPopup.deadNames.length > 0 ? 'bg-red-500' : 'bg-emerald-400'}`} />
+                                    <div className={`h-full animate-shrink-5s ${nightPopup.deadNames.length > 0 ? 'bg-red-500' : 'bg-yellow-400'}`} />
                                 </div>
                                 <button
                                     onClick={() => setNightPopup(null)}
