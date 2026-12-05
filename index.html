@@ -11,7 +11,7 @@
     <style>
         body { background-color: #0a0a0a; color: #fff; overscroll-behavior: none; user-select: none; }
         .circle-container { position: relative; width: 100%; aspect-ratio: 1/1; max-width: 520px; margin: 0 auto; }
-        .player-node { position: absolute; transform: translate(-50%, -50%); transition: all 0.25s ease; }
+        .player-node { position: absolute; width: max-content; transform: translate(-50%, -50%); transition: all 0.25s ease; }
         ::-webkit-scrollbar { width: 4px; height: 4px; }
         ::-webkit-scrollbar-thumb { background: #7f1d1d; border-radius: 4px; }
         @keyframes shrinkBar5s { from { width: 100%; } to { width: 0%; } }
@@ -2437,7 +2437,7 @@
                                             <img
                                                 src={p.role ? p.role.img : CARD_BACK_IMG}
                                                 alt={p.role ? p.role.name : 'Chưa gán'}
-                                                className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 object-cover shadow-xl ${p.role ? 'border-red-600' : 'border-gray-600 opacity-75'}`}
+                                                className={`w-16 h-16 sm:w-20 sm:h-20 shrink-0 aspect-square rounded-full border-2 object-cover shadow-xl ${p.role ? 'border-red-600' : 'border-gray-600 opacity-75'}`}
                                             />
                                             <div className="mt-1.5 text-xs sm:text-sm font-black text-white text-center max-w-[88px] truncate">{p.name}</div>
                                             <div className="text-[11px] sm:text-xs text-gray-300 text-center max-w-[92px] truncate">{p.role ? p.role.name : 'Chưa gán'}</div>
@@ -2711,7 +2711,7 @@
                                             />
                                         </div>
 
-                                        <div className="flex gap-2 mb-2.5">
+                                        <div className="flex gap-2">
                                             <button
                                                 onClick={() => setVoteRunning(r => !r)}
                                                 className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-black ${voteRunning ? 'bg-amber-600 hover:bg-amber-500 text-black' : 'bg-red-600 hover:bg-red-500 text-white'}`}
@@ -2739,31 +2739,6 @@
                                                 ←
                                             </button>
                                         </div>
-
-                                        {/* NÚT BỎ PHIẾU TRẮNG / QUAY LẠI / CẢ LÀNG PHIẾU TRẮNG */}
-                                        <div className="grid grid-cols-2 gap-2 mb-2">
-                                            <button
-                                                onClick={() => castBallot(null)}
-                                                disabled={!currentVoter}
-                                                className="py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-600 text-xs font-bold text-gray-200"
-                                            >
-                                                ⏭ {currentVoter ? `${currentVoter.name} phiếu trắng` : 'Phiếu trắng'}
-                                            </button>
-                                            <button
-                                                onClick={undoLastBallot}
-                                                disabled={ballots.length === 0}
-                                                className="py-2 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-40 border border-gray-600 text-xs font-bold text-amber-300"
-                                            >
-                                                ↩ Quay lại lượt trước
-                                            </button>
-                                        </div>
-
-                                        <button
-                                            onClick={skipAllVotesToNight}
-                                            className="w-full py-2.5 rounded-xl bg-blue-950 hover:bg-blue-900 border border-blue-700 text-xs font-black text-blue-200 uppercase tracking-wide"
-                                        >
-                                            🏳️ Cả làng phiếu trắng ➔ Qua Đêm {nightCount + 1} ngay
-                                        </button>
                                     </div>
                                 )
                             )}
@@ -2789,26 +2764,46 @@
                                 {/* TÂM VÒNG TRÒN: HIỆN LƯỢT VOTE KHI ĐANG VOTE, HOẶC KẾT QUẢ ĐÊM KHI THẢO LUẬN */}
                                 {dayStage === 'VOTE' ? (
                                     <div
-                                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[42%] aspect-square rounded-full flex flex-col items-center justify-center text-center px-3 pointer-events-none select-none shadow-[0_0_30px_rgba(0,0,0,0.75)] border-2"
+                                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[45%] aspect-square rounded-full flex flex-col items-center justify-center text-center px-3 z-10 select-none shadow-[0_0_30px_rgba(0,0,0,0.8)] border-2"
                                         style={{
                                             background: voteFinished
-                                                ? 'radial-gradient(circle, rgba(127,29,29,0.55) 0%, rgba(17,24,39,0.92) 75%)'
-                                                : 'radial-gradient(circle, rgba(8,145,178,0.45) 0%, rgba(17,24,39,0.92) 75%)',
-                                            borderColor: voteFinished ? 'rgba(239,68,68,0.65)' : 'rgba(34,211,238,0.75)'
+                                                ? 'radial-gradient(circle, rgba(127,29,29,0.58) 0%, rgba(17,24,39,0.94) 75%)'
+                                                : 'radial-gradient(circle, rgba(8,145,178,0.45) 0%, rgba(17,24,39,0.94) 75%)',
+                                            borderColor: voteFinished ? 'rgba(239,68,68,0.65)' : 'rgba(34,211,238,0.8)'
                                         }}
                                     >
                                         {currentVoter ? (
                                             <React.Fragment>
-                                                <span className="text-lg sm:text-2xl mb-0.5">✋</span>
                                                 <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-                                                    Lượt vote ({ballots.length + 1}/{eligibleVoters.length})
+                                                    ✋ Lượt ({ballots.length + 1}/{eligibleVoters.length})
                                                 </span>
-                                                <div className="text-base sm:text-xl font-black text-white leading-tight mt-0.5 truncate max-w-full">
+                                                <div className="text-base sm:text-xl font-black text-white leading-tight mt-0.5 truncate max-w-[90%]">
                                                     {currentVoter.name}
                                                 </div>
-                                                <span className="text-[9px] sm:text-[10px] text-gray-300 mt-1">
-                                                    Chạm người muốn bầu
-                                                </span>
+                                                <div className="flex gap-1.5 mt-2 w-[90%]">
+                                                    <button
+                                                        onClick={() => castBallot(null)}
+                                                        className="flex-1 py-1 sm:py-1.5 rounded-lg bg-gray-800/95 hover:bg-gray-700 border border-gray-500 text-[10px] sm:text-xs font-bold text-gray-100"
+                                                        title="Người này bỏ phiếu trắng"
+                                                    >
+                                                        ⏭ Trắng
+                                                    </button>
+                                                    <button
+                                                        onClick={undoLastBallot}
+                                                        disabled={ballots.length === 0}
+                                                        className="flex-1 py-1 sm:py-1.5 rounded-lg bg-gray-800/95 hover:bg-gray-700 disabled:opacity-35 border border-gray-500 text-[10px] sm:text-xs font-bold text-amber-300"
+                                                        title="Quay lại lượt trước"
+                                                    >
+                                                        ↩ Lùi
+                                                    </button>
+                                                </div>
+                                                <button
+                                                    onClick={skipAllVotesToNight}
+                                                    className="mt-1.5 w-[84%] py-1 sm:py-1.5 rounded-lg bg-blue-950/95 hover:bg-blue-800 border border-blue-500/80 text-[9px] sm:text-[11px] font-black text-blue-200"
+                                                    title="Cả làng bỏ phiếu trắng và chuyển thẳng sang đêm"
+                                                >
+                                                    🏳️ Cả làng trắng
+                                                </button>
                                             </React.Fragment>
                                         ) : (
                                             <React.Fragment>
@@ -2885,7 +2880,7 @@
                                                 <img
                                                     src={p.role ? p.role.img : CARD_BACK_IMG}
                                                     alt={p.role ? p.role.name : ''}
-                                                    className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 object-cover shadow-xl transition-all ${
+                                                    className={`w-16 h-16 sm:w-20 sm:h-20 shrink-0 aspect-square rounded-full border-2 object-cover shadow-xl transition-all ${
                                                         !p.isAlive ? 'border-gray-700 grayscale opacity-40' :
                                                         isCurrentVoter ? 'border-cyan-300 ring-4 ring-cyan-400 shadow-[0_0_26px_rgba(34,211,238,0.9)] scale-105' :
                                                         isTopVoted ? 'border-yellow-400 ring-4 ring-red-600/80' :
