@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V13 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
+    <title>WolfMaster V14 - Công Cụ Quản Trò Ma Sói (40 Chức Năng)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -880,6 +880,91 @@
             }
         };
 
+        // CÁC ICON SVG MẢNH SẮC NÉT (THAY CHO EMOJI Ô VUÔNG)
+        const IconCheck = ({ className = 'w-4 h-4' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M8.5 12.5l2.3 2.3 4.7-5.3" />
+            </svg>
+        );
+        const IconSkip = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <line x1="8" y1="8" x2="16" y2="16" />
+            </svg>
+        );
+        const IconUndo = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 14L4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+            </svg>
+        );
+
+        // MODAL CHỌN LÁ BÀI CÓ ẢNH (DÙNG KHI THÊM NGƯỜI HOẶC ĐỔI VAI TRONG QUẢN LÝ BÀN)
+        const RolePickerModal = ({ isOpen, title, selectedRoleId, onSelect, onClose }) => {
+            const [q, setQ] = useState('');
+            const [grp, setGrp] = useState('all');
+            if (!isOpen) return null;
+            const list = RolesDB.filter(r => {
+                const okGrp = grp === 'all' || r.group === grp;
+                const okQ = !q.trim() || r.name.toLowerCase().includes(q.trim().toLowerCase());
+                return okGrp && okQ;
+            });
+            return (
+                <div onClick={onClose} className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+                    <div onClick={(e) => e.stopPropagation()} className="bg-gray-900 border border-gray-700 rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+                        <div className="flex items-center justify-between p-3.5 border-b border-gray-800">
+                            <h4 className="font-black text-amber-400 text-sm uppercase">{title || 'Chọn lá bài'}</h4>
+                            <button onClick={onClose} className="px-3 py-1 rounded-lg bg-gray-800 text-xs font-bold text-gray-200">Đóng ✕</button>
+                        </div>
+                        <div className="p-3 border-b border-gray-800 space-y-2">
+                            <input
+                                type="text"
+                                value={q}
+                                onChange={(e) => setQ(e.target.value)}
+                                placeholder="🔍 Tìm nhanh tên lá bài..."
+                                className="w-full p-2 rounded-xl bg-gray-800 border border-gray-700 text-xs text-white focus:border-red-500 focus:outline-none"
+                            />
+                            <div className="flex gap-1.5 overflow-x-auto pb-1">
+                                {Object.entries(GROUP_LABELS).map(([k, label]) => (
+                                    <button
+                                        key={k}
+                                        type="button"
+                                        onClick={() => setGrp(k)}
+                                        className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ${grp === k ? 'bg-red-600 text-white' : 'bg-gray-800 text-gray-400'}`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="p-3 overflow-y-auto grid grid-cols-3 gap-2.5">
+                            {list.map(r => {
+                                const active = r.id === selectedRoleId;
+                                return (
+                                    <button
+                                        key={r.id}
+                                        type="button"
+                                        onClick={() => { onSelect(r.id); onClose(); }}
+                                        className={`bg-gray-800 rounded-xl overflow-hidden text-left relative transition ${active ? 'ring-2 ring-amber-400' : 'hover:ring-1 ring-red-500'}`}
+                                    >
+                                        <img src={r.img} alt={r.name} loading="lazy" className="w-full aspect-square object-cover" />
+                                        {active && (
+                                            <span className="absolute top-1 right-1 bg-amber-400 text-black text-[10px] font-black px-1.5 py-0.5 rounded-full">✓</span>
+                                        )}
+                                        <div className="absolute bottom-0 w-full bg-gradient-to-t from-black via-black/80 to-transparent p-1.5 text-center">
+                                            <div className="text-[11px] font-bold text-white truncate">{r.name}</div>
+                                            <div className="text-[9px] text-gray-300 truncate">{r.type}</div>
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
         // COMPONENT CHỌN MỤC TIÊU DẠNG LƯỚI ẢNH + TÊN (HỖ TRỢ CHỌN 1 HOẶC CHỌN 2)
         const PlayerPicker = ({ list, selectedIds = [], maxSelect = 1, disabledId = null, onToggle, emptyText = 'Không có mục tiêu hợp lệ.' }) => {
             if (!list || list.length === 0) {
@@ -965,6 +1050,7 @@
             const [showTableManager, setShowTableManager] = useState(false);
             const [newPlayerName, setNewPlayerName] = useState('');
             const [newPlayerRoleId, setNewPlayerRoleId] = useState('dan_lang');
+            const [rolePickerTarget, setRolePickerTarget] = useState(null); // null | 'new' | playerId
 
             // Bộ đếm thời gian thảo luận & vote ban ngày
             const [timerConfig, setTimerConfig] = useState(() => loadSavedTimers());
@@ -2341,26 +2427,30 @@
                                         </div>
                                     </div>
 
-                                    {/* Thêm người chơi mới xin vào */}
-                                    <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-800 space-y-2">
+                                    {/* Thêm người chơi mới xin vào (chọn bài dạng lưới có ảnh) */}
+                                    <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-800 space-y-2.5">
                                         <p className="text-xs font-bold text-emerald-300">➕ Thêm người mới xin vào bàn:</p>
-                                        <div className="flex gap-2">
+                                        <div className="flex items-center gap-2">
                                             <input
                                                 type="text"
                                                 value={newPlayerName}
                                                 onChange={(e) => setNewPlayerName(e.target.value)}
                                                 placeholder={`Tên (vd: P${players.length + 1})`}
-                                                className="w-28 p-2 bg-gray-800 rounded-lg text-xs border border-gray-700 text-white"
+                                                className="w-28 p-2.5 bg-gray-800 rounded-xl text-xs border border-gray-700 text-white focus:border-emerald-500 focus:outline-none"
                                             />
-                                            <select
-                                                value={newPlayerRoleId}
-                                                onChange={(e) => setNewPlayerRoleId(e.target.value)}
-                                                className="flex-1 p-2 bg-gray-800 rounded-lg text-xs border border-gray-700 text-white"
+                                            <button
+                                                type="button"
+                                                onClick={() => setRolePickerTarget('new')}
+                                                className="flex-1 flex items-center gap-2 p-1.5 pr-2.5 bg-gray-800 hover:bg-gray-700 rounded-xl border border-gray-600 text-left transition"
                                             >
-                                                {RolesDB.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                                            </select>
+                                                <img src={getRoleById(newPlayerRoleId)?.img || CARD_BACK_IMG} alt="" className="w-8 h-8 rounded-lg object-cover border border-gray-600 shrink-0" />
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="text-xs font-bold text-white truncate">{getRoleById(newPlayerRoleId)?.name || 'Chọn bài'}</div>
+                                                    <div className="text-[10px] text-emerald-300">Chạm đổi lá bài</div>
+                                                </div>
+                                            </button>
                                         </div>
-                                        <button onClick={handleAddPlayerMidGame} className="w-full py-2 bg-emerald-700 hover:bg-emerald-600 rounded-lg text-xs font-bold">
+                                        <button onClick={handleAddPlayerMidGame} className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-600 rounded-xl text-xs font-black uppercase tracking-wide">
                                             + Thêm vào bàn ngay
                                         </button>
                                     </div>
@@ -2393,14 +2483,14 @@
                                                     </button>
                                                 </div>
                                                 <div className="flex items-center gap-2 pl-6">
-                                                    <select
-                                                        value={p.role ? p.role.id : ''}
-                                                        onChange={(e) => handleEditPlayerMidGame(p.id, { roleId: e.target.value })}
-                                                        className="flex-1 p-1.5 bg-gray-900 rounded text-xs text-white border border-gray-700"
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setRolePickerTarget(p.id)}
+                                                        className="flex-1 flex items-center gap-2 p-1 pr-2 bg-gray-900 hover:bg-gray-800 rounded-lg border border-gray-700 text-left"
                                                     >
-                                                        <option value="">-- Chưa gán --</option>
-                                                        {RolesDB.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                                                    </select>
+                                                        <img src={p.role ? p.role.img : CARD_BACK_IMG} alt="" className="w-7 h-7 rounded-md object-cover shrink-0" />
+                                                        <span className="text-xs font-bold text-white truncate">{p.role ? p.role.name : 'Chọn lá bài'}</span>
+                                                    </button>
                                                     <select
                                                         value={p.faction || 'Dân'}
                                                         onChange={(e) => handleEditPlayerMidGame(p.id, { faction: e.target.value })}
@@ -2418,6 +2508,18 @@
                             </div>
                         </div>
                     )}
+
+                    {/* MODAL CHỌN LÁ BÀI CÓ ẢNH */}
+                    <RolePickerModal
+                        isOpen={rolePickerTarget !== null}
+                        title={rolePickerTarget === 'new' ? 'Chọn lá bài cho người mới' : `Đổi lá bài cho ${players.find(p => p.id === rolePickerTarget)?.name || ''}`}
+                        selectedRoleId={rolePickerTarget === 'new' ? newPlayerRoleId : (players.find(p => p.id === rolePickerTarget)?.role?.id || null)}
+                        onSelect={(rid) => {
+                            if (rolePickerTarget === 'new') setNewPlayerRoleId(rid);
+                            else if (rolePickerTarget !== null) handleEditPlayerMidGame(rolePickerTarget, { roleId: rid });
+                        }}
+                        onClose={() => setRolePickerTarget(null)}
+                    />
 
                     {/* THANH TỈ SỐ PHE TRỰC TIẾP */}
                     {(phase === 'NIGHT' || phase === 'DAY') && (
@@ -2769,7 +2871,7 @@
                                             }}
                                             className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-black ${discussRunning ? 'bg-amber-600 hover:bg-amber-500 text-black' : 'bg-green-700 hover:bg-green-600 text-white'}`}
                                         >
-                                            {discussRunning ? '⏸ Tạm dừng' : '▶ Bắt đầu'}
+                                            {discussRunning ? 'Tạm dừng' : 'Bắt đầu'}
                                         </button>
                                         <button
                                             onClick={() => { setDiscussRunning(false); setDiscussLeft(timerConfig.discussSec); }}
@@ -2798,21 +2900,23 @@
                                 voteFinished ? (
                                     <div className="p-4 rounded-2xl border-2 border-red-500 bg-red-950/60 mb-6 space-y-3 shadow-xl">
                                         <div className="flex items-center justify-between gap-2">
-                                            <span className="text-sm font-black uppercase text-red-300">
-                                                {allVoted ? '✅ Đã hỏi xong cả làng — Chốt kết quả' : '🔒 Hết giờ Vote — Chốt kết quả'}
+                                            <span className="inline-flex items-center gap-1.5 text-sm font-black uppercase text-amber-300">
+                                                <IconCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                                                <span>{allVoted ? 'Đã hỏi xong cả làng — Chốt kết quả' : 'Hết giờ Vote — Chốt kết quả'}</span>
                                             </span>
-                                            <div className="flex gap-1.5">
+                                            <div className="flex gap-1.5 shrink-0">
                                                 {allVoted && ballots.length > 0 && voteLeft > 0 && (
                                                     <button
                                                         onClick={undoLastBallot}
-                                                        className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-bold text-amber-300"
+                                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-900/80 hover:bg-amber-800 border border-amber-500/70 text-[11px] font-bold text-amber-100"
                                                     >
-                                                        ↩ Sửa lượt cuối
+                                                        <IconUndo className="w-3 h-3" />
+                                                        <span>Sửa lượt cuối</span>
                                                     </button>
                                                 )}
                                                 <button
                                                     onClick={() => { setVoteRunning(false); setBallots([]); setVoteLeft(timerConfig.voteSec); }}
-                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-bold text-gray-300"
+                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-gray-200"
                                                 >
                                                     ↺ Vote lại
                                                 </button>
@@ -2851,13 +2955,16 @@
                                             </label>
                                         )}
 
+                                        {(!voteSummary.winner || (hasLivingRole('quan_toa') && !gameState.usedJudge)) && (
                                         <div className="flex gap-2">
-                                            <button
-                                                onClick={startNextNight}
-                                                className="flex-1 bg-blue-900 hover:bg-blue-800 text-blue-100 font-black py-3 rounded-xl text-sm uppercase tracking-wider"
-                                            >
-                                                🌙 Bỏ qua & Qua Đêm {nightCount + 1}
-                                            </button>
+                                            {!voteSummary.winner && (
+                                                <button
+                                                    onClick={startNextNight}
+                                                    className="flex-1 bg-blue-900 hover:bg-blue-800 text-blue-100 font-black py-3 rounded-xl text-sm uppercase tracking-wider"
+                                                >
+                                                    🌙 Không treo ai & Qua Đêm {nightCount + 1}
+                                                </button>
+                                            )}
                                             {hasLivingRole('quan_toa') && !gameState.usedJudge && (
                                                 <button
                                                     onClick={() => {
@@ -2873,6 +2980,7 @@
                                                 </button>
                                             )}
                                         </div>
+                                        )}
                                     </div>
                                 ) : (
                                     <div className={`p-4 rounded-2xl border mb-6 transition ${voteLeft <= 10 ? 'bg-red-950/40 border-red-700' : 'bg-gray-900 border-red-900/70'}`}>
@@ -2901,7 +3009,7 @@
                                                 onClick={() => setVoteRunning(r => !r)}
                                                 className={`flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-black ${voteRunning ? 'bg-amber-600 hover:bg-amber-500 text-black' : 'bg-red-600 hover:bg-red-500 text-white'}`}
                                             >
-                                                {voteRunning ? '⏸ Tạm dừng Vote' : '▶ Bắt đầu Vote'}
+                                                {voteRunning ? 'Tạm dừng Vote' : 'Bắt đầu Vote'}
                                             </button>
                                             <button
                                                 onClick={() => { setVoteRunning(false); setVoteLeft(timerConfig.voteSec); }}
@@ -2970,16 +3078,18 @@
                                                     <div className="flex gap-1.5 shrink-0">
                                                         <button
                                                             onClick={() => castBallot(null)}
-                                                            className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-500 text-xs font-bold text-gray-100"
+                                                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-900/90 hover:bg-rose-800 border border-rose-500/70 text-xs font-bold text-rose-100 shadow"
                                                         >
-                                                            ⏭ Phiếu trắng
+                                                            <IconSkip />
+                                                            <span>Phiếu trắng</span>
                                                         </button>
                                                         <button
                                                             onClick={undoLastBallot}
                                                             disabled={ballots.length === 0}
-                                                            className="px-3 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 disabled:opacity-35 border border-gray-500 text-xs font-bold text-amber-300"
+                                                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-900/80 hover:bg-amber-800 disabled:opacity-35 border border-amber-500/70 text-xs font-bold text-amber-100 shadow"
                                                         >
-                                                            ↩ Quay lại
+                                                            <IconUndo />
+                                                            <span>Quay lại</span>
                                                         </button>
                                                     </div>
                                                 </React.Fragment>
@@ -3109,18 +3219,20 @@
                                                 <div className="flex flex-col gap-1.5 mt-2 w-[78%]">
                                                     <button
                                                         onClick={() => castBallot(null)}
-                                                        className="w-full py-1 sm:py-1.5 rounded-lg bg-gray-800/95 hover:bg-gray-700 border border-gray-500 text-[10px] sm:text-xs font-bold text-gray-100"
+                                                        className="w-full inline-flex items-center justify-center gap-1 py-1 sm:py-1.5 rounded-lg bg-rose-900/90 hover:bg-rose-800 border border-rose-500/70 text-[10px] sm:text-xs font-bold text-rose-100 shadow"
                                                         title="Người này bỏ phiếu trắng"
                                                     >
-                                                        ⏭ Phiếu trắng
+                                                        <IconSkip className="w-3 h-3" />
+                                                        <span>Phiếu trắng</span>
                                                     </button>
                                                     <button
                                                         onClick={undoLastBallot}
                                                         disabled={ballots.length === 0}
-                                                        className="w-full py-1 sm:py-1.5 rounded-lg bg-gray-800/95 hover:bg-gray-700 disabled:opacity-35 border border-gray-500 text-[10px] sm:text-xs font-bold text-amber-300"
+                                                        className="w-full inline-flex items-center justify-center gap-1 py-1 sm:py-1.5 rounded-lg bg-amber-900/80 hover:bg-amber-800 disabled:opacity-35 border border-amber-500/70 text-[10px] sm:text-xs font-bold text-amber-100 shadow"
                                                         title="Quay lại lượt trước"
                                                     >
-                                                        ↩ Quay lại
+                                                        <IconUndo className="w-3 h-3" />
+                                                        <span>Quay lại</span>
                                                     </button>
                                                 </div>
                                             </React.Fragment>
