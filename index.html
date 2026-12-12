@@ -3,12 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V16.1 - Phòng Ma Sói Online & Quản Trò BGV.VN</title>
+    <title>WolfMaster V16.2 - Phòng Ma Sói Online & Quản Trò BGV.VN</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
     <style>
         body { background-color: #0a0a0a; color: #fff; overscroll-behavior: none; user-select: none; }
         .safe-top-wrap { padding-top: max(1rem, calc(env(safe-area-inset-top) + 0.5rem)); padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
@@ -914,13 +913,32 @@
             return out;
         };
 
-        const MQTT_BROKERS = [
-            'wss://broker.emqx.io:8084/mqtt',
-            'wss://broker.hivemq.com:8884/mqtt'
-        ];
+        const RELAY_BASE = 'https://ntfy.sh';
         const getRoomPeerId = (code) => `wolfmaster-v16-${String(code || '').trim().toUpperCase()}`;
-        const getHostTopic = (code) => `wolfmaster/v16/${String(code || '').trim().toUpperCase()}/to-host`;
-        const getClientTopic = (code, token) => `wolfmaster/v16/${String(code || '').trim().toUpperCase()}/to-client/${token}`;
+        const getHostTopic = (code) => `wm16h_${String(code || '').trim().toUpperCase()}`;
+        const getClientTopic = (code, token) => `wm16c_${String(code || '').trim().toUpperCase()}_${String(token || '').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+        // Khôi phục thông tin lá bài từ roleId trên máy người chơi (giúp gói tin siêu nhẹ < 2KB)
+        const hydratePlayerViewState = (raw) => {
+            if (!raw) return raw;
+            const enrichRole = (roleObj) => {
+                if (!roleObj) return null;
+                if (typeof roleObj === 'string') {
+                    const r = getRoleById(roleObj);
+                    return r ? { id: r.id, name: r.name, type: r.type, img: r.img, desc: r.desc } : null;
+                }
+                if (roleObj.id && !roleObj.desc) {
+                    const r = getRoleById(roleObj.id);
+                    return r ? { id: r.id, name: r.name, type: r.type, img: r.img, desc: r.desc } : roleObj;
+                }
+                return roleObj;
+            };
+            return {
+                ...raw,
+                publicPlayers: (raw.publicPlayers || []).map(p => ({ ...p, role: enrichRole(p.role) })),
+                myPlayer: raw.myPlayer ? { ...raw.myPlayer, role: enrichRole(raw.myPlayer.role) } : null
+            };
+        };
 
         const hasAliveSoiAnh = (players) => (players || []).some(p => p.isAlive && p.role?.id === 'soi_anh');
 
@@ -1050,31 +1068,26 @@
                         knownTeamBadge = '🤝 3 Anh Em';
                     }
                 }
-                return {
+                const item = {
                     id: p.id,
                     seatNumber: idx + 1,
                     name: p.name,
                     isAlive: p.isAlive,
-                    online: p.peerToken ? onlineSet.has(p.peerToken) : true,
-                    isSelf,
-                    canVote: p.canVote,
-                    isMayor: gameState.mayorId === p.id,
-                    isRaven: gameState.ravenTargetId === p.id,
-                    isMutedDay: gameState.mutedDayTargetId === p.id,
-                    isFoolRevealed: p.role?.id === 'thang_ngoc' && !!gameState.foolRevealed,
-                    sectGroup: gameState.sectGroups ? (gameState.sectGroups[p.id] || null) : null,
-                    voteCount: dayStage === 'VOTE' ? (voteCounts[p.id] || 0) : 0,
-                    hasVoted: dayStage === 'VOTE' && votedIds.has(p.id),
-                    knownTeamBadge,
-                    role: revealRole && p.role ? {
-                        id: p.role.id,
-                        name: p.role.name,
-                        type: p.role.type,
-                        img: p.role.img,
-                        desc: p.role.desc
-                    } : null,
-                    faction: revealRole ? p.faction : null
+                    online: p.peerToken ? onlineSet.has(p.peerToken) : true
                 };
+                if (isSelf) item.isSelf = true;
+                if (!p.canVote) item.canVote = false;
+                if (gameState.mayorId === p.id) item.isMayor = true;
+                if (gameState.ravenTargetId === p.id) item.isRaven = true;
+                if (gameState.mutedDayTargetId === p.id) item.isMutedDay = true;
+                if (p.role?.id === 'thang_ngoc' && gameState.foolRevealed) item.isFoolRevealed = true;
+                if (gameState.sectGroups && gameState.sectGroups[p.id]) item.sectGroup = gameState.sectGroups[p.id];
+                if (dayStage === 'VOTE' && (voteCounts[p.id] || 0) > 0) item.voteCount = voteCounts[p.id];
+                if (dayStage === 'VOTE' && votedIds.has(p.id)) item.hasVoted = true;
+                if (knownTeamBadge) item.knownTeamBadge = knownTeamBadge;
+                if (revealRole && p.role) item.role = p.role.id;
+                if (revealRole && p.faction) item.faction = p.faction;
+                return item;
             });
 
             // Active night turn for this viewer ONLY
@@ -1150,7 +1163,7 @@
 
             const allowedChannels = getPlayerChatChannels(viewerPlayer, players, gameState, phase, false);
             const allowedSet = new Set(allowedChannels);
-            const filteredChat = (chatMessages || []).filter(m => allowedSet.has(m.channel)).slice(-80);
+            const filteredChat = (chatMessages || []).filter(m => allowedSet.has(m.channel)).slice(-15);
 
             const myBallot = viewerId !== null ? (ballots.find(b => b.voterId === viewerId) || null) : null;
             const canIVote = phase === 'DAY' && dayStage === 'VOTE' && viewerPlayer && viewerPlayer.isAlive && viewerPlayer.canVote && gameState.mutedDayTargetId !== viewerId;
@@ -1161,27 +1174,21 @@
                 nightCount,
                 dayStage,
                 deckCount,
-                lobbyMembers: (lobbyMembers || []).map((m, idx) => ({
+                lobbyMembers: (phase === 'SETUP_DECK' || phase === 'HOST_LOBBY' || phase === 'SETUP_SEATS') ? (lobbyMembers || []).map((m, idx) => ({
                     token: m.token,
                     name: m.name,
                     seatNumber: idx + 1,
                     online: m.isManual ? true : onlineSet.has(m.token),
                     isManual: !!m.isManual,
                     isSelf: m.token === viewerToken
-                })),
+                })) : [],
                 publicPlayers,
                 myPlayer: viewerPlayer ? {
                     id: viewerPlayer.id,
                     name: viewerPlayer.name,
                     isAlive: viewerPlayer.isAlive,
                     faction: viewerPlayer.faction,
-                    role: viewerPlayer.role ? {
-                        id: viewerPlayer.role.id,
-                        name: viewerPlayer.role.name,
-                        type: viewerPlayer.role.type,
-                        img: viewerPlayer.role.img,
-                        desc: viewerPlayer.role.desc
-                    } : null
+                    role: viewerPlayer.role ? viewerPlayer.role.id : null
                 } : null,
                 myPrivateHint: viewerId !== null ? (privateHints[viewerId] || null) : null,
                 activeNightTurn,
@@ -2428,8 +2435,8 @@
             const [playerJoinError, setPlayerJoinError] = useState('');
             const [myPlayerInfo, setMyPlayerInfo] = useState(savedPlayerRoom || null);
 
-            const mqttRef = useRef(null);
-            const brokerIdxRef = useRef(0);
+            const esRef = useRef(null);
+            const seenMsgIdsRef = useRef(new Set());
             const lastSeenRef = useRef(new Map()); // token -> timestamp ms
             const pingIntervalRef = useRef(null);
             const hostStateRef = useRef({});
@@ -2634,15 +2641,23 @@
             };
 
 
-            // ================== MULTIPLAYER MQTT OVER WSS ENGINE (V16.1) ==================
-            const destroyMqtt = () => {
+            // ================== MULTIPLAYER HTTPS PORT-443 SSE ENGINE (V16.2) ==================
+            const postRelay = (topic, payload) => {
+                if (!topic) return Promise.resolve(false);
+                return fetch(`${RELAY_BASE}/${topic}`, {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                }).then(r => r.ok).catch(() => false);
+            };
+
+            const destroyRelay = () => {
                 if (pingIntervalRef.current) {
                     clearInterval(pingIntervalRef.current);
                     pingIntervalRef.current = null;
                 }
-                if (mqttRef.current) {
-                    try { mqttRef.current.end(true); } catch {}
-                    mqttRef.current = null;
+                if (esRef.current) {
+                    try { esRef.current.close(); } catch {}
+                    esRef.current = null;
                 }
                 lastSeenRef.current.clear();
                 setOnlineTokens([]);
@@ -2680,24 +2695,20 @@
                 const now = Date.now();
                 const active = [];
                 lastSeenRef.current.forEach((ts, tk) => {
-                    if (now - ts < 30000) active.push(tk);
+                    if (now - ts < 35000) active.push(tk);
                 });
                 return active;
             };
 
             const publishToClient = (code, token, payload) => {
-                const client = mqttRef.current;
-                if (!client || !client.connected || !code || !token) return;
-                try {
-                    client.publish(getClientTopic(code, token), JSON.stringify(payload), { qos: 0 });
-                } catch {}
+                if (!code || !token) return;
+                postRelay(getClientTopic(code, token), payload);
             };
 
             const broadcastToClients = (override = {}) => {
                 if (appMode !== 'HOST' && !override.forceHost) return;
-                const client = mqttRef.current;
-                if (!client || !client.connected) return;
                 const st = { ...hostStateRef.current, ...override };
+                if (!st.roomCode) return;
                 const activeOnline = getActiveOnlineTokens();
                 const targetTokens = new Set([
                     ...(st.lobbyMembers || []).filter(m => !m.isManual).map(m => m.token),
@@ -2733,73 +2744,56 @@
                 });
             };
 
-            const connectHostMqtt = (code, brokerIndex = 0) => {
-                if (typeof mqtt === 'undefined') {
-                    setBanner({ type: 'warn', text: '⚠️ Không tải được thư viện mạng MQTT. Hãy kiểm tra mạng và tải lại trang.' });
-                    return;
+            const connectHostRelay = (code) => {
+                if (esRef.current) {
+                    try { esRef.current.close(); } catch {}
+                    esRef.current = null;
                 }
-                if (mqttRef.current) {
-                    try { mqttRef.current.end(true); } catch {}
-                    mqttRef.current = null;
-                }
-                brokerIdxRef.current = brokerIndex;
                 setHostConnStatus('connecting');
-                const brokerUrl = MQTT_BROKERS[brokerIndex % MQTT_BROKERS.length];
-                const client = mqtt.connect(brokerUrl, {
-                    clientId: `wm_host_${code}_${Math.random().toString(36).slice(2, 7)}`,
-                    clean: true,
-                    reconnectPeriod: 2000,
-                    connectTimeout: 8000,
-                    keepalive: 25
-                });
-                mqttRef.current = client;
+                const es = new EventSource(`${RELAY_BASE}/${getHostTopic(code)}/sse?since=30s`);
+                esRef.current = es;
 
-                let switchedFallback = false;
-                const fallbackTimer = setTimeout(() => {
-                    if (!client.connected && !switchedFallback && brokerIndex === 0) {
-                        switchedFallback = true;
-                        connectHostMqtt(code, 1);
-                    }
-                }, 7000);
-
-                client.on('connect', () => {
-                    clearTimeout(fallbackTimer);
+                es.addEventListener('open', () => {
                     setHostConnStatus('connected');
                     setBanner(prev => (prev && prev.type === 'warn' && prev.text.includes('kết nối')) ? null : prev);
-                    client.subscribe(getHostTopic(code), { qos: 0 }, () => {
-                        broadcastToClients({ forceHost: true, roomCode: code });
-                    });
                 });
 
-                client.on('reconnect', () => {
-                    setHostConnStatus('connecting');
-                });
-
-                client.on('offline', () => {
-                    setHostConnStatus('disconnected');
-                });
-
-                client.on('close', () => {
-                    if (mqttRef.current === client) setHostConnStatus('disconnected');
-                });
-
-                client.on('message', (topic, rawBuf) => {
+                es.onmessage = (ev) => {
                     try {
-                        const msg = JSON.parse(rawBuf.toString());
+                        const envelope = JSON.parse(ev.data);
+                        if (!envelope || envelope.event !== 'message' || !envelope.message) return;
+                        if (envelope.id) {
+                            if (seenMsgIdsRef.current.has(envelope.id)) return;
+                            seenMsgIdsRef.current.add(envelope.id);
+                            if (seenMsgIdsRef.current.size > 400) {
+                                const arr = Array.from(seenMsgIdsRef.current).slice(-200);
+                                seenMsgIdsRef.current = new Set(arr);
+                            }
+                        }
+                        const msg = JSON.parse(envelope.message);
                         if (hostMessageHandlerRef.current) {
                             hostMessageHandlerRef.current(msg);
                         }
                     } catch {}
-                });
+                };
+
+                es.onerror = () => {
+                    if (es.readyState === EventSource.CLOSED) {
+                        setHostConnStatus('disconnected');
+                    } else {
+                        setHostConnStatus('connecting');
+                    }
+                };
 
                 if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
                 pingIntervalRef.current = setInterval(() => {
                     setOnlineTokens(getActiveOnlineTokens());
-                }, 8000);
+                }, 10000);
             };
 
             const createHostRoom = () => {
-                destroyMqtt();
+                destroyRelay();
+                seenMsgIdsRef.current.clear();
                 const code = generateRoomCode(5);
                 setRoomCode(code);
                 setLobbyMembers([]);
@@ -2813,7 +2807,7 @@
                 setBanner(null);
                 setAppMode('HOST');
                 setLayoutMode('grid');
-                connectHostMqtt(code, 0);
+                connectHostRelay(code);
             };
 
             const openHostLobby = () => {
@@ -2825,12 +2819,9 @@
                 setPhase('HOST_LOBBY');
             };
 
-            const joinRoomAsPlayer = (code, name, existingToken = null, brokerIndex = 0) => {
-                if (typeof mqtt === 'undefined') {
-                    setPlayerJoinError('Không tải được thư viện kết nối. Hãy kiểm tra mạng và tải lại trang.');
-                    return;
-                }
-                destroyMqtt();
+            const joinRoomAsPlayer = (code, name, existingToken = null) => {
+                destroyRelay();
+                seenMsgIdsRef.current.clear();
                 const cleanCode = code.trim().toUpperCase();
                 const cleanName = name.trim();
                 const token = existingToken || `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -2845,79 +2836,76 @@
                 setPlayerConnStatus('connecting');
                 setRoomCode(cleanCode);
 
-                const brokerUrl = MQTT_BROKERS[brokerIndex % MQTT_BROKERS.length];
-                const client = mqtt.connect(brokerUrl, {
-                    clientId: `wm_p_${token}_${Math.random().toString(36).slice(2, 5)}`,
-                    clean: true,
-                    reconnectPeriod: 2000,
-                    connectTimeout: 8000,
-                    keepalive: 25
-                });
-                mqttRef.current = client;
+                const es = new EventSource(`${RELAY_BASE}/${getClientTopic(cleanCode, token)}/sse?since=15s`);
+                esRef.current = es;
 
                 let gotStateSync = false;
-                const syncTimeout = setTimeout(() => {
-                    if (!gotStateSync) {
-                        if (brokerIndex === 0) {
-                            joinRoomAsPlayer(cleanCode, cleanName, token, 1);
-                        } else {
-                            setPlayerConnStatus('disconnected');
-                            setPlayerJoinError(`Chưa thấy phản hồi từ phòng ${cleanCode}. Hãy kiểm tra đúng mã phòng và bảo Chủ phòng đang mở màn hình phòng chờ nhé.`);
-                        }
-                    }
-                }, 7000);
+                let joinRetryCount = 0;
 
                 const sendJoinPacket = () => {
-                    if (!client.connected) return;
-                    client.publish(getHostTopic(cleanCode), JSON.stringify({ type: 'JOIN', token, name: cleanName }), { qos: 0 });
+                    postRelay(getHostTopic(cleanCode), { type: 'JOIN', token, name: cleanName });
                 };
 
-                client.on('connect', () => {
-                    client.subscribe(getClientTopic(cleanCode, token), { qos: 0 }, () => {
+                es.addEventListener('open', () => {
+                    sendJoinPacket();
+                });
+
+                // Gửi lại gói JOIN sau 2.5s nếu chưa nhận phản hồi
+                const retryTimer = setInterval(() => {
+                    if (gotStateSync) { clearInterval(retryTimer); return; }
+                    joinRetryCount += 1;
+                    if (joinRetryCount <= 3) {
                         sendJoinPacket();
-                    });
-                });
+                    } else {
+                        clearInterval(retryTimer);
+                        setPlayerConnStatus('disconnected');
+                        setPlayerJoinError(`Chưa thấy phản hồi từ phòng ${cleanCode}. Hãy kiểm tra đúng mã phòng và bảo Chủ phòng đang mở màn hình phòng chờ (chấm xanh 🟢).`);
+                    }
+                }, 2500);
 
-                client.on('reconnect', () => {
-                    setPlayerConnStatus('connecting');
-                });
-
-                client.on('offline', () => {
-                    setPlayerConnStatus('disconnected');
-                });
-
-                client.on('message', (topic, rawBuf) => {
+                es.onmessage = (ev) => {
                     try {
-                        const msg = JSON.parse(rawBuf.toString());
+                        const envelope = JSON.parse(ev.data);
+                        if (!envelope || envelope.event !== 'message' || !envelope.message) return;
+                        if (envelope.id) {
+                            if (seenMsgIdsRef.current.has(envelope.id)) return;
+                            seenMsgIdsRef.current.add(envelope.id);
+                        }
+                        const msg = JSON.parse(envelope.message);
                         if (msg && msg.type === 'STATE_SYNC' && msg.state) {
                             gotStateSync = true;
-                            clearTimeout(syncTimeout);
+                            clearInterval(retryTimer);
                             setPlayerConnStatus('connected');
                             setAppMode('PLAYER');
+                            const hydrated = hydratePlayerViewState(msg.state);
                             setPlayerRoomState(prev => {
                                 const prevCount = prev?.chatMessages?.length || 0;
-                                const nextCount = msg.state.chatMessages?.length || 0;
+                                const nextCount = hydrated.chatMessages?.length || 0;
                                 if (!chatOpenRef.current && nextCount > prevCount) {
                                     setUnreadChatCount(c => c + (nextCount - prevCount));
                                 }
-                                return msg.state;
+                                return hydrated;
                             });
                         } else if (msg && msg.type === 'KICKED') {
-                            clearTimeout(syncTimeout);
-                            destroyMqtt();
+                            clearInterval(retryTimer);
+                            destroyRelay();
                             setAppMode('HOME');
                             setPlayerRoomState(null);
                             setPlayerJoinError('Bạn đã bị Chủ phòng mời ra khỏi phòng.');
                         }
                     } catch {}
-                });
+                };
+
+                es.onerror = () => {
+                    if (gotStateSync) setPlayerConnStatus('connecting');
+                };
 
                 if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
                 pingIntervalRef.current = setInterval(() => {
-                    if (client.connected) {
-                        client.publish(getHostTopic(cleanCode), JSON.stringify({ type: 'PING', token, name: cleanName }), { qos: 0 });
+                    if (gotStateSync) {
+                        postRelay(getHostTopic(cleanCode), { type: 'PING', token, name: cleanName });
                     }
-                }, 10000);
+                }, 15000);
             };
 
             // Tự nối lại ngay khi chuyển từ Zalo/Messenger quay lại Safari trên iPhone!
@@ -2925,18 +2913,18 @@
                 const handleResume = () => {
                     if (document.visibilityState === 'hidden') return;
                     if (appMode === 'HOST' && roomCode) {
-                        const c = mqttRef.current;
-                        if (!c || !c.connected) {
-                            connectHostMqtt(roomCode, brokerIdxRef.current);
+                        const es = esRef.current;
+                        if (!es || es.readyState !== EventSource.OPEN) {
+                            connectHostRelay(roomCode);
                         } else {
                             broadcastToClients({ forceHost: true, roomCode });
                         }
                     } else if (appMode === 'PLAYER' && myPlayerInfo) {
-                        const c = mqttRef.current;
-                        if (!c || !c.connected) {
-                            joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token, 0);
+                        const es = esRef.current;
+                        if (!es || es.readyState !== EventSource.OPEN) {
+                            joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token);
                         } else {
-                            c.publish(getHostTopic(myPlayerInfo.roomCode), JSON.stringify({ type: 'JOIN', token: myPlayerInfo.token, name: myPlayerInfo.name }), { qos: 0 });
+                            postRelay(getHostTopic(myPlayerInfo.roomCode), { type: 'JOIN', token: myPlayerInfo.token, name: myPlayerInfo.name });
                         }
                     }
                 };
@@ -2950,16 +2938,14 @@
 
             const handlePlayerReconnect = () => {
                 if (!myPlayerInfo) return;
-                joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token, 0);
+                joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token);
             };
 
             const handleLeaveRoom = () => {
-                if (appMode === 'PLAYER' && myPlayerInfo && mqttRef.current?.connected) {
-                    try {
-                        mqttRef.current.publish(getHostTopic(myPlayerInfo.roomCode), JSON.stringify({ type: 'LEAVE', token: myPlayerInfo.token }), { qos: 0 });
-                    } catch {}
+                if (appMode === 'PLAYER' && myPlayerInfo) {
+                    postRelay(getHostTopic(myPlayerInfo.roomCode), { type: 'LEAVE', token: myPlayerInfo.token });
                 }
-                destroyMqtt();
+                destroyRelay();
                 setAppMode('HOME');
                 setPlayerRoomState(null);
                 setRoomCode('');
@@ -2968,14 +2954,8 @@
             };
 
             const sendPlayerMessage = (payload) => {
-                if (!myPlayerInfo || !mqttRef.current?.connected) return;
-                try {
-                    mqttRef.current.publish(
-                        getHostTopic(myPlayerInfo.roomCode),
-                        JSON.stringify({ ...payload, token: myPlayerInfo.token }),
-                        { qos: 0 }
-                    );
-                } catch {}
+                if (!myPlayerInfo) return;
+                postRelay(getHostTopic(myPlayerInfo.roomCode), { ...payload, token: myPlayerInfo.token });
             };
 
             const handleHostSendChat = (channel, text) => {
@@ -4441,7 +4421,7 @@
                                 {hostConnStatus !== 'connected' && (
                                     <button
                                         type="button"
-                                        onClick={() => connectHostMqtt(roomCode, (brokerIdxRef.current + 1) % MQTT_BROKERS.length)}
+                                        onClick={() => connectHostRelay(roomCode)}
                                         className="px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-600 text-[11px] font-black text-white"
                                     >
                                         🔄 Nối lại
