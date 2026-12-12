@@ -3,11 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V15 - Chuẩn Bộ Ma Sói BGV.VN</title>
+    <title>WolfMaster V16 - Phòng Ma Sói Online & Quản Trò BGV.VN</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <style>
         body { background-color: #0a0a0a; color: #fff; overscroll-behavior: none; user-select: none; }
         .safe-top-wrap { padding-top: max(1rem, calc(env(safe-area-inset-top) + 0.5rem)); padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
@@ -67,7 +68,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const { useState, useEffect, useMemo } = React;
+        const { useState, useEffect, useMemo, useRef } = React;
 
         // === ENGINE_START ===
         const STORAGE_SESSION_KEY = 'wolfmaster_v5_session';
@@ -900,6 +901,297 @@
                 winResult
             };
         };
+
+        // ================== MULTIPLAYER ROOM ENGINE (V16) ==================
+        const ROOM_SESSION_KEY = 'wolfmaster_v16_room_session';
+        const ROOM_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+        const generateRoomCode = (len = 5) => {
+            let out = '';
+            for (let i = 0; i < len; i++) {
+                out += ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)];
+            }
+            return out;
+        };
+
+        const getRoomPeerId = (code) => `wolfmaster-v16-${String(code || '').trim().toUpperCase()}`;
+
+        const hasAliveSoiAnh = (players) => (players || []).some(p => p.isAlive && p.role?.id === 'soi_anh');
+
+        const isActiveWolfPackMember = (player, players) => {
+            if (!player) return false;
+            if (player.role?.id === 'soi_em') return !hasAliveSoiAnh(players) || player.faction === 'Sói';
+            return isWolfFaction(player);
+        };
+
+        const getPlayerChatChannels = (player, players, gameState, phase, isHost = false) => {
+            if (isHost) return ['all', 'wolves', 'lovers', 'dead'];
+            const channels = ['all'];
+            if (!player) return channels;
+            if (phase === 'NIGHT' || phase === 'DAY' || phase === 'GAME_OVER') {
+                if (isActiveWolfPackMember(player, players) || (player.role?.id === 'soi_em' && phase === 'GAME_OVER')) {
+                    channels.push('wolves');
+                }
+                if (gameState?.lovers && gameState.lovers.includes(player.id)) {
+                    channels.push('lovers');
+                }
+                if (!player.isAlive) {
+                    channels.push('dead');
+                }
+            }
+            return channels;
+        };
+
+        const canSendToChannel = (player, players, channel, gameState, phase, isHost = false) => {
+            if (isHost) return true;
+            const allowed = getPlayerChatChannels(player, players, gameState, phase, false);
+            if (!allowed.includes(channel)) return false;
+            if (channel === 'all') {
+                if (phase === 'SETUP_DECK' || phase === 'SETUP_SEATS' || phase === 'GAME_OVER') return true;
+                if (phase === 'NIGHT') return false; // Ban đêm khóa chat chung
+                if (!player || !player.isAlive) return false;
+                if (gameState?.mutedDayTargetId === player.id) return false;
+                return true;
+            }
+            if (channel === 'wolves' || channel === 'lovers') {
+                return !!(player && player.isAlive);
+            }
+            if (channel === 'dead') {
+                return !!(player && !player.isAlive);
+            }
+            return false;
+        };
+
+        const getStepActivePlayerIds = (step, players, gameState, nightData) => {
+            if (!step || step.isBluff) return [];
+            const alive = (players || []).filter(p => p.isAlive);
+            const mutedId = nightData ? nightData.mutedId : null;
+            let holders = [];
+            if (step.id === 'soi_anh') {
+                holders = alive.filter(p => p.role?.id === 'soi_anh' || p.role?.id === 'soi_em');
+            } else if (step.id === 'soi_thuong') {
+                holders = alive.filter(p => isActiveWolfPackMember(p, players));
+            } else if (step.id === 'soi_em_revenge') {
+                holders = alive.filter(p => p.role?.id === 'soi_em');
+            } else if (step.actionType === 'lovers_info') {
+                const loverSet = new Set(gameState?.lovers || []);
+                holders = alive.filter(p => loverSet.has(p.id));
+            } else {
+                holders = alive.filter(p => p.role?.id === step.id);
+            }
+            if (step.id !== 'nguyet_nu' && mutedId !== null && mutedId !== undefined) {
+                holders = holders.filter(p => p.id !== mutedId);
+            }
+            return holders.map(p => p.id);
+        };
+
+        const buildPlayerViewState = (ctx) => {
+            const {
+                roomCode,
+                phase,
+                players = [],
+                lobbyMembers = [],
+                deckCount = 0,
+                nightCount = 1,
+                nightSteps = [],
+                currentStepIdx = 0,
+                nightData = {},
+                gameState = {},
+                dayStage = 'DISCUSS',
+                ballots = [],
+                morningReport = null,
+                winResult = null,
+                discussLeft = 0,
+                discussRunning = false,
+                voteLeft = 0,
+                voteRunning = false,
+                chatMessages = [],
+                privateHints = {},
+                nightSubmissions = {},
+                onlineTokens = [],
+                viewerToken = null
+            } = ctx;
+
+            const onlineSet = new Set(onlineTokens || []);
+            const viewerPlayer = players.find(p => p.peerToken && p.peerToken === viewerToken) || null;
+            const viewerId = viewerPlayer ? viewerPlayer.id : null;
+            const isGameOver = phase === 'GAME_OVER';
+
+            const voteCounts = tallyBallots(ballots, gameState.ravenTargetId, gameState.mayorId);
+            const votedIds = new Set(ballots.map(b => b.voterId));
+            const viewerIsWolf = viewerPlayer ? isActiveWolfPackMember(viewerPlayer, players) : false;
+            const viewerIsWolfBro = viewerPlayer && (viewerPlayer.role?.id === 'soi_anh' || viewerPlayer.role?.id === 'soi_em');
+            const viewerIsLover = viewerId !== null && (gameState.lovers || []).includes(viewerId);
+            const viewerIsThreeBro = viewerPlayer && viewerPlayer.role?.id === 'ba_anh_em';
+
+            const publicPlayers = players.map((p, idx) => {
+                const isSelf = viewerId !== null && p.id === viewerId;
+                const revealRole = isSelf || isGameOver;
+                let knownTeamBadge = null;
+                if (!isSelf && !isGameOver && viewerPlayer) {
+                    if (viewerIsWolf && isActiveWolfPackMember(p, players)) {
+                        knownTeamBadge = '🐺 Sói';
+                    } else if (viewerIsWolfBro && (p.role?.id === 'soi_anh' || p.role?.id === 'soi_em')) {
+                        knownTeamBadge = '🐺 Huynh Đệ';
+                    }
+                    if (viewerIsLover && (gameState.lovers || []).includes(p.id)) {
+                        knownTeamBadge = knownTeamBadge ? `${knownTeamBadge} • 💘` : '💘 Cặp Đôi';
+                    }
+                    if (viewerIsThreeBro && p.role?.id === 'ba_anh_em') {
+                        knownTeamBadge = '🤝 3 Anh Em';
+                    }
+                }
+                return {
+                    id: p.id,
+                    seatNumber: idx + 1,
+                    name: p.name,
+                    isAlive: p.isAlive,
+                    online: p.peerToken ? onlineSet.has(p.peerToken) : true,
+                    isSelf,
+                    canVote: p.canVote,
+                    isMayor: gameState.mayorId === p.id,
+                    isRaven: gameState.ravenTargetId === p.id,
+                    isMutedDay: gameState.mutedDayTargetId === p.id,
+                    isFoolRevealed: p.role?.id === 'thang_ngoc' && !!gameState.foolRevealed,
+                    sectGroup: gameState.sectGroups ? (gameState.sectGroups[p.id] || null) : null,
+                    voteCount: dayStage === 'VOTE' ? (voteCounts[p.id] || 0) : 0,
+                    hasVoted: dayStage === 'VOTE' && votedIds.has(p.id),
+                    knownTeamBadge,
+                    role: revealRole && p.role ? {
+                        id: p.role.id,
+                        name: p.role.name,
+                        type: p.role.type,
+                        img: p.role.img,
+                        desc: p.role.desc
+                    } : null,
+                    faction: revealRole ? p.faction : null
+                };
+            });
+
+            // Active night turn for this viewer ONLY
+            let activeNightTurn = null;
+            if (phase === 'NIGHT' && viewerId !== null && nightSteps.length > 0) {
+                const step = nightSteps[Math.min(currentStepIdx, nightSteps.length - 1)];
+                const activeIds = getStepActivePlayerIds(step, players, gameState, nightData);
+                if (activeIds.includes(viewerId)) {
+                    const stepKey = `${nightCount}_${currentStepIdx}_${step.id}`;
+                    const stepSubs = nightSubmissions[stepKey] || {};
+                    const disabledIds = [];
+                    if (step.effect === 'protect') {
+                        if (gameState.lastProtectedId !== null && gameState.lastProtectedId !== undefined) disabledIds.push(gameState.lastProtectedId);
+                        const lg = players.find(p => p.isAlive && p.role?.id === 'co_be');
+                        if (lg) disabledIds.push(lg.id);
+                    }
+                    if (step.effect === 'mute' && gameState.lastMutedId !== null && gameState.lastMutedId !== undefined) disabledIds.push(gameState.lastMutedId);
+                    if (step.effect === 'hypnotize' && gameState.lastHypnotizedId !== null && gameState.lastHypnotizedId !== undefined) disabledIds.push(gameState.lastHypnotizedId);
+                    if (step.effect === 'raven_mark' && gameState.lastRavenId !== null && gameState.lastRavenId !== undefined) disabledIds.push(gameState.lastRavenId);
+
+                    const wolfPicks = {};
+                    if (step.actionType === 'wolf_pack') {
+                        Object.entries(stepSubs).forEach(([pid, sub]) => {
+                            const wp = players.find(x => x.id === parseInt(pid, 10));
+                            if (wp && sub && sub.targetId !== undefined && sub.targetId !== null) {
+                                const tp = players.find(x => x.id === sub.targetId);
+                                wolfPicks[wp.name] = tp ? tp.name : `#${sub.targetId + 1}`;
+                            }
+                        });
+                    }
+
+                    const bittenPlayer = nightData.wolfKillId !== null && nightData.wolfKillId !== undefined
+                        ? players.find(p => p.id === nightData.wolfKillId)
+                        : null;
+
+                    activeNightTurn = {
+                        stepKey,
+                        stepId: step.id,
+                        stepName: step.name,
+                        stepImg: step.img,
+                        actionType: step.actionType,
+                        effect: step.effect,
+                        prompt: step.prompt,
+                        maxSelect: step.actionType === 'choose_2' ? 2 : 1,
+                        disabledIds,
+                        mySubmission: stepSubs[viewerId] || null,
+                        wolfPicks,
+                        extraData: {
+                            canHeal: (gameState.witchHeal || 0) > 0,
+                            canPoison: (gameState.witchPoison || 0) > 0,
+                            bittenPlayerId: (gameState.witchHeal || 0) > 0 && bittenPlayer ? bittenPlayer.id : null,
+                            bittenPlayerName: (gameState.witchHeal || 0) > 0 && bittenPlayer ? bittenPlayer.name : null,
+                            canConvert: !gameState.usedInfect && bittenPlayer !== null,
+                            devilBittenName: bittenPlayer ? bittenPlayer.name : null,
+                            thiefPool: step.actionType === 'thief_pick' ? (gameState.thiefPool || []).map(rid => {
+                                const r = getRoleById(rid);
+                                return { id: rid, name: r ? r.name : rid, type: r ? r.type : '', img: r ? r.img : CARD_BACK_IMG };
+                            }) : [],
+                            actorPool: step.actionType === 'actor_pick' ? (gameState.actorPool || []).map((item, idx) => {
+                                const r = getRoleById(item.roleId);
+                                return { idx, roleId: item.roleId, name: r ? r.name : item.roleId, used: !!item.used };
+                            }) : [],
+                            apothecarySleep: gameState.apothecarySleep || 0,
+                            apothecaryCure: gameState.apothecaryCure || 0,
+                            loversNames: step.actionType === 'lovers_info'
+                                ? (gameState.lovers || []).map(id => players.find(p => p.id === id)?.name).filter(Boolean)
+                                : [],
+                            lastDeadNames: step.actionType === 'medium_info' ? (gameState.lastDeadNames || []) : []
+                        }
+                    };
+                }
+            }
+
+            const allowedChannels = getPlayerChatChannels(viewerPlayer, players, gameState, phase, false);
+            const allowedSet = new Set(allowedChannels);
+            const filteredChat = (chatMessages || []).filter(m => allowedSet.has(m.channel)).slice(-80);
+
+            const myBallot = viewerId !== null ? (ballots.find(b => b.voterId === viewerId) || null) : null;
+            const canIVote = phase === 'DAY' && dayStage === 'VOTE' && viewerPlayer && viewerPlayer.isAlive && viewerPlayer.canVote && gameState.mutedDayTargetId !== viewerId;
+
+            return {
+                roomCode,
+                phase,
+                nightCount,
+                dayStage,
+                deckCount,
+                lobbyMembers: (lobbyMembers || []).map((m, idx) => ({
+                    token: m.token,
+                    name: m.name,
+                    seatNumber: idx + 1,
+                    online: m.isManual ? true : onlineSet.has(m.token),
+                    isManual: !!m.isManual,
+                    isSelf: m.token === viewerToken
+                })),
+                publicPlayers,
+                myPlayer: viewerPlayer ? {
+                    id: viewerPlayer.id,
+                    name: viewerPlayer.name,
+                    isAlive: viewerPlayer.isAlive,
+                    faction: viewerPlayer.faction,
+                    role: viewerPlayer.role ? {
+                        id: viewerPlayer.role.id,
+                        name: viewerPlayer.role.name,
+                        type: viewerPlayer.role.type,
+                        img: viewerPlayer.role.img,
+                        desc: viewerPlayer.role.desc
+                    } : null
+                } : null,
+                myPrivateHint: viewerId !== null ? (privateHints[viewerId] || null) : null,
+                activeNightTurn,
+                morningReport,
+                winResult: isGameOver ? winResult : null,
+                discussLeft,
+                discussRunning,
+                voteLeft,
+                voteRunning,
+                canIVote,
+                myVoteTargetId: myBallot ? myBallot.targetId : undefined, // undefined = not voted, null = abstain, number = playerId
+                allowedChannels,
+                sendPermissions: allowedChannels.reduce((acc, ch) => {
+                    acc[ch] = canSendToChannel(viewerPlayer, players, ch, gameState, phase, false);
+                    return acc;
+                }, {}),
+                chatMessages: filteredChat
+            };
+        };
         // === ENGINE_END ===
 
         const INITIAL_GAME_STATE = {
@@ -1176,8 +1468,942 @@
             );
         };
 
+
+        const CHAT_CHANNEL_META = {
+            all: { label: '💬 Chung', activeCls: 'bg-blue-600 text-white border-blue-400', badgeCls: 'text-blue-300' },
+            wolves: { label: '🐺 Phe Sói', activeCls: 'bg-red-700 text-white border-red-400', badgeCls: 'text-red-300' },
+            lovers: { label: '💘 Cặp Đôi', activeCls: 'bg-pink-700 text-white border-pink-400', badgeCls: 'text-pink-300' },
+            dead: { label: '👻 Phòng Ma', activeCls: 'bg-purple-700 text-white border-purple-400', badgeCls: 'text-purple-300' }
+        };
+
+        const ChatDrawer = ({ isOpen, onClose, channels = ['all'], sendPermissions = {}, messages = [], onSend, activeChannel, setActiveChannel, myName }) => {
+            const [draft, setDraft] = useState('');
+            const endRef = useRef(null);
+
+            const currentCh = channels.includes(activeChannel) ? activeChannel : (channels[0] || 'all');
+            const chMessages = useMemo(() => messages.filter(m => m.channel === currentCh), [messages, currentCh]);
+            const canSend = !!sendPermissions[currentCh];
+
+            useEffect(() => {
+                if (isOpen && endRef.current) {
+                    endRef.current.scrollIntoView({ behavior: 'smooth' });
+                }
+            }, [isOpen, chMessages.length, currentCh]);
+
+            if (!isOpen) return null;
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                const text = draft.trim();
+                if (!text || !canSend) return;
+                onSend(currentCh, text);
+                setDraft('');
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4" onClick={onClose}>
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-md h-[78vh] bg-gray-950 border border-gray-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl"
+                    >
+                        <div className="p-3 border-b border-gray-800 flex items-center justify-between shrink-0 bg-gray-900">
+                            <h3 className="font-black text-sm text-white uppercase tracking-wider">💬 Chat Kín Trong Phòng</h3>
+                            <button type="button" onClick={onClose} className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-200">
+                                Đóng ✕
+                            </button>
+                        </div>
+
+                        <div className="flex gap-1.5 p-2 bg-gray-900/70 border-b border-gray-800 overflow-x-auto shrink-0">
+                            {channels.map(ch => {
+                                const meta = CHAT_CHANNEL_META[ch] || { label: ch, activeCls: 'bg-gray-700 text-white' };
+                                const count = messages.filter(m => m.channel === ch).length;
+                                return (
+                                    <button
+                                        key={ch}
+                                        type="button"
+                                        onClick={() => setActiveChannel(ch)}
+                                        className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                                            currentCh === ch ? meta.activeCls : 'bg-gray-900 border-gray-700 text-gray-400 hover:text-white'
+                                        }`}
+                                    >
+                                        {meta.label} {count > 0 ? `(${count})` : ''}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                            {chMessages.length === 0 ? (
+                                <div className="text-center text-xs text-gray-500 py-10 italic">
+                                    Chưa có tin nhắn nào trong kênh {CHAT_CHANNEL_META[currentCh]?.label || currentCh}...
+                                </div>
+                            ) : chMessages.map(m => {
+                                const isMine = m.senderName === myName && !m.isHost;
+                                return (
+                                    <div key={m.id} className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                                        <div className="text-[10px] text-gray-400 mb-0.5 px-1">
+                                            {m.isHost ? <span className="text-amber-400 font-black">👑 Quản Trò</span> : <span className="font-bold text-gray-300">{m.senderName}</span>}
+                                            <span className="ml-1.5 opacity-60">{m.time}</span>
+                                        </div>
+                                        <div className={`max-w-[85%] px-3 py-2 rounded-2xl text-sm break-words ${
+                                            m.isHost
+                                                ? 'bg-amber-950/80 border border-amber-600/70 text-amber-100'
+                                                : isMine
+                                                    ? 'bg-red-700 text-white'
+                                                    : 'bg-gray-800 border border-gray-700 text-gray-100'
+                                        }`}>
+                                            {m.text}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                            <div ref={endRef} />
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="p-2.5 border-t border-gray-800 bg-gray-900 shrink-0 flex gap-2">
+                            {canSend ? (
+                                <>
+                                    <input
+                                        type="text"
+                                        value={draft}
+                                        onChange={(e) => setDraft(e.target.value)}
+                                        placeholder={`Nhắn vào ${CHAT_CHANNEL_META[currentCh]?.label || 'kênh'}...`}
+                                        className="flex-1 px-3 py-2.5 rounded-xl bg-gray-800 border border-gray-700 text-sm text-white focus:border-red-500 focus:outline-none"
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={!draft.trim()}
+                                        className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-gray-700 disabled:text-gray-500 text-white text-xs font-black uppercase"
+                                    >
+                                        Gửi
+                                    </button>
+                                </>
+                            ) : (
+                                <div className="w-full text-center text-xs text-gray-400 py-2">
+                                    🔒 Kênh này hiện đang khóa gửi tin nhắn (chỉ đọc).
+                                </div>
+                            )}
+                        </form>
+                    </div>
+                </div>
+            );
+        };
+
+        const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting }) => {
+            const [joinCode, setJoinCode] = useState(initialCode || '');
+            const [playerName, setPlayerName] = useState(savedPlayerSession?.name || '');
+
+            useEffect(() => {
+                if (initialCode) setJoinCode(initialCode);
+            }, [initialCode]);
+
+            const handleJoinSubmit = (e) => {
+                e.preventDefault();
+                const code = joinCode.trim().toUpperCase();
+                const name = playerName.trim();
+                if (!code || !name) return;
+                onJoinRoom(code, name);
+            };
+
+            return (
+                <div className="max-w-md mx-auto px-4 safe-top-wrap min-h-screen flex flex-col justify-center font-sans relative">
+                    <div className="bg-theme-layer bg-setup" />
+
+                    <div className="text-center mb-6">
+                        <div className="text-5xl mb-2">🐺</div>
+                        <h1 className="text-3xl font-black text-red-500 tracking-[0.15em] drop-shadow-[0_2px_10px_rgba(239,68,68,0.4)]">
+                            WOLF MASTER
+                        </h1>
+                        <p className="text-xs text-gray-400 mt-1">Ma Sói chuẩn BGV.VN • Chơi kín trên điện thoại</p>
+                    </div>
+
+                    {savedPlayerSession && (
+                        <button
+                            type="button"
+                            onClick={onReconnectSaved}
+                            disabled={isConnecting}
+                            className="mb-4 w-full p-3.5 rounded-2xl bg-emerald-950/70 hover:bg-emerald-900/70 border-2 border-emerald-500/80 text-left flex items-center justify-between gap-2 shadow-lg transition"
+                        >
+                            <div>
+                                <div className="text-xs font-black text-emerald-300 uppercase">🔄 Kết nối lại phòng gần nhất</div>
+                                <div className="text-sm font-bold text-white mt-0.5">
+                                    Phòng <span className="font-mono text-yellow-300">{savedPlayerSession.roomCode}</span> • {savedPlayerSession.name}
+                                </div>
+                            </div>
+                            <span className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black shrink-0">Vào lại</span>
+                        </button>
+                    )}
+
+                    {/* FORM VÀO PHÒNG BẰNG MÃ */}
+                    <form onSubmit={handleJoinSubmit} className="bg-gray-900/90 border border-gray-700 rounded-2xl p-4 mb-4 space-y-3 shadow-2xl">
+                        <div className="flex items-center justify-between">
+                            <h2 className="text-sm font-black text-white uppercase tracking-wider">📱 Vào Phòng Bằng Mã</h2>
+                            {initialCode && <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-900/80 text-emerald-300 font-bold">Đã điền từ link mời</span>}
+                        </div>
+                        <div className="grid grid-cols-5 gap-2">
+                            <input
+                                type="text"
+                                value={joinCode}
+                                onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+                                placeholder="MÃ PHÒNG"
+                                className="col-span-2 p-3 rounded-xl bg-gray-800 border border-gray-600 text-center font-mono font-black tracking-widest text-yellow-300 uppercase focus:border-red-500 focus:outline-none"
+                            />
+                            <input
+                                type="text"
+                                value={playerName}
+                                onChange={(e) => setPlayerName(e.target.value.slice(0, 20))}
+                                placeholder="Tên của bạn..."
+                                className="col-span-3 p-3 rounded-xl bg-gray-800 border border-gray-600 text-sm font-bold text-white focus:border-red-500 focus:outline-none"
+                            />
+                        </div>
+                        {joinError && (
+                            <div className="p-2.5 rounded-xl bg-red-950/70 border border-red-700 text-red-200 text-xs font-semibold">
+                                ⚠️ {joinError}
+                            </div>
+                        )}
+                        <button
+                            type="submit"
+                            disabled={!joinCode.trim() || !playerName.trim() || isConnecting}
+                            className="w-full py-3.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-gray-700 disabled:text-gray-400 text-white font-black uppercase tracking-wider shadow-lg transition"
+                        >
+                            {isConnecting ? '⏳ Đang kết nối phòng...' : '🚪 Vào Phòng Ngay'}
+                        </button>
+                    </form>
+
+                    {/* TẠO PHÒNG HOST */}
+                    <button
+                        type="button"
+                        onClick={onCreateRoom}
+                        disabled={isConnecting}
+                        className="w-full p-4 rounded-2xl bg-gradient-to-r from-amber-700 to-red-700 hover:from-amber-600 hover:to-red-600 border border-amber-400/50 text-white font-black text-left flex items-center justify-between shadow-xl mb-3 transition"
+                    >
+                        <div>
+                            <div className="text-base uppercase tracking-wide">🏠 Tạo Phòng Online (Chủ Phòng)</div>
+                            <div className="text-[11px] font-medium text-amber-100/90 mt-0.5">Tạo mã phòng, chọn lá bài, chia ngẫu nhiên & chat kín</div>
+                        </div>
+                        <span className="text-2xl">➔</span>
+                    </button>
+
+                    {/* CHƠI OFFLINE 1 MÁY */}
+                    <button
+                        type="button"
+                        onClick={onStartOffline}
+                        className="w-full p-3.5 rounded-2xl bg-gray-900/80 hover:bg-gray-800 border border-gray-700 text-gray-200 text-left flex items-center justify-between transition"
+                    >
+                        <div>
+                            <div className="text-sm font-bold">🃏 Chế Độ Quản Trò 1 Máy (Offline)</div>
+                            <div className="text-[11px] text-gray-400 mt-0.5">Dùng khi chơi bài giấy truyền thống, không cần phòng</div>
+                        </div>
+                        <span className="text-gray-400 font-bold">➔</span>
+                    </button>
+                </div>
+            );
+        };
+
+        const PlayerRoomView = ({
+            roomState,
+            connStatus,
+            onReconnect,
+            onLeaveRoom,
+            onSendNightAction,
+            onSendVote,
+            onSendChat,
+            chatOpen,
+            setChatOpen,
+            activeChatChannel,
+            setActiveChatChannel,
+            unreadChatCount,
+            myName
+        }) => {
+            const [cardRevealed, setCardRevealed] = useState(false);
+            const [selectedTargets, setSelectedTargets] = useState([]);
+            const [witchHealToggle, setWitchHealToggle] = useState(false);
+            const [apothMode, setApothMode] = useState('sleep'); // 'sleep' | 'cure'
+
+            const phase = roomState?.phase || 'SETUP_DECK';
+            const dayStage = roomState?.dayStage || 'DISCUSS';
+            const activeTurn = roomState?.activeNightTurn || null;
+
+            // Reset local selection whenever active night step changes
+            useEffect(() => {
+                setSelectedTargets([]);
+                setWitchHealToggle(false);
+            }, [activeTurn?.stepKey]);
+
+            const bgThemeClass =
+                phase === 'NIGHT' ? 'bg-night' :
+                phase === 'DAY' ? (dayStage === 'VOTE' ? 'bg-day-vote' : 'bg-day-discuss') :
+                'bg-setup';
+
+            const myPlayer = roomState?.myPlayer || null;
+            const publicPlayers = roomState?.publicPlayers || [];
+            const lobbyMembers = roomState?.lobbyMembers || [];
+            const allowedChannels = roomState?.allowedChannels || ['all'];
+
+            const isNightTargetSelectable = (p) => {
+                if (!activeTurn || !p.isAlive) return false;
+                if (activeTurn.disabledIds && activeTurn.disabledIds.includes(p.id)) return false;
+                if (activeTurn.actionType === 'choose_1' || activeTurn.actionType === 'choose_2' || activeTurn.actionType === 'wolf_pack') {
+                    return true;
+                }
+                if (activeTurn.actionType === 'witch_potion' && activeTurn.extraData?.canPoison) {
+                    return true;
+                }
+                if (activeTurn.actionType === 'apothecary') {
+                    return (apothMode === 'sleep' && activeTurn.extraData?.apothecarySleep > 0) ||
+                           (apothMode === 'cure' && activeTurn.extraData?.apothecaryCure > 0);
+                }
+                return false;
+            };
+
+            const isDayVoteSelectable = (p) => {
+                return phase === 'DAY' && dayStage === 'VOTE' && !!roomState?.canIVote && p.isAlive && !p.isSelf;
+            };
+
+            const handleTileClick = (p) => {
+                if (phase === 'DAY' && isDayVoteSelectable(p)) {
+                    onSendVote(p.id);
+                    return;
+                }
+                if (phase === 'NIGHT' && isNightTargetSelectable(p)) {
+                    const maxSel = activeTurn.maxSelect || 1;
+                    setSelectedTargets(prev => {
+                        if (prev.includes(p.id)) return prev.filter(id => id !== p.id);
+                        if (maxSel === 1) return [p.id];
+                        if (prev.length >= maxSel) return [...prev.slice(1), p.id];
+                        return [...prev, p.id];
+                    });
+                }
+            };
+
+            const openChannel = (ch) => {
+                setActiveChatChannel(ch);
+                setChatOpen(true);
+            };
+
+            return (
+                <div className="max-w-xl mx-auto px-3 sm:px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative pb-10">
+                    <div className={`bg-theme-layer ${bgThemeClass}`} />
+
+                    {/* TOP BAR */}
+                    <div className="flex items-center justify-between gap-2 mb-3 bg-black/50 backdrop-blur-md border border-white/10 rounded-2xl px-3 py-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                connStatus === 'connected' ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' :
+                                connStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-red-500'
+                            }`} />
+                            <div className="min-w-0">
+                                <div className="text-xs font-black text-white truncate">
+                                    Phòng <span className="font-mono text-yellow-300">{roomState?.roomCode || '...'}</span>
+                                </div>
+                                <div className="text-[10px] text-gray-300 truncate">{myName}</div>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            {connStatus !== 'connected' && (
+                                <button type="button" onClick={onReconnect} className="px-2.5 py-1.5 rounded-xl bg-amber-600 text-white text-[11px] font-black">
+                                    🔄 Kết nối lại
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setChatOpen(true)}
+                                className="relative px-3 py-1.5 rounded-xl bg-blue-900/80 border border-blue-500/70 text-blue-100 text-xs font-black"
+                            >
+                                💬 Chat
+                                {unreadChatCount > 0 && (
+                                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 border border-white text-[10px] font-black text-white flex items-center justify-center">
+                                        {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                                    </span>
+                                )}
+                            </button>
+                            <button type="button" onClick={onLeaveRoom} className="px-2.5 py-1.5 rounded-xl bg-gray-800/90 border border-gray-600 text-gray-300 text-[11px] font-bold">
+                                Rời
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* THẺ BÀI BÍ MẬT CỦA NGƯỜI CHƠI (MẶC ĐỊNH ÚP CHỐNG NHÌN TRỘM) */}
+                    {myPlayer && myPlayer.role && phase !== 'SETUP_DECK' && phase !== 'SETUP_SEATS' && (
+                        <div className="mb-3">
+                            {!cardRevealed ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setCardRevealed(true)}
+                                    className="w-full p-3 rounded-2xl bg-gray-900/90 border-2 border-amber-500/60 hover:border-amber-400 flex items-center justify-between gap-3 shadow-lg transition"
+                                >
+                                    <div className="flex items-center gap-3">
+                                        <img src={CARD_BACK_IMG} alt="Úp bài" className="w-11 h-11 rounded-xl object-cover border border-amber-600/70 shrink-0" />
+                                        <div className="text-left">
+                                            <div className="text-sm font-black text-amber-300">🃏 Lá bài bí mật của bạn (Đang úp)</div>
+                                            <div className="text-[11px] text-gray-400">Chạm để mở xem vai & kết quả soi — tránh người bên cạnh nhìn</div>
+                                        </div>
+                                    </div>
+                                    <span className="px-3 py-1.5 rounded-xl bg-amber-600 text-black text-xs font-black shrink-0">👁️ Xem</span>
+                                </button>
+                            ) : (
+                                <div className="p-3.5 rounded-2xl bg-gray-950/95 border-2 border-red-600/80 shadow-2xl space-y-2.5">
+                                    <div className="flex items-start gap-3">
+                                        <img src={myPlayer.role.img} alt={myPlayer.role.name} className="w-16 h-16 rounded-xl object-cover border-2 border-red-500 shrink-0" />
+                                        <div className="flex-1 min-w-0">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <h3 className="text-lg font-black text-red-400 uppercase truncate">{myPlayer.role.name}</h3>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCardRevealed(false)}
+                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-200 shrink-0"
+                                                >
+                                                    🙈 Ẩn bài
+                                                </button>
+                                            </div>
+                                            <div className="text-xs font-bold text-amber-300">
+                                                Phe: {myPlayer.faction || myPlayer.role.type} • {myPlayer.isAlive ? '❤️ Đang sống' : '💀 Đã chết'}
+                                            </div>
+                                            <p className="text-[11px] text-gray-300 mt-1 leading-relaxed">{myPlayer.role.desc}</p>
+                                        </div>
+                                    </div>
+                                    {roomState?.myPrivateHint && (
+                                        <div className="p-2.5 rounded-xl bg-indigo-950/80 border border-indigo-500 text-indigo-100 text-xs font-bold">
+                                            🔮 Thông tin mật: {roomState.myPrivateHint}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* NỘI DUNG THEO PHA */}
+                    {(phase === 'SETUP_DECK' || phase === 'SETUP_SEATS') && (
+                        <div className="space-y-3">
+                            <div className="p-4 rounded-2xl bg-gray-900/90 border border-amber-700/60 text-center space-y-1.5 shadow-xl">
+                                <div className="text-2xl">⏳</div>
+                                <h2 className="text-base font-black text-amber-300 uppercase">Sảnh Chờ Phòng {roomState?.roomCode}</h2>
+                                <p className="text-xs text-gray-300">
+                                    Đang chờ Chủ phòng chọn lá bài ({roomState?.deckCount || 0} lá) và chia vai...
+                                </p>
+                            </div>
+
+                            <div className="bg-gray-900/80 border border-gray-700 rounded-2xl p-3">
+                                <div className="text-xs font-bold text-gray-300 mb-2.5">
+                                    👥 Người chơi trong phòng ({lobbyMembers.length})
+                                </div>
+                                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                                    {lobbyMembers.map(m => (
+                                        <div
+                                            key={m.token}
+                                            className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center relative aspect-square ${
+                                                m.isSelf ? 'bg-red-950/50 border-red-500' : 'bg-gray-800/80 border-gray-700'
+                                            }`}
+                                        >
+                                            <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{m.seatNumber}</span>
+                                            <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${m.online ? 'bg-emerald-400' : 'bg-gray-500'}`} />
+                                            <div className="w-11 h-11 rounded-full bg-gray-700/80 border border-gray-500 flex items-center justify-center text-lg font-black text-white">
+                                                {m.name.slice(0, 1).toUpperCase()}
+                                            </div>
+                                            <div className="mt-1.5 text-xs font-black text-white truncate max-w-full">{m.name}</div>
+                                            {m.isSelf && <span className="text-[9px] text-amber-300 font-bold">(Bạn)</span>}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* BAN ĐÊM */}
+                    {phase === 'NIGHT' && (
+                        <div className="space-y-3 mb-4">
+                            {activeTurn ? (
+                                <div className="p-4 rounded-2xl bg-indigo-950/90 border-2 border-cyan-400 shadow-[0_0_30px_rgba(34,211,238,0.3)] space-y-3">
+                                    <div className="flex items-center gap-3">
+                                        <img src={activeTurn.stepImg} alt={activeTurn.stepName} className="w-14 h-14 rounded-xl border-2 border-cyan-400 object-cover shrink-0" />
+                                        <div>
+                                            <div className="text-[11px] font-black uppercase tracking-wider text-cyan-300 animate-pulse">✨ ĐẾN LƯỢT CỦA BẠN — ĐÊM {roomState.nightCount}</div>
+                                            <h3 className="text-lg font-black text-white uppercase">{activeTurn.stepName}</h3>
+                                        </div>
+                                    </div>
+                                    <p className="text-xs text-gray-200 leading-relaxed">{activeTurn.prompt}</p>
+
+                                    {/* Hiển thị đồng đội Sói đang chấm chọn ai */}
+                                    {activeTurn.actionType === 'wolf_pack' && Object.keys(activeTurn.wolfPicks || {}).length > 0 && (
+                                        <div className="p-2.5 rounded-xl bg-red-950/70 border border-red-700 text-xs text-red-200 space-y-1">
+                                            <div className="font-bold text-red-300">🐺 Đàn Sói đang chọn:</div>
+                                            {Object.entries(activeTurn.wolfPicks).map(([wName, tName]) => (
+                                                <div key={wName}>• <b>{wName}</b> ➔ <span className="text-yellow-300 font-bold">{tName}</span></div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {/* Nút mở chat nhanh cho Sói / Cặp Đôi */}
+                                    {activeTurn.actionType === 'wolf_pack' && allowedChannels.includes('wolves') && (
+                                        <button type="button" onClick={() => openChannel('wolves')} className="w-full py-2 rounded-xl bg-red-900/80 border border-red-500 text-red-100 text-xs font-black">
+                                            🐺 Mở Chat Riêng Phe Sói để bàn bạc
+                                        </button>
+                                    )}
+                                    {activeTurn.actionType === 'lovers_info' && allowedChannels.includes('lovers') && (
+                                        <button type="button" onClick={() => openChannel('lovers')} className="w-full py-2 rounded-xl bg-pink-900/80 border border-pink-500 text-pink-100 text-xs font-black">
+                                            💘 Mở Chat Riêng Cặp Đôi ({(activeTurn.extraData?.loversNames || []).join(' & ')})
+                                        </button>
+                                    )}
+
+                                    {/* THAO TÁC THEO LOẠI VAI */}
+                                    {(activeTurn.actionType === 'choose_1' || activeTurn.actionType === 'choose_2' || activeTurn.actionType === 'wolf_pack') && (
+                                        <div className="space-y-2">
+                                            <div className="text-xs text-cyan-200 font-bold">
+                                                👇 Chạm vào {activeTurn.maxSelect > 1 ? `${activeTurn.maxSelect} ô người chơi` : '1 ô người chơi'} ở lưới bên dưới rồi bấm Xác nhận:
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={selectedTargets.length < (activeTurn.maxSelect || 1)}
+                                                    onClick={() => onSendNightAction({
+                                                        stepKey: activeTurn.stepKey,
+                                                        stepId: activeTurn.stepId,
+                                                        effect: activeTurn.effect,
+                                                        actionType: activeTurn.actionType,
+                                                        targetId: selectedTargets[0],
+                                                        targetIds: selectedTargets
+                                                    })}
+                                                    className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-700 disabled:text-gray-400 text-white text-xs font-black uppercase"
+                                                >
+                                                    ✅ Xác nhận ({selectedTargets.map(id => publicPlayers.find(p => p.id === id)?.name).filter(Boolean).join(', ') || 'Chưa chọn'})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'skip' })}
+                                                    className="px-3 py-3 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-bold"
+                                                >
+                                                    Bỏ qua
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {activeTurn.actionType === 'witch_potion' && (
+                                        <div className="space-y-2.5">
+                                            {activeTurn.extraData?.canHeal && (
+                                                <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-700 space-y-2">
+                                                    <div className="text-xs text-emerald-200">
+                                                        🩸 Nạn nhân bị Sói cắn: <b className="text-white">{activeTurn.extraData.bittenPlayerName || 'Không ai bị cắn'}</b>
+                                                    </div>
+                                                    {activeTurn.extraData.bittenPlayerId !== null && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setWitchHealToggle(!witchHealToggle)}
+                                                            className={`w-full py-2.5 rounded-xl text-xs font-black uppercase ${witchHealToggle ? 'bg-emerald-500 text-black' : 'bg-emerald-800 text-white'}`}
+                                                        >
+                                                            {witchHealToggle ? '✓ Đã chọn CỨU người này' : `💚 Dùng Bình Thuốc cứu ${activeTurn.extraData.bittenPlayerName}`}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            )}
+                                            {activeTurn.extraData?.canPoison && (
+                                                <div className="text-xs text-purple-200">
+                                                    ☠️ Nếu muốn dùng Bình Độc, chạm 1 ô người chơi ở lưới dưới ({selectedTargets[0] !== undefined ? `Đang chọn: ${publicPlayers.find(p => p.id === selectedTargets[0])?.name}` : 'không bắt buộc'}).
+                                                </div>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => onSendNightAction({
+                                                    stepKey: activeTurn.stepKey,
+                                                    stepId: activeTurn.stepId,
+                                                    actionType: 'witch_potion',
+                                                    heal: witchHealToggle,
+                                                    poisonId: selectedTargets[0] !== undefined ? selectedTargets[0] : null
+                                                })}
+                                                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase"
+                                            >
+                                                ✅ Xác nhận lượt Phù Thủy
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {activeTurn.actionType === 'apothecary' && (
+                                        <div className="space-y-2.5">
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={!activeTurn.extraData?.apothecarySleep}
+                                                    onClick={() => { setApothMode('sleep'); setSelectedTargets([]); }}
+                                                    className={`py-2 rounded-xl text-xs font-bold border ${apothMode === 'sleep' ? 'bg-purple-700 border-purple-400 text-white' : 'bg-gray-800 border-gray-700 text-gray-300 disabled:opacity-40'}`}
+                                                >
+                                                    💤 Mê Hồn Dược ({activeTurn.extraData?.apothecarySleep || 0})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={!activeTurn.extraData?.apothecaryCure}
+                                                    onClick={() => { setApothMode('cure'); setSelectedTargets([]); }}
+                                                    className={`py-2 rounded-xl text-xs font-bold border ${apothMode === 'cure' ? 'bg-emerald-700 border-emerald-400 text-white' : 'bg-gray-800 border-gray-700 text-gray-300 disabled:opacity-40'}`}
+                                                >
+                                                    🧪 Hồi Phục Dược ({activeTurn.extraData?.apothecaryCure || 0})
+                                                </button>
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={selectedTargets.length === 0}
+                                                    onClick={() => onSendNightAction({
+                                                        stepKey: activeTurn.stepKey,
+                                                        stepId: activeTurn.stepId,
+                                                        actionType: 'apothecary',
+                                                        apothMode,
+                                                        targetId: selectedTargets[0]
+                                                    })}
+                                                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 disabled:bg-gray-700 text-white text-xs font-black uppercase"
+                                                >
+                                                    ✅ Dùng thuốc lên {publicPlayers.find(p => p.id === selectedTargets[0])?.name || '...'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'skip' })}
+                                                    className="px-3 py-2.5 rounded-xl bg-gray-800 text-gray-300 text-xs font-bold"
+                                                >
+                                                    Không dùng
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {activeTurn.actionType === 'devil_convert' && (
+                                        <div className="space-y-2">
+                                            <div className="text-xs text-emerald-200">
+                                                Nạn nhân bị Sói cắn: <b className="text-white">{activeTurn.extraData?.devilBittenName || 'Chưa có'}</b>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={!activeTurn.extraData?.canConvert}
+                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'devil_convert', convert: true })}
+                                                    className="py-2.5 rounded-xl bg-emerald-600 disabled:bg-gray-700 text-white text-xs font-black"
+                                                >
+                                                    🦠 Biến thành Sói
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'devil_convert', convert: false })}
+                                                    className="py-2.5 rounded-xl bg-gray-800 text-gray-200 text-xs font-bold"
+                                                >
+                                                    Không dùng
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {(activeTurn.actionType === 'faction_pick' || activeTurn.actionType === 'avenger_pick') && (
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Sói' })}
+                                                className="py-3 rounded-xl bg-red-700 hover:bg-red-600 text-white text-xs font-black"
+                                            >
+                                                🐺 Theo Sói
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Dân' })}
+                                                className="py-3 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-xs font-black"
+                                            >
+                                                🏡 Theo Dân
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {activeTurn.actionType === 'thief_pick' && (
+                                        <div className="grid grid-cols-2 gap-2">
+                                            {(activeTurn.extraData?.thiefPool || []).map((item, idx) => (
+                                                <button
+                                                    key={idx}
+                                                    type="button"
+                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'thief_pick', roleId: item.id })}
+                                                    className="p-2.5 rounded-xl bg-indigo-800 hover:bg-indigo-700 border border-indigo-500 text-white text-xs font-black"
+                                                >
+                                                    Đổi lấy: {item.name} ({item.type})
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {activeTurn.actionType === 'actor_pick' && (
+                                        <div className="space-y-1.5">
+                                            {(activeTurn.extraData?.actorPool || []).map(item => (
+                                                <button
+                                                    key={item.idx}
+                                                    type="button"
+                                                    disabled={item.used}
+                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'actor_pick', poolIdx: item.idx, roleId: item.roleId })}
+                                                    className="w-full p-2.5 rounded-xl bg-emerald-900/80 disabled:bg-gray-800 disabled:text-gray-500 text-white text-xs font-bold flex justify-between"
+                                                >
+                                                    <span>{item.name}</span>
+                                                    <span>{item.used ? 'Đã dùng' : 'Mượn đêm nay'}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {(activeTurn.actionType === 'info' || activeTurn.actionType === 'lovers_info' || activeTurn.actionType === 'medium_info') && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'ack' })}
+                                            className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black uppercase"
+                                        >
+                                            ✅ Đã xem xong
+                                        </button>
+                                    )}
+
+                                    {activeTurn.mySubmission && (
+                                        <div className="p-2 rounded-xl bg-emerald-950/70 border border-emerald-600 text-emerald-200 text-xs font-bold text-center">
+                                            ✅ Đã gửi lựa chọn! Đang chờ Quản Trò chuyển lượt...
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="p-5 rounded-2xl bg-slate-950/80 border border-indigo-800/70 text-center space-y-2 shadow-xl">
+                                    <div className="text-4xl">🌙</div>
+                                    <h2 className="text-lg font-black text-indigo-200 uppercase">Đêm thứ {roomState?.nightCount || 1}</h2>
+                                    <p className="text-xs text-gray-400">Giữ im lặng... Đang chờ các vai hành động trong đêm.</p>
+                                    <div className="flex flex-wrap justify-center gap-2 pt-2">
+                                        {allowedChannels.includes('wolves') && (
+                                            <button type="button" onClick={() => openChannel('wolves')} className="px-3 py-1.5 rounded-xl bg-red-950 border border-red-600 text-red-200 text-xs font-black">
+                                                🐺 Chat Phe Sói
+                                            </button>
+                                        )}
+                                        {allowedChannels.includes('lovers') && (
+                                            <button type="button" onClick={() => openChannel('lovers')} className="px-3 py-1.5 rounded-xl bg-pink-950 border border-pink-600 text-pink-200 text-xs font-black">
+                                                💘 Chat Cặp Đôi
+                                            </button>
+                                        )}
+                                        {allowedChannels.includes('dead') && (
+                                            <button type="button" onClick={() => openChannel('dead')} className="px-3 py-1.5 rounded-xl bg-purple-950 border border-purple-600 text-purple-200 text-xs font-black">
+                                                👻 Phòng Ma
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* BAN NGÀY */}
+                    {phase === 'DAY' && (
+                        <div className="space-y-3 mb-4">
+                            <div className="p-3.5 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-white/15 shadow-xl space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <div className="text-xs font-black uppercase tracking-wider text-yellow-300">
+                                            ☀️ Ngày thứ {roomState.nightCount} • {dayStage === 'VOTE' ? '🗳️ BỎ PHIẾU TREO CỔ' : '🗣️ THẢO LUẬN'}
+                                        </div>
+                                        {roomState.morningReport && (
+                                            <div className="text-xs text-gray-200 mt-0.5">
+                                                {roomState.morningReport.deadNames?.length > 0
+                                                    ? `💀 Đêm qua chết: ${roomState.morningReport.deadNames.join(', ')}`
+                                                    : '🌅 Đêm qua bình yên, không ai chết.'}
+                                                {roomState.morningReport.bearGrowl ? ' • 🐻 Thần Gấu GẦM!' : ''}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className={`px-3 py-1.5 rounded-xl font-mono text-lg font-black border ${
+                                        dayStage === 'VOTE'
+                                            ? 'bg-red-950/80 border-red-500 text-red-200'
+                                            : 'bg-blue-950/80 border-blue-400 text-blue-100'
+                                    }`}>
+                                        {formatTimer(dayStage === 'VOTE' ? roomState.voteLeft : roomState.discussLeft)}
+                                    </div>
+                                </div>
+
+                                {dayStage === 'DISCUSS' && (
+                                    <button
+                                        type="button"
+                                        onClick={() => openChannel('all')}
+                                        className="w-full py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-xs font-black uppercase"
+                                    >
+                                        💬 Mở Chat Kín Để Thảo Luận
+                                    </button>
+                                )}
+
+                                {dayStage === 'VOTE' && (
+                                    <div className="space-y-2 pt-1 border-t border-white/10">
+                                        {roomState.canIVote ? (
+                                            <>
+                                                <div className="text-xs text-amber-200 font-bold">
+                                                    👇 Chạm trực tiếp vào ô người bạn muốn treo cổ bên dưới:
+                                                    {roomState.myVoteTargetId !== undefined && (
+                                                        <span className="ml-1.5 text-emerald-300">
+                                                            (Đang chọn: {roomState.myVoteTargetId === null ? 'Phiếu trắng' : (publicPlayers.find(p => p.id === roomState.myVoteTargetId)?.name || '')})
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onSendVote(null)}
+                                                    className={`w-full py-2.5 rounded-xl text-xs font-black border transition ${
+                                                        roomState.myVoteTargetId === null
+                                                            ? 'bg-emerald-700 border-emerald-400 text-white'
+                                                            : 'bg-rose-950/80 hover:bg-rose-900 border-rose-500/70 text-rose-100'
+                                                    }`}
+                                                >
+                                                    {roomState.myVoteTargetId === null ? '✓ Đã chọn Phiếu trắng' : '🏳️ Bỏ Phiếu Trắng'}
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <div className="text-xs text-gray-400 italic">
+                                                {!myPlayer?.isAlive ? '💀 Bạn đã chết — đang xem làng bỏ phiếu.' : '🚫 Bạn không có quyền bỏ phiếu lượt này.'}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* KẾT THÚC VÁN */}
+                    {phase === 'GAME_OVER' && roomState?.winResult && (
+                        <div className="p-5 rounded-2xl bg-gray-900/95 border-2 border-amber-500 text-center mb-4 shadow-2xl space-y-1.5">
+                            <div className="text-5xl">{roomState.winResult.emoji}</div>
+                            <h2 className="text-2xl font-black text-white uppercase">{roomState.winResult.winner}</h2>
+                            <p className="text-sm text-gray-200">{roomState.winResult.reason}</p>
+                            <p className="text-xs text-gray-400 pt-1">Chờ Chủ phòng bắt đầu ván mới trong cùng phòng này...</p>
+                        </div>
+                    )}
+
+                    {/* BÀN CHƠI Ô VUÔNG (GRID) */}
+                    {publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'SETUP_SEATS' && (
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                            {publicPlayers.map(p => {
+                                const selectableNight = phase === 'NIGHT' && isNightTargetSelectable(p);
+                                const selectableVote = isDayVoteSelectable(p);
+                                const isSelected = (phase === 'NIGHT' && selectedTargets.includes(p.id)) ||
+                                                   (phase === 'DAY' && dayStage === 'VOTE' && roomState.myVoteTargetId === p.id);
+                                const clickable = selectableNight || selectableVote;
+
+                                return (
+                                    <button
+                                        key={p.id}
+                                        type="button"
+                                        disabled={!clickable}
+                                        onClick={() => handleTileClick(p)}
+                                        className={`flex flex-col items-center justify-center p-2.5 rounded-2xl border text-center relative transition aspect-square ${
+                                            !p.isAlive
+                                                ? 'bg-gray-950/70 border-gray-800 opacity-50'
+                                                : isSelected
+                                                    ? 'bg-red-900/80 border-yellow-400 ring-2 ring-yellow-400 scale-[1.03] shadow-lg'
+                                                    : clickable
+                                                        ? 'bg-slate-900/90 hover:bg-slate-800 border-cyan-500/60 cursor-pointer active:scale-95'
+                                                        : p.isSelf
+                                                            ? 'bg-slate-900/90 border-amber-500/70'
+                                                            : 'bg-slate-950/85 border-white/15'
+                                        }`}
+                                    >
+                                        <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{p.seatNumber}</span>
+                                        <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${p.online ? 'bg-emerald-400' : 'bg-gray-600'}`} />
+
+                                        <div className="relative">
+                                            <img
+                                                src={(p.role && (phase === 'GAME_OVER' || (p.isSelf && cardRevealed))) ? p.role.img : CARD_BACK_IMG}
+                                                alt={p.name}
+                                                className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 aspect-square rounded-full object-cover border-2 ${
+                                                    !p.isAlive ? 'border-gray-700 grayscale' :
+                                                    isSelected ? 'border-yellow-300' :
+                                                    p.isSelf ? 'border-amber-400' : 'border-gray-500'
+                                                }`}
+                                            />
+                                            {!p.isAlive && (
+                                                <div className="absolute inset-0 flex items-center justify-center text-red-500 text-2xl font-black">✕</div>
+                                            )}
+                                            {p.voteCount > 0 && p.isAlive && (
+                                                <span className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow">
+                                                    🗳️ {p.voteCount}
+                                                </span>
+                                            )}
+                                            {p.hasVoted && p.isAlive && (
+                                                <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-600 border border-white text-white text-[9px] font-black flex items-center justify-center">
+                                                    ✓
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div className={`mt-1.5 text-xs font-black truncate max-w-full ${!p.isAlive ? 'line-through text-gray-500' : 'text-white'}`}>
+                                            {p.name}
+                                        </div>
+
+                                        {phase === 'GAME_OVER' && p.role ? (
+                                            <div className="text-[10px] text-amber-300 font-bold truncate max-w-full">{p.role.name}</div>
+                                        ) : p.knownTeamBadge ? (
+                                            <div className="text-[10px] text-red-300 font-black truncate max-w-full">{p.knownTeamBadge}</div>
+                                        ) : p.isSelf ? (
+                                            <div className="text-[10px] text-amber-300 font-bold">(Bạn)</div>
+                                        ) : null}
+
+                                        <div className="flex gap-0.5 text-[10px] mt-0.5">
+                                            {p.isMayor && <span title="Trưởng Làng">👑</span>}
+                                            {p.isRaven && <span title="Quạ +2 phiếu">🐦</span>}
+                                            {p.isMutedDay && <span title="Cấm nói/vote">🤐</span>}
+                                            {p.sectGroup && <span className="px-1 rounded bg-white/10 text-[9px] font-bold">{p.sectGroup}</span>}
+                                        </div>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    <ChatDrawer
+                        isOpen={chatOpen}
+                        onClose={() => setChatOpen(false)}
+                        channels={allowedChannels}
+                        sendPermissions={roomState?.sendPermissions || {}}
+                        messages={roomState?.chatMessages || []}
+                        onSend={onSendChat}
+                        activeChannel={activeChatChannel}
+                        setActiveChannel={setActiveChatChannel}
+                        myName={myName}
+                    />
+                </div>
+            );
+        };
+
         function App() {
             const initialSession = useMemo(() => loadSavedSession(), []);
+            const urlRoomCode = useMemo(() => {
+                try {
+                    const params = new URLSearchParams(window.location.search);
+                    const r = params.get('room');
+                    return r ? r.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) : '';
+                } catch { return ''; }
+            }, []);
+            const savedPlayerRoom = useMemo(() => {
+                try {
+                    const raw = sessionStorage.getItem(ROOM_SESSION_KEY) || localStorage.getItem(ROOM_SESSION_KEY);
+                    return raw ? JSON.parse(raw) : null;
+                } catch { return null; }
+            }, []);
+
+            // 'HOME' | 'OFFLINE' | 'HOST' | 'PLAYER'
+            const [appMode, setAppMode] = useState('HOME');
+            const [roomCode, setRoomCode] = useState('');
+            const [lobbyMembers, setLobbyMembers] = useState([]); // [{ token, name, isManual }]
+            const [onlineTokens, setOnlineTokens] = useState([]);
+            const [chatMessages, setChatMessages] = useState([]);
+            const [chatOpen, setChatOpen] = useState(false);
+            const [activeChatChannel, setActiveChatChannel] = useState('all');
+            const [unreadChatCount, setUnreadChatCount] = useState(0);
+            const [privateHints, setPrivateHints] = useState({});
+            const [nightSubmissions, setNightSubmissions] = useState({});
+            const [copyFeedback, setCopyFeedback] = useState('');
+
+            // Player-mode state
+            const [playerRoomState, setPlayerRoomState] = useState(null);
+            const [playerConnStatus, setPlayerConnStatus] = useState('disconnected'); // connecting | connected | disconnected
+            const [playerJoinError, setPlayerJoinError] = useState('');
+            const [myPlayerInfo, setMyPlayerInfo] = useState(savedPlayerRoom || null);
+
+            const peerRef = useRef(null);
+            const hostConnsRef = useRef(new Map()); // token -> DataConnection
+            const playerConnRef = useRef(null);
+            const hostStateRef = useRef({});
+            const hostMessageHandlerRef = useRef(null);
+            const chatOpenRef = useRef(false);
+            useEffect(() => {
+                chatOpenRef.current = chatOpen;
+                if (chatOpen) setUnreadChatCount(0);
+            }, [chatOpen]);
 
             const [phase, setPhase] = useState(initialSession?.phase || 'SETUP_DECK');
             const [deck, setDeck] = useState(initialSession?.deck || []);
@@ -1372,6 +2598,464 @@
                 setLogs(prev => [...entries.map(text => ({ id: Date.now() + Math.random(), text })), ...prev]);
             };
 
+
+            // ================== MULTIPLAYER PEERJS ENGINE ==================
+            const destroyPeer = () => {
+                try {
+                    if (playerConnRef.current) { playerConnRef.current.close(); playerConnRef.current = null; }
+                    hostConnsRef.current.forEach(c => { try { c.close(); } catch {} });
+                    hostConnsRef.current.clear();
+                    if (peerRef.current) { peerRef.current.destroy(); peerRef.current = null; }
+                } catch {}
+                setOnlineTokens([]);
+            };
+
+            const copyTextHelper = (text, label) => {
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(text);
+                    } else {
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                    }
+                    setCopyFeedback(label);
+                    setTimeout(() => setCopyFeedback(''), 2200);
+                } catch {}
+            };
+
+            const getInviteLink = (code = roomCode) => {
+                try {
+                    const u = new URL(window.location.href);
+                    u.search = `?room=${code}`;
+                    return u.toString();
+                } catch {
+                    return `?room=${code}`;
+                }
+            };
+
+            const broadcastToClients = (override = {}) => {
+                if (appMode !== 'HOST' && !override.forceHost) return;
+                const st = { ...hostStateRef.current, ...override };
+                hostConnsRef.current.forEach((conn, token) => {
+                    if (!conn || !conn.open) return;
+                    try {
+                        const snapshot = buildPlayerViewState({
+                            roomCode: st.roomCode,
+                            phase: st.phase,
+                            players: st.players,
+                            lobbyMembers: st.lobbyMembers,
+                            deckCount: (st.deck || []).length,
+                            nightCount: st.nightCount,
+                            nightSteps: st.nightSteps,
+                            currentStepIdx: st.currentStepIdx,
+                            nightData: st.nightData,
+                            gameState: st.gameState,
+                            dayStage: st.dayStage,
+                            ballots: st.ballots,
+                            morningReport: st.morningReport,
+                            winResult: st.winResult,
+                            discussLeft: st.discussLeft,
+                            discussRunning: st.discussRunning,
+                            voteLeft: st.voteLeft,
+                            voteRunning: st.voteRunning,
+                            chatMessages: st.chatMessages,
+                            privateHints: st.privateHints,
+                            nightSubmissions: st.nightSubmissions,
+                            onlineTokens: Array.from(hostConnsRef.current.keys()),
+                            viewerToken: token
+                        });
+                        conn.send({ type: 'STATE_SYNC', state: snapshot });
+                    } catch {}
+                });
+            };
+
+            const createHostRoom = () => {
+                if (typeof Peer === 'undefined') {
+                    setPlayerJoinError('Không tải được thư viện PeerJS. Hãy kiểm tra kết nối mạng và tải lại trang.');
+                    return;
+                }
+                destroyPeer();
+                const code = generateRoomCode(5);
+                const peerId = getRoomPeerId(code);
+                setRoomCode(code);
+                setLobbyMembers([]);
+                setChatMessages([]);
+                setPrivateHints({});
+                setNightSubmissions({});
+                setPhase('SETUP_DECK');
+                setPlayers([]);
+                setWinResult(null);
+                setLogs([]);
+                setBanner({ type: 'info', text: `🏠 Đã tạo phòng ${code}! Chia sẻ mã hoặc link cho mọi người vào sảnh chờ.` });
+                setAppMode('HOST');
+                setLayoutMode('grid');
+
+                const peer = new Peer(peerId, {
+                    debug: 0,
+                    config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
+                });
+                peerRef.current = peer;
+
+                peer.on('disconnected', () => {
+                    try { peer.reconnect(); } catch {}
+                });
+
+                peer.on('connection', (conn) => {
+                    conn.on('data', (msg) => {
+                        if (hostMessageHandlerRef.current) {
+                            hostMessageHandlerRef.current(conn, msg);
+                        }
+                    });
+                    conn.on('close', () => {
+                        if (conn._wolfToken && hostConnsRef.current.get(conn._wolfToken) === conn) {
+                            hostConnsRef.current.delete(conn._wolfToken);
+                            setOnlineTokens(Array.from(hostConnsRef.current.keys()));
+                        }
+                    });
+                });
+
+                peer.on('error', (err) => {
+                    setBanner({ type: 'warn', text: `⚠️ Lỗi kết nối phòng (${err?.type || 'network'}). Thử tạo phòng mới nếu bị ngắt.` });
+                });
+            };
+
+            const joinRoomAsPlayer = (code, name, existingToken = null) => {
+                if (typeof Peer === 'undefined') {
+                    setPlayerJoinError('Không tải được thư viện PeerJS. Hãy kiểm tra mạng.');
+                    return;
+                }
+                destroyPeer();
+                const cleanCode = code.trim().toUpperCase();
+                const cleanName = name.trim();
+                const token = existingToken || `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+                const info = { roomCode: cleanCode, name: cleanName, token };
+                setMyPlayerInfo(info);
+                try {
+                    sessionStorage.setItem(ROOM_SESSION_KEY, JSON.stringify(info));
+                    localStorage.setItem(ROOM_SESSION_KEY, JSON.stringify(info));
+                } catch {}
+
+                setPlayerJoinError('');
+                setPlayerConnStatus('connecting');
+                setRoomCode(cleanCode);
+
+                const peer = new Peer(undefined, {
+                    debug: 0,
+                    config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
+                });
+                peerRef.current = peer;
+
+                const connectTimeout = setTimeout(() => {
+                    if (!playerConnRef.current || !playerConnRef.current.open) {
+                        setPlayerConnStatus('disconnected');
+                        setPlayerJoinError(`Không tìm thấy phòng ${cleanCode}. Hãy kiểm tra lại mã phòng hoặc bảo Chủ phòng giữ màn hình mở.`);
+                    }
+                }, 9000);
+
+                peer.on('open', () => {
+                    const conn = peer.connect(getRoomPeerId(cleanCode), { reliable: true });
+                    playerConnRef.current = conn;
+
+                    conn.on('open', () => {
+                        clearTimeout(connectTimeout);
+                        setPlayerConnStatus('connected');
+                        setAppMode('PLAYER');
+                        conn.send({ type: 'JOIN', token, name: cleanName });
+                    });
+
+                    conn.on('data', (msg) => {
+                        if (msg && msg.type === 'STATE_SYNC' && msg.state) {
+                            setPlayerRoomState(prev => {
+                                const prevCount = prev?.chatMessages?.length || 0;
+                                const nextCount = msg.state.chatMessages?.length || 0;
+                                if (!chatOpenRef.current && nextCount > prevCount) {
+                                    setUnreadChatCount(c => c + (nextCount - prevCount));
+                                }
+                                return msg.state;
+                            });
+                        } else if (msg && msg.type === 'KICKED') {
+                            destroyPeer();
+                            setAppMode('HOME');
+                            setPlayerRoomState(null);
+                            setPlayerJoinError('Bạn đã bị Chủ phòng mời ra khỏi phòng.');
+                        }
+                    });
+
+                    conn.on('close', () => {
+                        setPlayerConnStatus('disconnected');
+                    });
+
+                    conn.on('error', () => {
+                        setPlayerConnStatus('disconnected');
+                    });
+                });
+
+                peer.on('error', (err) => {
+                    clearTimeout(connectTimeout);
+                    setPlayerConnStatus('disconnected');
+                    if (appMode !== 'PLAYER') {
+                        setPlayerJoinError(err?.type === 'peer-unavailable'
+                            ? `Phòng ${cleanCode} không tồn tại hoặc Chủ phòng đã đóng.`
+                            : `Lỗi kết nối (${err?.type || 'network'}). Thử lại nhé!`);
+                    }
+                });
+            };
+
+            const handlePlayerReconnect = () => {
+                if (!myPlayerInfo) return;
+                joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token);
+            };
+
+            const handleLeaveRoom = () => {
+                destroyPeer();
+                setAppMode('HOME');
+                setPlayerRoomState(null);
+                setRoomCode('');
+                setChatOpen(false);
+                setUnreadChatCount(0);
+            };
+
+            const sendPlayerMessage = (payload) => {
+                if (playerConnRef.current && playerConnRef.current.open) {
+                    playerConnRef.current.send(payload);
+                }
+            };
+
+            const handleHostSendChat = (channel, text) => {
+                const now = new Date();
+                const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                const msgObj = { id: `${Date.now()}_${Math.random()}`, channel, senderName: 'Quản Trò', isHost: true, text, time };
+                setChatMessages(prev => [...prev.slice(-119), msgObj]);
+            };
+
+            const handleAddManualLobbyMember = () => {
+                const idx = lobbyMembers.length + 1;
+                const token = `manual_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+                setLobbyMembers(prev => [...prev, { token, name: `Người ${idx}`, isManual: true }]);
+            };
+
+            const handleKickLobbyMember = (token) => {
+                const conn = hostConnsRef.current.get(token);
+                if (conn && conn.open) {
+                    try { conn.send({ type: 'KICKED' }); conn.close(); } catch {}
+                }
+                hostConnsRef.current.delete(token);
+                setOnlineTokens(Array.from(hostConnsRef.current.keys()));
+                setLobbyMembers(prev => prev.filter(m => m.token !== token));
+            };
+
+            const startHostRandomGame = () => {
+                if (lobbyMembers.length < 3) {
+                    setBanner({ type: 'warn', text: 'Cần ít nhất 3 người chơi trong phòng để bắt đầu!' });
+                    return;
+                }
+                if (deck.length !== lobbyMembers.length) {
+                    setBanner({ type: 'warn', text: `Số lá bài đang chọn (${deck.length}) phải bằng số người trong phòng (${lobbyMembers.length})!` });
+                    return;
+                }
+                const shuffled = shuffleArray(deck);
+                const seatedPlayers = lobbyMembers.map((m, i) => {
+                    const rObj = shuffled[i];
+                    return {
+                        id: i,
+                        peerToken: m.token,
+                        name: m.name,
+                        role: rObj,
+                        isAlive: true,
+                        faction: rObj ? rObj.type : 'Dân',
+                        hunterTarget: null,
+                        elderLives: rObj?.id === 'gia_lang' ? 2 : 1,
+                        skillStripped: false,
+                        canVote: true
+                    };
+                });
+                persistPlayerNames(seatedPlayers);
+                setPlayers(seatedPlayers);
+                setPrivateHints({});
+                setNightSubmissions({});
+                setBanner(null);
+                enterNight(seatedPlayers, 1, INITIAL_GAME_STATE, bluffMode);
+            };
+
+            // Keep fresh Host state ref & auto-broadcast to all connected clients
+            useEffect(() => {
+                hostStateRef.current = {
+                    roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
+                    nightData, gameState, dayStage, ballots, morningReport, winResult,
+                    discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints, nightSubmissions
+                };
+                if (appMode === 'HOST') {
+                    broadcastToClients();
+                }
+            }, [
+                appMode, roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
+                nightData, gameState, dayStage, ballots, morningReport, winResult,
+                discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints, nightSubmissions, onlineTokens
+            ]);
+
+            // Host incoming message processor (always reads freshest hostStateRef)
+            hostMessageHandlerRef.current = (conn, msg) => {
+                if (!msg || !msg.type) return;
+                const st = hostStateRef.current;
+
+                if (msg.type === 'JOIN') {
+                    const token = String(msg.token || '').slice(0, 40);
+                    const cleanName = String(msg.name || 'Người chơi').trim().slice(0, 20) || 'Người chơi';
+                    if (!token) return;
+                    conn._wolfToken = token;
+                    hostConnsRef.current.set(token, conn);
+                    setOnlineTokens(Array.from(hostConnsRef.current.keys()));
+
+                    setLobbyMembers(prev => {
+                        const existing = prev.find(m => m.token === token);
+                        if (existing) {
+                            return prev.map(m => m.token === token ? { ...m, name: cleanName } : m);
+                        }
+                        return [...prev, { token, name: cleanName, isManual: false }];
+                    });
+                    // Also update name if already seated
+                    setPlayers(prev => prev.map(p => p.peerToken === token ? { ...p, name: cleanName } : p));
+                    return;
+                }
+
+                const senderToken = conn._wolfToken;
+                if (!senderToken) return;
+                const senderPlayer = (st.players || []).find(p => p.peerToken === senderToken) || null;
+                const senderMember = (st.lobbyMembers || []).find(m => m.token === senderToken) || null;
+
+                if (msg.type === 'CHAT') {
+                    const channel = msg.channel || 'all';
+                    const text = String(msg.text || '').trim().slice(0, 300);
+                    if (!text) return;
+                    if (!canSendToChannel(senderPlayer, st.players, channel, st.gameState, st.phase, false)) return;
+                    const now = new Date();
+                    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    const senderName = senderPlayer ? senderPlayer.name : (senderMember ? senderMember.name : 'Người chơi');
+                    setChatMessages(prev => [...prev.slice(-119), {
+                        id: `${Date.now()}_${Math.random()}`,
+                        channel,
+                        senderName,
+                        isHost: false,
+                        text,
+                        time
+                    }]);
+                    if (!chatOpenRef.current) setUnreadChatCount(c => c + 1);
+                    return;
+                }
+
+                if (msg.type === 'CAST_VOTE' && senderPlayer) {
+                    if (st.phase !== 'DAY' || st.dayStage !== 'VOTE') return;
+                    if (!senderPlayer.isAlive || !senderPlayer.canVote || st.gameState.mutedDayTargetId === senderPlayer.id) return;
+                    const targetId = msg.targetId === null ? null : parseInt(msg.targetId, 10);
+                    if (targetId !== null && (Number.isNaN(targetId) || targetId === senderPlayer.id)) return;
+                    setBallots(prev => {
+                        const filtered = prev.filter(b => b.voterId !== senderPlayer.id);
+                        return [...filtered, { voterId: senderPlayer.id, targetId }];
+                    });
+                    return;
+                }
+
+                if (msg.type === 'NIGHT_ACTION' && senderPlayer && st.phase === 'NIGHT') {
+                    const step = st.nightSteps[Math.min(st.currentStepIdx, st.nightSteps.length - 1)];
+                    const activeIds = getStepActivePlayerIds(step, st.players, st.gameState, st.nightData);
+                    if (!activeIds.includes(senderPlayer.id)) return;
+                    const stepKey = `${st.nightCount}_${st.currentStepIdx}_${step.id}`;
+
+                    setNightSubmissions(prev => ({
+                        ...prev,
+                        [stepKey]: { ...(prev[stepKey] || {}), [senderPlayer.id]: msg }
+                    }));
+
+                    if (msg.actionType === 'skip' || msg.actionType === 'ack') return;
+
+                    if (msg.actionType === 'wolf_pack') {
+                        const tid = parseInt(msg.targetId, 10);
+                        if (!Number.isNaN(tid)) setNightData(prev => ({ ...prev, wolfKillId: tid }));
+                    } else if (msg.actionType === 'witch_potion') {
+                        setNightData(prev => ({
+                            ...prev,
+                            witchHeal: !!msg.heal,
+                            witchPoisonId: msg.poisonId !== null && msg.poisonId !== undefined ? parseInt(msg.poisonId, 10) : null
+                        }));
+                    } else if (msg.actionType === 'apothecary') {
+                        const tid = parseInt(msg.targetId, 10);
+                        if (!Number.isNaN(tid)) {
+                            if (msg.apothMode === 'sleep') setNightData(prev => ({ ...prev, apothecarySleepId: tid }));
+                            else setNightData(prev => ({ ...prev, apothecaryCureId: tid }));
+                        }
+                    } else if (msg.actionType === 'devil_convert') {
+                        setNightData(prev => ({ ...prev, devilConvert: !!msg.convert }));
+                    } else if (msg.actionType === 'faction_pick' || msg.actionType === 'avenger_pick') {
+                        if (msg.faction === 'Sói' || msg.faction === 'Dân') {
+                            setPlayers(prev => prev.map(p => p.id === senderPlayer.id ? { ...p, faction: msg.faction } : p));
+                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: `Bạn đã chọn theo phe ${msg.faction}.` }));
+                        }
+                    } else if (msg.actionType === 'thief_pick') {
+                        const rObj = getRoleById(msg.roleId);
+                        if (rObj) {
+                            setPlayers(prev => prev.map(p => p.id === senderPlayer.id ? { ...p, role: rObj, faction: rObj.type, elderLives: rObj.id === 'gia_lang' ? 2 : 1 } : p));
+                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: `Bạn đã đổi sang lá: ${rObj.name} (${rObj.type}).` }));
+                        }
+                    } else if (msg.actionType === 'actor_pick') {
+                        const rObj = getRoleById(msg.roleId);
+                        if (rObj) {
+                            setGameState(prev => ({
+                                ...prev,
+                                actorPool: prev.actorPool.map((x, i) => i === msg.poolIdx ? { ...x, used: true } : x)
+                            }));
+                            setNightData(prev => ({ ...prev, actorBorrowedRoleId: msg.roleId }));
+                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: `Bạn đã mượn kỹ năng: ${rObj.name}.` }));
+                        }
+                    } else if (msg.actionType === 'choose_2' && Array.isArray(msg.targetIds) && msg.targetIds.length === 2) {
+                        const [a, b] = msg.targetIds.map(x => parseInt(x, 10));
+                        if (step.effect === 'link') {
+                            setGameState(prev => ({ ...prev, lovers: [a, b] }));
+                        } else if (step.effect === 'charm') {
+                            setNightData(prev => ({ ...prev, charmIds: [a, b] }));
+                        }
+                    } else if (msg.actionType === 'choose_1') {
+                        const tid = parseInt(msg.targetId, 10);
+                        if (Number.isNaN(tid)) return;
+                        const target = st.players.find(p => p.id === tid);
+                        if (!target) return;
+                        if (step.effect === 'protect') setNightData(prev => ({ ...prev, protectId: tid }));
+                        else if (step.effect === 'mute') setNightData(prev => ({ ...prev, mutedId: tid }));
+                        else if (step.effect === 'hypnotize') setNightData(prev => ({ ...prev, hypnotizedId: tid }));
+                        else if (step.effect === 'raven_mark') setNightData(prev => ({ ...prev, ravenId: tid }));
+                        else if (step.effect === 'hunter_pin') setNightData(prev => ({ ...prev, hunterId: tid }));
+                        else if (step.effect === 'boss_extra_kill') setNightData(prev => ({ ...prev, bossExtraKillId: tid }));
+                        else if (step.effect === 'white_wolf_kill') setNightData(prev => ({ ...prev, whiteWolfKillId: tid }));
+                        else if (step.effect === 'strip_skill') setNightData(prev => ({ ...prev, fireStripId: tid }));
+                        else if (step.effect === 'little_wolf_kill') setNightData(prev => ({ ...prev, littleWolfKillId: tid }));
+                        else if (step.effect === 'wild_model') setGameState(prev => ({ ...prev, wildModelId: tid }));
+                        else if (step.effect === 'shadow_target') setGameState(prev => ({ ...prev, shadowTargetId: tid }));
+                        else if (step.effect === 'see') {
+                            const isDetectedWolf = isWolfFaction(target) && !(target.role?.id === 'soi_em' && hasAliveSoiAnh(st.players));
+                            const resTxt = `Soi ${target.name}: ${isDetectedWolf ? 'LÀ PHE SÓI 🐺' : 'KHÔNG PHẢI SÓI (Dân/Phe 3) 🏡'}`;
+                            setScanResult(resTxt);
+                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
+                        } else if (step.effect === 'see_group') {
+                            const aliveList = st.players.filter(p => p.isAlive);
+                            const idx = aliveList.findIndex(p => p.id === tid);
+                            if (idx > -1) {
+                                const left = aliveList[(idx - 1 + aliveList.length) % aliveList.length];
+                                const right = aliveList[(idx + 1) % aliveList.length];
+                                const trio = [left, aliveList[idx], right];
+                                const hasW = trio.some(x => isWolfFaction(x) && !(x.role?.id === 'soi_em' && hasAliveSoiAnh(st.players)));
+                                const resTxt = `Hồ Ly soi cụm (${trio.map(x => x.name).join(', ')}): ${hasW ? 'CÓ SÓI 🐺' : 'KHÔNG CÓ SÓI (Mất kỹ năng)'}`;
+                                if (!hasW) setGameState(prev => ({ ...prev, foxLostPower: true }));
+                                setScanResult(resTxt);
+                                setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
+                            }
+                        }
+                    }
+                }
+            };
+
             const enterNight = (targetPlayers, targetNightCount, targetGameState, targetBluffMode = bluffMode) => {
                 setNightData(EMPTY_NIGHT_DATA);
                 setScanResult(null);
@@ -1422,9 +3106,13 @@
                 setMaxLynchToday(1);
                 setScanResult(null);
                 setShowTableManager(false);
+                const seatSource = appMode === 'HOST' && lobbyMembers.length > 0 ? lobbyMembers : null;
+                setPrivateHints({});
+                setNightSubmissions({});
                 setPlayers(deck.map((_, i) => ({
                     id: i,
-                    name: currentNames[i] || `P${i + 1}`,
+                    peerToken: seatSource && seatSource[i] ? seatSource[i].token : null,
+                    name: (seatSource && seatSource[i] ? seatSource[i].name : currentNames[i]) || `P${i + 1}`,
                     role: null,
                     isAlive: true,
                     faction: null,
@@ -1459,9 +3147,11 @@
                     return;
                 }
                 setBanner(null);
+                const seatSource = appMode === 'HOST' && lobbyMembers.length > 0 ? lobbyMembers : null;
                 setPlayers(deck.map((_, i) => ({
                     id: i,
-                    name: savedNames[i] || `P${i + 1}`,
+                    peerToken: seatSource && seatSource[i] ? seatSource[i].token : null,
+                    name: (seatSource && seatSource[i] ? seatSource[i].name : savedNames[i]) || `P${i + 1}`,
                     role: null,
                     isAlive: true,
                     faction: null,
@@ -1963,6 +3653,25 @@
                             </div>
                         </div>
 
+                        {appMode === 'HOST' && !role.isBluff && (() => {
+                            const sKey = `${nightCount}_${currentStepIdx}_${role.id}`;
+                            const subs = nightSubmissions[sKey] || {};
+                            const subEntries = Object.entries(subs);
+                            return (
+                                <div className={`mb-3 p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                                    subEntries.length > 0
+                                        ? 'bg-emerald-950/70 border-emerald-500 text-emerald-200'
+                                        : 'bg-cyan-950/40 border-cyan-700/60 text-cyan-200'
+                                }`}>
+                                    <span className="font-bold">
+                                        {subEntries.length > 0
+                                            ? `📱 Đã nhận thao tác từ điện thoại (${subEntries.length}/${Math.max(1, aliveHolders.length)}): ${subEntries.map(([pid]) => players.find(x => x.id === parseInt(pid, 10))?.name).filter(Boolean).join(', ')}`
+                                            : '📱 Đang gửi tín hiệu gọi kín tới máy người giữ vai...'}
+                                    </span>
+                                </div>
+                            );
+                        })()}
+
                         {allRoleHolders.length > 0 && (
                             <div className="mb-4 p-3.5 rounded-xl bg-amber-950/60 border-2 border-amber-500/70 shadow-inner">
                                 <div className="text-[11px] uppercase tracking-wider text-amber-300 font-bold mb-1">
@@ -2409,8 +4118,9 @@
 
             const allVoted = eligibleVoters.length > 0 && ballots.length >= eligibleVoters.length;
             const voteFinished = dayStage === 'VOTE' && (voteLeft <= 0 || allVoted);
+            const votedVoterIds = new Set(ballots.map(b => b.voterId));
             const currentVoter = (dayStage === 'VOTE' && !voteFinished && lynchDoneCount < maxLynchToday)
-                ? (eligibleVoters[ballots.length] || null)
+                ? (eligibleVoters.find(v => !votedVoterIds.has(v.id)) || null)
                 : null;
 
             const castBallot = (targetId) => {
@@ -2467,13 +4177,76 @@
                 phase === 'DAY' ? (dayStage === 'VOTE' ? 'bg-day-vote' : 'bg-day-discuss') :
                 'bg-setup';
 
-            // ================== RENDER MÀN HÌNH CHÍNH ==================
+            // ================== RENDER MÀN HÌNH HOME / PLAYER ==================
+            if (appMode === 'HOME') {
+                return (
+                    <HomeScreen
+                        initialCode={urlRoomCode}
+                        savedPlayerSession={savedPlayerRoom}
+                        onCreateRoom={createHostRoom}
+                        onJoinRoom={(code, name) => joinRoomAsPlayer(code, name)}
+                        onReconnectSaved={() => savedPlayerRoom && joinRoomAsPlayer(savedPlayerRoom.roomCode, savedPlayerRoom.name, savedPlayerRoom.token)}
+                        onStartOffline={() => setAppMode('OFFLINE')}
+                        joinError={playerJoinError}
+                        isConnecting={playerConnStatus === 'connecting'}
+                    />
+                );
+            }
+
+            if (appMode === 'PLAYER') {
+                return (
+                    <PlayerRoomView
+                        roomState={playerRoomState}
+                        connStatus={playerConnStatus}
+                        onReconnect={handlePlayerReconnect}
+                        onLeaveRoom={handleLeaveRoom}
+                        onSendNightAction={(payload) => sendPlayerMessage({ type: 'NIGHT_ACTION', ...payload })}
+                        onSendVote={(targetId) => sendPlayerMessage({ type: 'CAST_VOTE', targetId })}
+                        onSendChat={(channel, text) => sendPlayerMessage({ type: 'CHAT', channel, text })}
+                        chatOpen={chatOpen}
+                        setChatOpen={setChatOpen}
+                        activeChatChannel={activeChatChannel}
+                        setActiveChatChannel={setActiveChatChannel}
+                        unreadChatCount={unreadChatCount}
+                        myName={myPlayerInfo?.name || 'Người chơi'}
+                    />
+                );
+            }
+
+            // ================== RENDER MÀN HÌNH CHÍNH (OFFLINE & HOST) ==================
             return (
                 <div className="max-w-xl mx-auto px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative">
                     <div className={`bg-theme-layer ${bgThemeClass}`} />
                     <div className="flex items-center justify-between mb-3 gap-2">
-                        <h1 className="text-xl font-black text-red-500 tracking-[0.12em] drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">WOLF MASTER</h1>
-                        <div className="flex gap-1.5">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (appMode === 'HOST') {
+                                    if (window.confirm('Đóng phòng online và quay về màn hình chính?')) handleLeaveRoom();
+                                } else {
+                                    setAppMode('HOME');
+                                }
+                            }}
+                            title="Về màn hình chọn chế độ"
+                            className="text-left"
+                        >
+                            <h1 className="text-xl font-black text-red-500 tracking-[0.12em] drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">WOLF MASTER</h1>
+                        </button>
+                        <div className="flex gap-1.5 items-center">
+                            {appMode === 'HOST' && (
+                                <button
+                                    type="button"
+                                    onClick={() => setChatOpen(true)}
+                                    className="relative text-xs px-2.5 py-1.5 rounded-lg bg-blue-900/80 border border-blue-500 text-blue-100 font-bold"
+                                >
+                                    💬 Chat
+                                    {unreadChatCount > 0 && (
+                                        <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 border border-white text-[10px] font-black text-white flex items-center justify-center">
+                                            {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                                        </span>
+                                    )}
+                                </button>
+                            )}
                             {phase !== 'SETUP_DECK' && (
                                 <button onClick={() => setShowTableManager(true)} className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-950/80 border border-amber-700 text-amber-200 font-bold">
                                     👥 Bàn
@@ -2491,6 +4264,39 @@
                             )}
                         </div>
                     </div>
+
+                    {/* THANH MÃ PHÒNG ONLINE CHO CHỦ PHÒNG */}
+                    {appMode === 'HOST' && (
+                        <div className="mb-3 p-2.5 rounded-2xl bg-slate-950/85 border border-amber-500/60 flex flex-wrap items-center justify-between gap-2 shadow-lg">
+                            <div className="flex items-center gap-2">
+                                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                                <span className="text-xs text-gray-300 font-bold">Mã phòng:</span>
+                                <span className="font-mono text-base font-black tracking-widest text-yellow-300">{roomCode}</span>
+                                <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold">
+                                    👥 {lobbyMembers.length} ({onlineTokens.length} online)
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => copyTextHelper(roomCode, 'Đã copy mã phòng!')}
+                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-white"
+                                >
+                                    📋 Copy Mã
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => copyTextHelper(getInviteLink(roomCode), 'Đã copy link mời!')}
+                                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-[11px] font-black text-black"
+                                >
+                                    🔗 Copy Link
+                                </button>
+                            </div>
+                            {copyFeedback && (
+                                <div className="w-full text-[11px] text-emerald-300 font-bold text-right">✓ {copyFeedback}</div>
+                            )}
+                        </div>
+                    )}
 
                     {/* MÀN HÌNH CHUYỂN CẢNH: MÀN ĐÊM BUÔNG XUỐNG (2.5 GIÂY) */}
                     {nightIntroPopup && (
@@ -2798,6 +4604,50 @@
                     {/* MÀN HÌNH 1: CHỌN BÀI */}
                     {phase === 'SETUP_DECK' && (
                         <div className="flex-1 flex flex-col h-[86vh]">
+                            {appMode === 'HOST' && (
+                                <div className="mb-2.5 p-3 rounded-2xl bg-gray-900/90 border border-gray-700 space-y-2 shrink-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-black text-amber-300 uppercase">
+                                            🏠 Sảnh Chờ Ô Vuông ({lobbyMembers.length} người)
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={handleAddManualLobbyMember}
+                                            className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-gray-200"
+                                        >
+                                            + Ghế phụ
+                                        </button>
+                                    </div>
+                                    {lobbyMembers.length === 0 ? (
+                                        <p className="text-xs text-gray-400 italic py-2 text-center">
+                                            Gửi mã <b className="text-yellow-300 font-mono">{roomCode}</b> hoặc bấm Copy Link để bạn bè vào phòng...
+                                        </p>
+                                    ) : (
+                                        <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-32 overflow-y-auto pr-0.5">
+                                            {lobbyMembers.map((m, idx) => {
+                                                const isOnline = m.isManual || onlineTokens.includes(m.token);
+                                                return (
+                                                    <div key={m.token} className="relative flex flex-col items-center justify-center p-2 rounded-xl bg-gray-800/90 border border-gray-700 text-center">
+                                                        <span className="absolute top-1 left-1.5 text-[9px] font-black text-gray-400">#{idx + 1}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleKickLobbyMember(m.token)}
+                                                            title="Mời ra khỏi phòng"
+                                                            className="absolute top-0.5 right-1 text-[10px] text-gray-500 hover:text-red-400 font-bold"
+                                                        >
+                                                            ✕
+                                                        </button>
+                                                        <div className="flex items-center gap-1 mt-1">
+                                                            <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-gray-500'}`} />
+                                                            <span className="text-[11px] font-black text-white truncate max-w-[60px]">{m.name}</span>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                             <input
                                 type="text"
                                 value={searchTerm}
@@ -2893,19 +4743,41 @@
                             </div>
 
                             <div className="bg-gray-900 border-t-2 border-red-900 pt-3 pb-4 rounded-t-2xl shadow-[0_-10px_20px_rgba(0,0,0,0.5)]">
-                                <div className="flex justify-between items-center px-3 mb-2">
+                                <div className="flex flex-wrap justify-between items-center gap-2 px-3 mb-2">
                                     <h3 className="font-bold text-sm text-white">
-                                        Bài trong ván: <span className="text-red-500">{deck.length} lá</span>
+                                        Bài đã chọn: <span className={appMode === 'HOST' && deck.length === lobbyMembers.length && deck.length >= 3 ? 'text-emerald-400' : 'text-red-500'}>
+                                            {deck.length}{appMode === 'HOST' ? `/${lobbyMembers.length}` : ''} lá
+                                        </span>
                                     </h3>
-                                    <div className="flex gap-2">
+                                    <div className="flex gap-1.5">
                                         {deck.length > 0 && (
                                             <button onClick={() => setDeck([])} className="bg-gray-800 px-3 py-1.5 rounded-full text-xs text-gray-300">
                                                 Xóa hết
                                             </button>
                                         )}
-                                        <button onClick={finalizeSetup} className="bg-red-600 hover:bg-red-500 px-5 py-1.5 rounded-full font-bold text-sm shadow-lg">
-                                            Xong ➔
-                                        </button>
+                                        {appMode === 'HOST' ? (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={finalizeSetup}
+                                                    className="bg-gray-800 hover:bg-gray-700 border border-gray-600 px-3 py-1.5 rounded-full font-bold text-xs text-gray-200"
+                                                >
+                                                    Gán tay
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={startHostRandomGame}
+                                                    disabled={lobbyMembers.length < 3 || deck.length !== lobbyMembers.length}
+                                                    className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-700 disabled:text-gray-400 px-4 py-1.5 rounded-full font-black text-xs text-white shadow-lg"
+                                                >
+                                                    🎲 Chia bài & Chơi
+                                                </button>
+                                            </>
+                                        ) : (
+                                            <button onClick={finalizeSetup} className="bg-red-600 hover:bg-red-500 px-5 py-1.5 rounded-full font-bold text-sm shadow-lg">
+                                                Xong ➔
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="flex gap-2.5 overflow-x-auto px-3 pb-1 snap-x">
@@ -3778,6 +5650,20 @@
                             ) : null}
 
                         </div>
+                    )}
+
+                    {appMode === 'HOST' && (
+                        <ChatDrawer
+                            isOpen={chatOpen}
+                            onClose={() => setChatOpen(false)}
+                            channels={['all', 'wolves', 'lovers', 'dead']}
+                            sendPermissions={{ all: true, wolves: true, lovers: true, dead: true }}
+                            messages={chatMessages}
+                            onSend={handleHostSendChat}
+                            activeChannel={activeChatChannel}
+                            setActiveChannel={setActiveChatChannel}
+                            myName="Quản Trò"
+                        />
                     )}
 
                     {/* MÀN HÌNH 5: KẾT THÚC VÁN CHƠI */}
