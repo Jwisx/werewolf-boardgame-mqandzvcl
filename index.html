@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V16.2 - Phòng Ma Sói Online & Quản Trò BGV.VN</title>
+    <title>WolfMaster V16.3 - Phòng Ma Sói Online, Bot AI & Quản Trò BGV.VN</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -1073,7 +1073,7 @@
                     seatNumber: idx + 1,
                     name: p.name,
                     isAlive: p.isAlive,
-                    online: p.peerToken ? onlineSet.has(p.peerToken) : true
+                    online: (p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_')) ? onlineSet.has(p.peerToken) : true
                 };
                 if (isSelf) item.isSelf = true;
                 if (!p.canVote) item.canVote = false;
@@ -1178,8 +1178,9 @@
                     token: m.token,
                     name: m.name,
                     seatNumber: idx + 1,
-                    online: m.isManual ? true : onlineSet.has(m.token),
+                    online: (m.isManual || m.isBot) ? true : onlineSet.has(m.token),
                     isManual: !!m.isManual,
+                    isBot: !!m.isBot,
                     isSelf: m.token === viewerToken
                 })) : [],
                 publicPlayers,
@@ -1207,6 +1208,141 @@
                 }, {}),
                 chatMessages: filteredChat
             };
+        };
+        const DEVICE_ID_KEY = 'wolfmaster_v16_device_id';
+        const getOrCreateDeviceId = () => {
+            try {
+                let id = localStorage.getItem(DEVICE_ID_KEY) || sessionStorage.getItem(DEVICE_ID_KEY);
+                if (!id) {
+                    id = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+                }
+                localStorage.setItem(DEVICE_ID_KEY, id);
+                sessionStorage.setItem(DEVICE_ID_KEY, id);
+                return id;
+            } catch {
+                return `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+            }
+        };
+
+        const isBotToken = (token) => typeof token === 'string' && token.startsWith('bot_');
+        const isBotPlayer = (p) => !!(p && isBotToken(p.peerToken));
+
+        const BOT_NAMES_POOL = [
+            'Bot Minh', 'Bot Linh', 'Bot Hùng', 'Bot Trang', 'Bot Nam', 'Bot Vy',
+            'Bot Tuấn', 'Bot Mai', 'Bot Khoa', 'Bot Nhi', 'Bot Đức', 'Bot Hà',
+            'Bot Long', 'Bot Thảo', 'Bot Bảo', 'Bot Quỳnh', 'Bot Sơn', 'Bot Ánh'
+        ];
+
+        const BOT_DAY_LINES = [
+            'Đêm qua im ắng quá, có ai soi ra gì không?',
+            'Mình dân thường thôi nhé, đừng treo nhầm!',
+            'Thấy {target} im re từ nãy giờ, hơi nghi nha...',
+            'Tập trung tìm Sói đi mọi người, mình nghi {target}.',
+            'Ai có thông tin gì thì lên tiếng đi nào!',
+            'Khoan vội vote, nghe {target} giải thích thử xem.'
+        ];
+
+        const BOT_WOLF_LINES = [
+            'Đêm nay cắn {target} nhé cả đàn!',
+            'Mình thấy xử {target} trước là hợp lý nhất.',
+            'Ban ngày giả vờ bình tĩnh nha, đêm nay nhắm {target}.'
+        ];
+
+        const pickRandom = (arr) => arr.length > 0 ? arr[Math.floor(Math.random() * arr.length)] : null;
+
+        const computeBotNightAction = (step, botPlayer, players, gameState, nightData) => {
+            if (!step || !botPlayer) return { actionType: 'skip' };
+            const alive = (players || []).filter(p => p.isAlive);
+            const others = alive.filter(p => p.id !== botPlayer.id);
+            const nonWolves = alive.filter(p => !isWolfFaction(p) && p.id !== botPlayer.id);
+
+            if (step.actionType === 'info' || step.actionType === 'lovers_info' || step.actionType === 'medium_info') {
+                return { actionType: 'ack' };
+            }
+            if (step.actionType === 'wolf_pack') {
+                const target = pickRandom(nonWolves.length ? nonWolves : others);
+                return target ? { actionType: 'wolf_pack', targetId: target.id } : { actionType: 'skip' };
+            }
+            if (step.actionType === 'witch_potion') {
+                const bitten = nightData?.wolfKillId;
+                const heal = (gameState?.witchHeal || 0) > 0 && bitten !== null && bitten !== undefined;
+                let poisonId = null;
+                if (!heal && (gameState?.witchPoison || 0) > 0 && others.length > 0 && Math.random() < 0.45) {
+                    poisonId = pickRandom(others).id;
+                }
+                return { actionType: 'witch_potion', heal, poisonId };
+            }
+            if (step.actionType === 'apothecary') {
+                if ((gameState?.apothecarySleep || 0) > 0 && others.length > 0 && Math.random() < 0.6) {
+                    return { actionType: 'apothecary', apothMode: 'sleep', targetId: pickRandom(others).id };
+                }
+                return { actionType: 'skip' };
+            }
+            if (step.actionType === 'devil_convert') {
+                const canConv = !gameState?.usedInfect && nightData?.wolfKillId !== null && nightData?.wolfKillId !== undefined;
+                return { actionType: 'devil_convert', convert: canConv && Math.random() < 0.5 };
+            }
+            if (step.actionType === 'faction_pick' || step.actionType === 'avenger_pick') {
+                return { actionType: step.actionType, faction: Math.random() < 0.5 ? 'Sói' : 'Dân' };
+            }
+            if (step.actionType === 'thief_pick') {
+                const pool = gameState?.thiefPool || [];
+                const wolfInPool = pool.find(rid => getRoleById(rid)?.type === 'Sói');
+                const chosen = wolfInPool || pickRandom(pool);
+                return chosen ? { actionType: 'thief_pick', roleId: chosen } : { actionType: 'skip' };
+            }
+            if (step.actionType === 'actor_pick') {
+                const pool = gameState?.actorPool || [];
+                const idx = pool.findIndex(x => !x.used);
+                return idx > -1 ? { actionType: 'actor_pick', poolIdx: idx, roleId: pool[idx].roleId } : { actionType: 'skip' };
+            }
+            if (step.actionType === 'choose_2') {
+                const shuffled = shuffleArray(alive);
+                if (shuffled.length >= 2) {
+                    return { actionType: 'choose_2', targetIds: [shuffled[0].id, shuffled[1].id] };
+                }
+                return { actionType: 'skip' };
+            }
+            if (step.actionType === 'choose_1') {
+                let pool = alive;
+                if (step.effect === 'protect') {
+                    pool = alive.filter(p => p.id !== gameState?.lastProtectedId && p.role?.id !== 'co_be');
+                } else if (step.effect === 'mute') {
+                    pool = others.filter(p => p.id !== gameState?.lastMutedId);
+                } else if (step.effect === 'hypnotize') {
+                    pool = others.filter(p => p.id !== gameState?.lastHypnotizedId);
+                } else if (step.effect === 'raven_mark') {
+                    pool = others.filter(p => p.id !== gameState?.lastRavenId);
+                } else if (step.effect === 'white_wolf_kill') {
+                    pool = others.filter(p => isWolfFaction(p));
+                } else if (step.effect === 'boss_extra_kill' || step.effect === 'strip_skill' || step.effect === 'little_wolf_kill') {
+                    pool = nonWolves.length ? nonWolves : others;
+                } else {
+                    pool = others;
+                }
+                const target = pickRandom(pool.length ? pool : alive);
+                return target ? { actionType: 'choose_1', targetId: target.id } : { actionType: 'skip' };
+            }
+            return { actionType: 'skip' };
+        };
+
+        const computeBotVoteTarget = (botPlayer, players, gameState) => {
+            if (!botPlayer || !botPlayer.isAlive) return null;
+            const candidates = (players || []).filter(p => p.isAlive && p.id !== botPlayer.id);
+            if (candidates.length === 0) return null;
+            const lovers = gameState?.lovers || [];
+            const isBotLover = lovers.includes(botPlayer.id);
+            let pool = candidates;
+            if (isWolfFaction(botPlayer)) {
+                const nonWolves = candidates.filter(p => !isWolfFaction(p));
+                if (nonWolves.length > 0) pool = nonWolves;
+            }
+            if (isBotLover) {
+                const nonPartner = pool.filter(p => !lovers.includes(p.id));
+                if (nonPartner.length > 0) pool = nonPartner;
+            }
+            if (Math.random() < 0.08) return null; // 8% phiếu trắng
+            return pickRandom(pool).id;
         };
         // === ENGINE_END ===
 
@@ -2705,41 +2841,49 @@
                 postRelay(getClientTopic(code, token), payload);
             };
 
+            const buildSnapshotForToken = (st, activeOnline, token) => buildPlayerViewState({
+                roomCode: st.roomCode,
+                phase: st.phase,
+                players: st.players,
+                lobbyMembers: st.lobbyMembers,
+                deckCount: (st.deck || []).length,
+                nightCount: st.nightCount,
+                nightSteps: st.nightSteps,
+                currentStepIdx: st.currentStepIdx,
+                nightData: st.nightData,
+                gameState: st.gameState,
+                dayStage: st.dayStage,
+                ballots: st.ballots,
+                morningReport: st.morningReport,
+                winResult: st.winResult,
+                discussLeft: st.discussLeft,
+                discussRunning: st.discussRunning,
+                voteLeft: st.voteLeft,
+                voteRunning: st.voteRunning,
+                chatMessages: st.chatMessages,
+                privateHints: st.privateHints,
+                nightSubmissions: st.nightSubmissions,
+                onlineTokens: activeOnline,
+                viewerToken: token
+            });
+
             const broadcastToClients = (override = {}) => {
                 if (appMode !== 'HOST' && !override.forceHost) return;
                 const st = { ...hostStateRef.current, ...override };
                 if (!st.roomCode) return;
                 const activeOnline = getActiveOnlineTokens();
+                if (override.onlyToken) {
+                    const snap = buildSnapshotForToken(st, activeOnline, override.onlyToken);
+                    publishToClient(st.roomCode, override.onlyToken, { type: 'STATE_SYNC', state: snap });
+                    return;
+                }
+                const onlineSet = new Set(activeOnline);
                 const targetTokens = new Set([
-                    ...(st.lobbyMembers || []).filter(m => !m.isManual).map(m => m.token),
-                    ...(st.players || []).filter(p => p.peerToken && !String(p.peerToken).startsWith('manual_')).map(p => p.peerToken)
+                    ...(st.lobbyMembers || []).filter(m => !m.isManual && !m.isBot && onlineSet.has(m.token)).map(m => m.token),
+                    ...(st.players || []).filter(p => p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_') && onlineSet.has(p.peerToken)).map(p => p.peerToken)
                 ]);
                 targetTokens.forEach(token => {
-                    const snapshot = buildPlayerViewState({
-                        roomCode: st.roomCode,
-                        phase: st.phase,
-                        players: st.players,
-                        lobbyMembers: st.lobbyMembers,
-                        deckCount: (st.deck || []).length,
-                        nightCount: st.nightCount,
-                        nightSteps: st.nightSteps,
-                        currentStepIdx: st.currentStepIdx,
-                        nightData: st.nightData,
-                        gameState: st.gameState,
-                        dayStage: st.dayStage,
-                        ballots: st.ballots,
-                        morningReport: st.morningReport,
-                        winResult: st.winResult,
-                        discussLeft: st.discussLeft,
-                        discussRunning: st.discussRunning,
-                        voteLeft: st.voteLeft,
-                        voteRunning: st.voteRunning,
-                        chatMessages: st.chatMessages,
-                        privateHints: st.privateHints,
-                        nightSubmissions: st.nightSubmissions,
-                        onlineTokens: activeOnline,
-                        viewerToken: token
-                    });
+                    const snapshot = buildSnapshotForToken(st, activeOnline, token);
                     publishToClient(st.roomCode, token, { type: 'STATE_SYNC', state: snapshot });
                 });
             };
@@ -2787,7 +2931,18 @@
 
                 if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
                 pingIntervalRef.current = setInterval(() => {
-                    setOnlineTokens(getActiveOnlineTokens());
+                    const active = getActiveOnlineTokens();
+                    setOnlineTokens(active);
+                    // Tự động dọn ghế ảo mất tín hiệu quá 45 giây khi đang ở phòng chờ
+                    const st = hostStateRef.current;
+                    if (st.phase === 'HOST_LOBBY' || st.phase === 'SETUP_DECK') {
+                        const now = Date.now();
+                        setLobbyMembers(prev => prev.filter(m => {
+                            if (m.isBot || m.isManual) return true;
+                            const last = lastSeenRef.current.get(m.token) || 0;
+                            return (now - last) < 45000;
+                        }));
+                    }
                 }, 10000);
             };
 
@@ -2824,7 +2979,8 @@
                 seenMsgIdsRef.current.clear();
                 const cleanCode = code.trim().toUpperCase();
                 const cleanName = name.trim();
-                const token = existingToken || `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+                // Dùng 1 mã thiết bị cố định -> tuyệt đối không tạo acc clone dù bấm nhiều lần!
+                const token = existingToken || getOrCreateDeviceId();
                 const info = { roomCode: cleanCode, name: cleanName, token };
                 setMyPlayerInfo(info);
                 try {
@@ -2836,11 +2992,56 @@
                 setPlayerConnStatus('connecting');
                 setRoomCode(cleanCode);
 
-                const es = new EventSource(`${RELAY_BASE}/${getClientTopic(cleanCode, token)}/sse?since=15s`);
+                const clientTopic = getClientTopic(cleanCode, token);
+                const es = new EventSource(`${RELAY_BASE}/${clientTopic}/sse?since=15s`);
                 esRef.current = es;
 
                 let gotStateSync = false;
                 let joinRetryCount = 0;
+
+                const handleEnvelope = (envelope) => {
+                    if (!envelope || envelope.event !== 'message' || !envelope.message) return;
+                    if (envelope.id) {
+                        if (seenMsgIdsRef.current.has(envelope.id)) return;
+                        seenMsgIdsRef.current.add(envelope.id);
+                    }
+                    const msg = JSON.parse(envelope.message);
+                    if (msg && msg.type === 'STATE_SYNC' && msg.state) {
+                        gotStateSync = true;
+                        clearInterval(retryTimer);
+                        setPlayerConnStatus('connected');
+                        setAppMode('PLAYER');
+                        const hydrated = hydratePlayerViewState(msg.state);
+                        setPlayerRoomState(prev => {
+                            const prevCount = prev?.chatMessages?.length || 0;
+                            const nextCount = hydrated.chatMessages?.length || 0;
+                            if (!chatOpenRef.current && nextCount > prevCount) {
+                                setUnreadChatCount(c => c + (nextCount - prevCount));
+                            }
+                            return hydrated;
+                        });
+                    } else if (msg && msg.type === 'KICKED') {
+                        clearInterval(retryTimer);
+                        destroyRelay();
+                        setAppMode('HOME');
+                        setPlayerRoomState(null);
+                        setPlayerJoinError('Bạn đã bị Chủ phòng mời ra khỏi phòng.');
+                    }
+                };
+
+                // Fallback HTTP poll cho trình duyệt trong Messenger/Zalo nếu EventSource bị chậm
+                const pollClientInbox = () => {
+                    fetch(`${RELAY_BASE}/${clientTopic}/json?poll=1&since=30s`)
+                        .then(r => r.text())
+                        .then(txt => {
+                            if (!txt) return;
+                            txt.trim().split('\n').forEach(line => {
+                                if (!line.trim()) return;
+                                try { handleEnvelope(JSON.parse(line)); } catch {}
+                            });
+                        })
+                        .catch(() => {});
+                };
 
                 const sendJoinPacket = () => {
                     postRelay(getHostTopic(cleanCode), { type: 'JOIN', token, name: cleanName });
@@ -2850,62 +3051,40 @@
                     sendJoinPacket();
                 });
 
-                // Gửi lại gói JOIN sau 2.5s nếu chưa nhận phản hồi
+                // Gửi ngay 1 gói sau 400ms phòng trường hợp WebView Messenger chậm event open
+                setTimeout(() => { if (!gotStateSync) sendJoinPacket(); }, 400);
+
                 const retryTimer = setInterval(() => {
                     if (gotStateSync) { clearInterval(retryTimer); return; }
+                    pollClientInbox();
                     joinRetryCount += 1;
-                    if (joinRetryCount <= 3) {
+                    if (joinRetryCount <= 4) {
                         sendJoinPacket();
                     } else {
                         clearInterval(retryTimer);
                         setPlayerConnStatus('disconnected');
-                        setPlayerJoinError(`Chưa thấy phản hồi từ phòng ${cleanCode}. Hãy kiểm tra đúng mã phòng và bảo Chủ phòng đang mở màn hình phòng chờ (chấm xanh 🟢).`);
+                        setPlayerJoinError(`Chưa thấy phản hồi từ phòng ${cleanCode}. Hãy mở bằng trình duyệt Safari/Chrome ngoài (đừng mở trong Messenger) hoặc kiểm tra mã phòng.`);
                     }
-                }, 2500);
+                }, 2000);
 
                 es.onmessage = (ev) => {
-                    try {
-                        const envelope = JSON.parse(ev.data);
-                        if (!envelope || envelope.event !== 'message' || !envelope.message) return;
-                        if (envelope.id) {
-                            if (seenMsgIdsRef.current.has(envelope.id)) return;
-                            seenMsgIdsRef.current.add(envelope.id);
-                        }
-                        const msg = JSON.parse(envelope.message);
-                        if (msg && msg.type === 'STATE_SYNC' && msg.state) {
-                            gotStateSync = true;
-                            clearInterval(retryTimer);
-                            setPlayerConnStatus('connected');
-                            setAppMode('PLAYER');
-                            const hydrated = hydratePlayerViewState(msg.state);
-                            setPlayerRoomState(prev => {
-                                const prevCount = prev?.chatMessages?.length || 0;
-                                const nextCount = hydrated.chatMessages?.length || 0;
-                                if (!chatOpenRef.current && nextCount > prevCount) {
-                                    setUnreadChatCount(c => c + (nextCount - prevCount));
-                                }
-                                return hydrated;
-                            });
-                        } else if (msg && msg.type === 'KICKED') {
-                            clearInterval(retryTimer);
-                            destroyRelay();
-                            setAppMode('HOME');
-                            setPlayerRoomState(null);
-                            setPlayerJoinError('Bạn đã bị Chủ phòng mời ra khỏi phòng.');
-                        }
-                    } catch {}
+                    try { handleEnvelope(JSON.parse(ev.data)); } catch {}
                 };
 
                 es.onerror = () => {
-                    if (gotStateSync) setPlayerConnStatus('connecting');
+                    if (gotStateSync) {
+                        setPlayerConnStatus('connecting');
+                        pollClientInbox();
+                    }
                 };
 
                 if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
                 pingIntervalRef.current = setInterval(() => {
                     if (gotStateSync) {
                         postRelay(getHostTopic(cleanCode), { type: 'PING', token, name: cleanName });
+                        if (es.readyState !== EventSource.OPEN) pollClientInbox();
                     }
-                }, 15000);
+                }, 12000);
             };
 
             // Tự nối lại ngay khi chuyển từ Zalo/Messenger quay lại Safari trên iPhone!
@@ -2965,10 +3144,38 @@
                 setChatMessages(prev => [...prev.slice(-119), msgObj]);
             };
 
-            const handleAddManualLobbyMember = () => {
-                const idx = lobbyMembers.length + 1;
-                const token = `manual_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-                setLobbyMembers(prev => [...prev, { token, name: `Người ${idx}`, isManual: true }]);
+            const handleAddBotMember = () => {
+                setLobbyMembers(prev => {
+                    const usedNames = new Set(prev.map(m => m.name));
+                    const botName = BOT_NAMES_POOL.find(n => !usedNames.has(n)) || `Bot ${prev.length + 1}`;
+                    const token = `bot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+                    return [...prev, { token, name: botName, isBot: true, isManual: false }];
+                });
+            };
+
+            const handleFillBotsToDeck = () => {
+                setLobbyMembers(prev => {
+                    const need = Math.max(0, deck.length - prev.length);
+                    if (need <= 0) return prev;
+                    const usedNames = new Set(prev.map(m => m.name));
+                    const added = [];
+                    for (let i = 0; i < need; i++) {
+                        const botName = BOT_NAMES_POOL.find(n => !usedNames.has(n)) || `Bot ${prev.length + i + 1}`;
+                        usedNames.add(botName);
+                        added.push({
+                            token: `bot_${Date.now().toString(36)}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+                            name: botName,
+                            isBot: true,
+                            isManual: false
+                        });
+                    }
+                    return [...prev, ...added];
+                });
+            };
+
+            const handleCleanOfflineMembers = () => {
+                const activeSet = new Set(getActiveOnlineTokens());
+                setLobbyMembers(prev => prev.filter(m => m.isBot || m.isManual || activeSet.has(m.token)));
             };
 
             const handleKickLobbyMember = (token) => {
@@ -3058,7 +3265,8 @@
                         return [...prev, { token: senderToken, name: cleanName, isManual: false }];
                     });
                     setPlayers(prev => prev.map(p => p.peerToken === senderToken ? { ...p, name: cleanName } : p));
-                    setTimeout(() => broadcastToClients({ forceHost: true }), 80);
+                    // Phản hồi thẳng ngay lập tức cho đúng máy vừa xin vào (tránh nghẽn rate-limit)
+                    setTimeout(() => broadcastToClients({ forceHost: true, onlyToken: senderToken }), 60);
                     return;
                 }
                 if (!senderToken) return;
@@ -3193,6 +3401,95 @@
                     }
                 }
             };
+
+            // ================== BOT AI TỰ ĐỘNG CHƠI (ĐÊM + CHAT + VOTE) ==================
+            // 1. Bot AI hành động ban đêm khi tới lượt vai của Bot
+            useEffect(() => {
+                if (appMode !== 'HOST' || phase !== 'NIGHT' || nightSteps.length === 0) return;
+                const step = nightSteps[Math.min(currentStepIdx, nightSteps.length - 1)];
+                if (!step || step.isBluff) return;
+                const activeIds = getStepActivePlayerIds(step, players, gameState, nightData);
+                const stepKey = `${nightCount}_${currentStepIdx}_${step.id}`;
+                const existingSubs = nightSubmissions[stepKey] || {};
+
+                const pendingBots = activeIds
+                    .map(id => players.find(p => p.id === id))
+                    .filter(p => p && isBotPlayer(p) && !existingSubs[p.id]);
+
+                if (pendingBots.length === 0) return;
+
+                const timers = pendingBots.map((bot, idx) => setTimeout(() => {
+                    const st = hostStateRef.current;
+                    if (st.phase !== 'NIGHT') return;
+                    const curStep = st.nightSteps[Math.min(st.currentStepIdx, st.nightSteps.length - 1)];
+                    if (!curStep || curStep.id !== step.id) return;
+                    const action = computeBotNightAction(curStep, bot, st.players, st.gameState, st.nightData);
+                    if (hostMessageHandlerRef.current) {
+                        hostMessageHandlerRef.current({ type: 'NIGHT_ACTION', token: bot.peerToken, ...action });
+                    }
+                    // Nếu là Bot Sói, thỉnh thoảng nhắn 1 câu vào kênh Sói cho sinh động
+                    if (curStep.actionType === 'wolf_pack' && action.targetId !== undefined && idx === 0 && Math.random() < 0.7) {
+                        const targetObj = st.players.find(p => p.id === action.targetId);
+                        const tpl = pickRandom(BOT_WOLF_LINES);
+                        if (targetObj && tpl) {
+                            hostMessageHandlerRef.current({
+                                type: 'CHAT',
+                                token: bot.peerToken,
+                                channel: 'wolves',
+                                text: tpl.replace('{target}', targetObj.name)
+                            });
+                        }
+                    }
+                }, 900 + idx * 500));
+
+                return () => timers.forEach(clearTimeout);
+            }, [appMode, phase, nightCount, currentStepIdx, nightSteps.length]);
+
+            // 2. Bot AI tự nhắn thảo luận ban ngày
+            useEffect(() => {
+                if (appMode !== 'HOST' || phase !== 'DAY' || dayStage !== 'DISCUSS') return;
+                const livingBots = players.filter(p => p.isAlive && isBotPlayer(p) && gameState.mutedDayTargetId !== p.id);
+                if (livingBots.length === 0) return;
+                const speakers = shuffleArray(livingBots).slice(0, Math.min(3, livingBots.length));
+                const timers = speakers.map((bot, idx) => setTimeout(() => {
+                    const st = hostStateRef.current;
+                    if (st.phase !== 'DAY' || st.dayStage !== 'DISCUSS') return;
+                    const others = st.players.filter(p => p.isAlive && p.id !== bot.id);
+                    const t = pickRandom(others);
+                    const tpl = pickRandom(BOT_DAY_LINES);
+                    if (t && tpl && hostMessageHandlerRef.current) {
+                        hostMessageHandlerRef.current({
+                            type: 'CHAT',
+                            token: bot.peerToken,
+                            channel: 'all',
+                            text: tpl.replace('{target}', t.name)
+                        });
+                    }
+                }, 1400 + idx * 1800));
+                return () => timers.forEach(clearTimeout);
+            }, [appMode, phase, dayStage, nightCount]);
+
+            // 3. Bot AI tự bỏ phiếu treo cổ khi sang pha VOTE
+            useEffect(() => {
+                if (appMode !== 'HOST' || phase !== 'DAY' || dayStage !== 'VOTE') return;
+                const votedIds = new Set(ballots.map(b => b.voterId));
+                const pendingBots = players.filter(p =>
+                    p.isAlive && p.canVote && isBotPlayer(p) &&
+                    gameState.mutedDayTargetId !== p.id && !votedIds.has(p.id)
+                );
+                if (pendingBots.length === 0) return;
+
+                const timers = pendingBots.map((bot, idx) => setTimeout(() => {
+                    const st = hostStateRef.current;
+                    if (st.phase !== 'DAY' || st.dayStage !== 'VOTE') return;
+                    const targetId = computeBotVoteTarget(bot, st.players, st.gameState);
+                    if (hostMessageHandlerRef.current) {
+                        hostMessageHandlerRef.current({ type: 'CAST_VOTE', token: bot.peerToken, targetId });
+                    }
+                }, 600 + idx * 350));
+
+                return () => timers.forEach(clearTimeout);
+            }, [appMode, phase, dayStage, nightCount]);
 
             const enterNight = (targetPlayers, targetNightCount, targetGameState, targetBluffMode = bluffMode) => {
                 setNightData(EMPTY_NIGHT_DATA);
@@ -4900,7 +5197,8 @@
                         const totalSlots = Math.max(deck.length, lobbyMembers.length);
                         const slotIndices = Array.from({ length: totalSlots }, (_, i) => i);
                         const wolfInDeck = deck.filter(c => c.type === 'Sói').length;
-                        const readyToStart = deck.length >= 3 && lobbyMembers.length === deck.length;
+                        const offlineRealCount = lobbyMembers.filter(m => !m.isBot && !m.isManual && !onlineTokens.includes(m.token)).length;
+                        const readyToStart = deck.length >= 3 && lobbyMembers.length === deck.length && offlineRealCount === 0;
                         const tooMany = lobbyMembers.length > deck.length;
                         return (
                             <div className="flex-1 flex flex-col pb-8 space-y-4">
@@ -4940,17 +5238,38 @@
                                 </div>
 
                                 <div className="bg-gray-900/85 border border-gray-700 rounded-2xl p-3.5 space-y-3">
-                                    <div className="flex items-center justify-between">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
                                         <h3 className="text-xs font-black text-white uppercase tracking-wider">
-                                            🪑 Ghế Chờ Ô Vuông ({lobbyMembers.length}/{deck.length} người)
+                                            🪑 Ghế Chờ ({lobbyMembers.length}/{deck.length})
                                         </h3>
-                                        <button
-                                            type="button"
-                                            onClick={handleAddManualLobbyMember}
-                                            className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-gray-300"
-                                        >
-                                            + Ghế phụ
-                                        </button>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {offlineRealCount > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleCleanOfflineMembers}
+                                                    className="px-2.5 py-1 rounded-lg bg-red-950 hover:bg-red-800 border border-red-600 text-[11px] font-black text-red-200"
+                                                >
+                                                    🧹 Dọn {offlineRealCount} ảo
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={handleAddBotMember}
+                                                disabled={lobbyMembers.length >= deck.length}
+                                                className="px-2.5 py-1 rounded-lg bg-indigo-900 hover:bg-indigo-800 disabled:opacity-40 border border-indigo-500 text-[11px] font-bold text-indigo-100"
+                                            >
+                                                🤖 +1 Bot
+                                            </button>
+                                            {lobbyMembers.length < deck.length && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleFillBotsToDeck}
+                                                    className="px-2.5 py-1 rounded-lg bg-purple-800 hover:bg-purple-700 border border-purple-400 text-[11px] font-black text-white"
+                                                >
+                                                    🤖 Điền đầy Bot
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
 
                                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
@@ -4965,26 +5284,36 @@
                                                     </div>
                                                 );
                                             }
-                                            const isOnline = m.isManual || onlineTokens.includes(m.token);
+                                            const isOnline = m.isBot || m.isManual || onlineTokens.includes(m.token);
                                             return (
-                                                <div key={m.token} className="flex flex-col items-center justify-center p-3 rounded-2xl border-2 border-emerald-600/70 bg-gray-800/90 text-center relative aspect-square shadow-md">
+                                                <div key={m.token} className={`flex flex-col items-center justify-center p-3 rounded-2xl border-2 text-center relative aspect-square shadow-md ${
+                                                    m.isBot
+                                                        ? 'border-indigo-500/80 bg-indigo-950/60'
+                                                        : isOnline
+                                                            ? 'border-emerald-600/80 bg-gray-800/90'
+                                                            : 'border-red-700/70 bg-red-950/30 opacity-80'
+                                                }`}>
                                                     <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{idx + 1}</span>
                                                     <button
                                                         type="button"
                                                         onClick={() => handleKickLobbyMember(m.token)}
-                                                        title="Mời ra khỏi phòng"
-                                                        className="absolute top-1 right-1.5 text-xs text-gray-400 hover:text-red-400 font-black"
+                                                        title="Kick khỏi phòng"
+                                                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-900/90 hover:bg-red-600 text-white text-[10px] font-black flex items-center justify-center shadow"
                                                     >
                                                         ✕
                                                     </button>
                                                     <div className="relative">
-                                                        <div className="w-11 h-11 rounded-full bg-emerald-950 border-2 border-emerald-400 flex items-center justify-center text-lg font-black text-white">
-                                                            {m.name.slice(0, 1).toUpperCase()}
+                                                        <div className={`w-11 h-11 rounded-full border-2 flex items-center justify-center text-lg font-black text-white ${
+                                                            m.isBot ? 'bg-indigo-900 border-indigo-400' : isOnline ? 'bg-emerald-950 border-emerald-400' : 'bg-gray-900 border-red-500'
+                                                        }`}>
+                                                            {m.isBot ? '🤖' : m.name.slice(0, 1).toUpperCase()}
                                                         </div>
-                                                        <span className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-gray-900 ${isOnline ? 'bg-emerald-400' : 'bg-gray-500'}`} />
+                                                        <span className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-gray-900 ${isOnline ? 'bg-emerald-400' : 'bg-red-500'}`} />
                                                     </div>
                                                     <div className="mt-1.5 text-xs font-black text-white truncate max-w-full">{m.name}</div>
-                                                    <div className="text-[9px] text-emerald-300 font-bold">{m.isManual ? 'Ghế phụ' : (isOnline ? 'Đã vào' : 'Đang nối...')}</div>
+                                                    <div className={`text-[9px] font-bold ${m.isBot ? 'text-indigo-300' : isOnline ? 'text-emerald-300' : 'text-red-300'}`}>
+                                                        {m.isBot ? 'Bot AI' : isOnline ? 'Online' : 'Offline (Ảo)'}
+                                                    </div>
                                                 </div>
                                             );
                                         })}
@@ -5005,9 +5334,11 @@
                                 >
                                     {readyToStart
                                         ? `▶ BẮT ĐẦU GAME (Tự random chia ${deck.length} vai)`
-                                        : tooMany
-                                            ? `⚠️ Dư người (${lobbyMembers.length}/${deck.length}) — Bớt người hoặc Sửa bài`
-                                            : `⏳ Đang chờ đủ người (${lobbyMembers.length}/${deck.length})...`}
+                                        : offlineRealCount > 0
+                                            ? `⚠️ Có ${offlineRealCount} acc Offline — Bấm "🧹 Dọn ${offlineRealCount} ảo" trước`
+                                            : tooMany
+                                                ? `⚠️ Dư người (${lobbyMembers.length}/${deck.length}) — Kick bớt hoặc Sửa bài`
+                                                : `⏳ Đang chờ đủ người (${lobbyMembers.length}/${deck.length})...`}
                                 </button>
                             </div>
                         );
