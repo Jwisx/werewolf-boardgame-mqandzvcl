@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V16 - Phòng Ma Sói Online & Quản Trò BGV.VN</title>
+    <title>WolfMaster V16.1 - Phòng Ma Sói Online & Quản Trò BGV.VN</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
     <style>
         body { background-color: #0a0a0a; color: #fff; overscroll-behavior: none; user-select: none; }
         .safe-top-wrap { padding-top: max(1rem, calc(env(safe-area-inset-top) + 0.5rem)); padding-bottom: max(1.5rem, env(safe-area-inset-bottom)); }
@@ -914,7 +914,13 @@
             return out;
         };
 
+        const MQTT_BROKERS = [
+            'wss://broker.emqx.io:8084/mqtt',
+            'wss://broker.hivemq.com:8884/mqtt'
+        ];
         const getRoomPeerId = (code) => `wolfmaster-v16-${String(code || '').trim().toUpperCase()}`;
+        const getHostTopic = (code) => `wolfmaster/v16/${String(code || '').trim().toUpperCase()}/to-host`;
+        const getClientTopic = (code, token) => `wolfmaster/v16/${String(code || '').trim().toUpperCase()}/to-client/${token}`;
 
         const hasAliveSoiAnh = (players) => (players || []).some(p => p.isAlive && p.role?.id === 'soi_anh');
 
@@ -925,7 +931,7 @@
         };
 
         const getPlayerChatChannels = (player, players, gameState, phase, isHost = false) => {
-            if (isHost) return ['all', 'wolves', 'lovers', 'dead'];
+            if (isHost) return ['all', 'wolves', 'lovers', 'brothers', 'dead'];
             const channels = ['all'];
             if (!player) return channels;
             if (phase === 'NIGHT' || phase === 'DAY' || phase === 'GAME_OVER') {
@@ -934,6 +940,9 @@
                 }
                 if (gameState?.lovers && gameState.lovers.includes(player.id)) {
                     channels.push('lovers');
+                }
+                if (player.role?.id === 'ba_anh_em') {
+                    channels.push('brothers');
                 }
                 if (!player.isAlive) {
                     channels.push('dead');
@@ -947,13 +956,13 @@
             const allowed = getPlayerChatChannels(player, players, gameState, phase, false);
             if (!allowed.includes(channel)) return false;
             if (channel === 'all') {
-                if (phase === 'SETUP_DECK' || phase === 'SETUP_SEATS' || phase === 'GAME_OVER') return true;
+                if (phase === 'SETUP_DECK' || phase === 'HOST_LOBBY' || phase === 'SETUP_SEATS' || phase === 'GAME_OVER') return true;
                 if (phase === 'NIGHT') return false; // Ban đêm khóa chat chung
                 if (!player || !player.isAlive) return false;
                 if (gameState?.mutedDayTargetId === player.id) return false;
                 return true;
             }
-            if (channel === 'wolves' || channel === 'lovers') {
+            if (channel === 'wolves' || channel === 'lovers' || channel === 'brothers') {
                 return !!(player && player.isAlive);
             }
             if (channel === 'dead') {
@@ -1473,6 +1482,7 @@
             all: { label: '💬 Chung', activeCls: 'bg-blue-600 text-white border-blue-400', badgeCls: 'text-blue-300' },
             wolves: { label: '🐺 Phe Sói', activeCls: 'bg-red-700 text-white border-red-400', badgeCls: 'text-red-300' },
             lovers: { label: '💘 Cặp Đôi', activeCls: 'bg-pink-700 text-white border-pink-400', badgeCls: 'text-pink-300' },
+            brothers: { label: '🤝 3 Anh Em', activeCls: 'bg-teal-700 text-white border-teal-400', badgeCls: 'text-teal-300' },
             dead: { label: '👻 Phòng Ma', activeCls: 'bg-purple-700 text-white border-purple-400', badgeCls: 'text-purple-300' }
         };
 
@@ -1824,7 +1834,7 @@
                     </div>
 
                     {/* THẺ BÀI BÍ MẬT CỦA NGƯỜI CHƠI (MẶC ĐỊNH ÚP CHỐNG NHÌN TRỘM) */}
-                    {myPlayer && myPlayer.role && phase !== 'SETUP_DECK' && phase !== 'SETUP_SEATS' && (
+                    {myPlayer && myPlayer.role && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS' && (
                         <div className="mb-3">
                             {!cardRevealed ? (
                                 <button
@@ -1873,41 +1883,59 @@
                     )}
 
                     {/* NỘI DUNG THEO PHA */}
-                    {(phase === 'SETUP_DECK' || phase === 'SETUP_SEATS') && (
-                        <div className="space-y-3">
-                            <div className="p-4 rounded-2xl bg-gray-900/90 border border-amber-700/60 text-center space-y-1.5 shadow-xl">
-                                <div className="text-2xl">⏳</div>
-                                <h2 className="text-base font-black text-amber-300 uppercase">Sảnh Chờ Phòng {roomState?.roomCode}</h2>
-                                <p className="text-xs text-gray-300">
-                                    Đang chờ Chủ phòng chọn lá bài ({roomState?.deckCount || 0} lá) và chia vai...
-                                </p>
-                            </div>
+                    {(phase === 'SETUP_DECK' || phase === 'HOST_LOBBY' || phase === 'SETUP_SEATS') && (() => {
+                        const totalSlots = Math.max(roomState?.deckCount || 0, lobbyMembers.length);
+                        const slotIndices = Array.from({ length: totalSlots }, (_, i) => i);
+                        return (
+                            <div className="space-y-3">
+                                <div className="p-4 rounded-2xl bg-gray-900/90 border border-amber-700/60 text-center space-y-1.5 shadow-xl">
+                                    <div className="text-2xl">⏳</div>
+                                    <h2 className="text-base font-black text-amber-300 uppercase">Phòng Chờ {roomState?.roomCode}</h2>
+                                    <p className="text-xs text-gray-300">
+                                        {roomState?.deckCount > 0
+                                            ? `Đã có ${lobbyMembers.length}/${roomState.deckCount} người — chờ đủ người Chủ phòng sẽ bấm Bắt đầu!`
+                                            : 'Đang chờ Chủ phòng chọn bộ bài...'}
+                                    </p>
+                                </div>
 
-                            <div className="bg-gray-900/80 border border-gray-700 rounded-2xl p-3">
-                                <div className="text-xs font-bold text-gray-300 mb-2.5">
-                                    👥 Người chơi trong phòng ({lobbyMembers.length})
-                                </div>
-                                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
-                                    {lobbyMembers.map(m => (
-                                        <div
-                                            key={m.token}
-                                            className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center relative aspect-square ${
-                                                m.isSelf ? 'bg-red-950/50 border-red-500' : 'bg-gray-800/80 border-gray-700'
-                                            }`}
-                                        >
-                                            <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{m.seatNumber}</span>
-                                            <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${m.online ? 'bg-emerald-400' : 'bg-gray-500'}`} />
-                                            <div className="w-11 h-11 rounded-full bg-gray-700/80 border border-gray-500 flex items-center justify-center text-lg font-black text-white">
-                                                {m.name.slice(0, 1).toUpperCase()}
-                                            </div>
-                                            <div className="mt-1.5 text-xs font-black text-white truncate max-w-full">{m.name}</div>
-                                            {m.isSelf && <span className="text-[9px] text-amber-300 font-bold">(Bạn)</span>}
-                                        </div>
-                                    ))}
+                                <div className="bg-gray-900/80 border border-gray-700 rounded-2xl p-3">
+                                    <div className="text-xs font-bold text-gray-300 mb-2.5">
+                                        👥 Ghế trong phòng ({lobbyMembers.length}{roomState?.deckCount > 0 ? `/${roomState.deckCount}` : ''})
+                                    </div>
+                                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                                        {slotIndices.map(idx => {
+                                            const m = lobbyMembers[idx];
+                                            if (!m) {
+                                                return (
+                                                    <div key={`empty_${idx}`} className="flex flex-col items-center justify-center p-3 rounded-xl border border-dashed border-gray-700 bg-gray-950/50 text-center relative aspect-square">
+                                                        <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-600">#{idx + 1}</span>
+                                                        <div className="w-10 h-10 rounded-full border border-dashed border-gray-700 flex items-center justify-center text-gray-600 text-lg">?</div>
+                                                        <div className="mt-1.5 text-[10px] text-gray-500 font-semibold">Đang chờ...</div>
+                                                    </div>
+                                                );
+                                            }
+                                            return (
+                                                <div
+                                                    key={m.token}
+                                                    className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center relative aspect-square ${
+                                                        m.isSelf ? 'bg-red-950/50 border-red-500' : 'bg-gray-800/80 border-gray-700'
+                                                    }`}
+                                                >
+                                                    <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{idx + 1}</span>
+                                                    <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${m.online ? 'bg-emerald-400' : 'bg-gray-500'}`} />
+                                                    <div className="w-11 h-11 rounded-full bg-gray-700/80 border border-gray-500 flex items-center justify-center text-lg font-black text-white">
+                                                        {m.name.slice(0, 1).toUpperCase()}
+                                                    </div>
+                                                    <div className="mt-1.5 text-xs font-black text-white truncate max-w-full">{m.name}</div>
+                                                    {m.isSelf && <span className="text-[9px] text-amber-300 font-bold">(Bạn)</span>}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    )}
+                        );
+                    })()}
 
                     {/* BAN ĐÊM */}
                     {phase === 'NIGHT' && (
@@ -2171,6 +2199,11 @@
                                                 💘 Chat Cặp Đôi
                                             </button>
                                         )}
+                                        {allowedChannels.includes('brothers') && (
+                                            <button type="button" onClick={() => openChannel('brothers')} className="px-3 py-1.5 rounded-xl bg-teal-950 border border-teal-600 text-teal-200 text-xs font-black">
+                                                🤝 Chat 3 Anh Em
+                                            </button>
+                                        )}
                                         {allowedChannels.includes('dead') && (
                                             <button type="button" onClick={() => openChannel('dead')} className="px-3 py-1.5 rounded-xl bg-purple-950 border border-purple-600 text-purple-200 text-xs font-black">
                                                 👻 Phòng Ma
@@ -2265,7 +2298,7 @@
                     )}
 
                     {/* BÀN CHƠI Ô VUÔNG (GRID) */}
-                    {publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'SETUP_SEATS' && (
+                    {publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS' && (
                         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
                             {publicPlayers.map(p => {
                                 const selectableNight = phase === 'NIGHT' && isNightTargetSelectable(p);
@@ -2388,15 +2421,17 @@
             const [nightSubmissions, setNightSubmissions] = useState({});
             const [copyFeedback, setCopyFeedback] = useState('');
 
-            // Player-mode state
+            // Connection state (Host & Player)
+            const [hostConnStatus, setHostConnStatus] = useState('disconnected'); // connecting | connected | disconnected
             const [playerRoomState, setPlayerRoomState] = useState(null);
             const [playerConnStatus, setPlayerConnStatus] = useState('disconnected'); // connecting | connected | disconnected
             const [playerJoinError, setPlayerJoinError] = useState('');
             const [myPlayerInfo, setMyPlayerInfo] = useState(savedPlayerRoom || null);
 
-            const peerRef = useRef(null);
-            const hostConnsRef = useRef(new Map()); // token -> DataConnection
-            const playerConnRef = useRef(null);
+            const mqttRef = useRef(null);
+            const brokerIdxRef = useRef(0);
+            const lastSeenRef = useRef(new Map()); // token -> timestamp ms
+            const pingIntervalRef = useRef(null);
             const hostStateRef = useRef({});
             const hostMessageHandlerRef = useRef(null);
             const chatOpenRef = useRef(false);
@@ -2599,15 +2634,19 @@
             };
 
 
-            // ================== MULTIPLAYER PEERJS ENGINE ==================
-            const destroyPeer = () => {
-                try {
-                    if (playerConnRef.current) { playerConnRef.current.close(); playerConnRef.current = null; }
-                    hostConnsRef.current.forEach(c => { try { c.close(); } catch {} });
-                    hostConnsRef.current.clear();
-                    if (peerRef.current) { peerRef.current.destroy(); peerRef.current = null; }
-                } catch {}
+            // ================== MULTIPLAYER MQTT OVER WSS ENGINE (V16.1) ==================
+            const destroyMqtt = () => {
+                if (pingIntervalRef.current) {
+                    clearInterval(pingIntervalRef.current);
+                    pingIntervalRef.current = null;
+                }
+                if (mqttRef.current) {
+                    try { mqttRef.current.end(true); } catch {}
+                    mqttRef.current = null;
+                }
+                lastSeenRef.current.clear();
                 setOnlineTokens([]);
+                setHostConnStatus('disconnected');
             };
 
             const copyTextHelper = (text, label) => {
@@ -2637,50 +2676,131 @@
                 }
             };
 
+            const getActiveOnlineTokens = () => {
+                const now = Date.now();
+                const active = [];
+                lastSeenRef.current.forEach((ts, tk) => {
+                    if (now - ts < 30000) active.push(tk);
+                });
+                return active;
+            };
+
+            const publishToClient = (code, token, payload) => {
+                const client = mqttRef.current;
+                if (!client || !client.connected || !code || !token) return;
+                try {
+                    client.publish(getClientTopic(code, token), JSON.stringify(payload), { qos: 0 });
+                } catch {}
+            };
+
             const broadcastToClients = (override = {}) => {
                 if (appMode !== 'HOST' && !override.forceHost) return;
+                const client = mqttRef.current;
+                if (!client || !client.connected) return;
                 const st = { ...hostStateRef.current, ...override };
-                hostConnsRef.current.forEach((conn, token) => {
-                    if (!conn || !conn.open) return;
-                    try {
-                        const snapshot = buildPlayerViewState({
-                            roomCode: st.roomCode,
-                            phase: st.phase,
-                            players: st.players,
-                            lobbyMembers: st.lobbyMembers,
-                            deckCount: (st.deck || []).length,
-                            nightCount: st.nightCount,
-                            nightSteps: st.nightSteps,
-                            currentStepIdx: st.currentStepIdx,
-                            nightData: st.nightData,
-                            gameState: st.gameState,
-                            dayStage: st.dayStage,
-                            ballots: st.ballots,
-                            morningReport: st.morningReport,
-                            winResult: st.winResult,
-                            discussLeft: st.discussLeft,
-                            discussRunning: st.discussRunning,
-                            voteLeft: st.voteLeft,
-                            voteRunning: st.voteRunning,
-                            chatMessages: st.chatMessages,
-                            privateHints: st.privateHints,
-                            nightSubmissions: st.nightSubmissions,
-                            onlineTokens: Array.from(hostConnsRef.current.keys()),
-                            viewerToken: token
-                        });
-                        conn.send({ type: 'STATE_SYNC', state: snapshot });
-                    } catch {}
+                const activeOnline = getActiveOnlineTokens();
+                const targetTokens = new Set([
+                    ...(st.lobbyMembers || []).filter(m => !m.isManual).map(m => m.token),
+                    ...(st.players || []).filter(p => p.peerToken && !String(p.peerToken).startsWith('manual_')).map(p => p.peerToken)
+                ]);
+                targetTokens.forEach(token => {
+                    const snapshot = buildPlayerViewState({
+                        roomCode: st.roomCode,
+                        phase: st.phase,
+                        players: st.players,
+                        lobbyMembers: st.lobbyMembers,
+                        deckCount: (st.deck || []).length,
+                        nightCount: st.nightCount,
+                        nightSteps: st.nightSteps,
+                        currentStepIdx: st.currentStepIdx,
+                        nightData: st.nightData,
+                        gameState: st.gameState,
+                        dayStage: st.dayStage,
+                        ballots: st.ballots,
+                        morningReport: st.morningReport,
+                        winResult: st.winResult,
+                        discussLeft: st.discussLeft,
+                        discussRunning: st.discussRunning,
+                        voteLeft: st.voteLeft,
+                        voteRunning: st.voteRunning,
+                        chatMessages: st.chatMessages,
+                        privateHints: st.privateHints,
+                        nightSubmissions: st.nightSubmissions,
+                        onlineTokens: activeOnline,
+                        viewerToken: token
+                    });
+                    publishToClient(st.roomCode, token, { type: 'STATE_SYNC', state: snapshot });
                 });
             };
 
-            const createHostRoom = () => {
-                if (typeof Peer === 'undefined') {
-                    setPlayerJoinError('Không tải được thư viện PeerJS. Hãy kiểm tra kết nối mạng và tải lại trang.');
+            const connectHostMqtt = (code, brokerIndex = 0) => {
+                if (typeof mqtt === 'undefined') {
+                    setBanner({ type: 'warn', text: '⚠️ Không tải được thư viện mạng MQTT. Hãy kiểm tra mạng và tải lại trang.' });
                     return;
                 }
-                destroyPeer();
+                if (mqttRef.current) {
+                    try { mqttRef.current.end(true); } catch {}
+                    mqttRef.current = null;
+                }
+                brokerIdxRef.current = brokerIndex;
+                setHostConnStatus('connecting');
+                const brokerUrl = MQTT_BROKERS[brokerIndex % MQTT_BROKERS.length];
+                const client = mqtt.connect(brokerUrl, {
+                    clientId: `wm_host_${code}_${Math.random().toString(36).slice(2, 7)}`,
+                    clean: true,
+                    reconnectPeriod: 2000,
+                    connectTimeout: 8000,
+                    keepalive: 25
+                });
+                mqttRef.current = client;
+
+                let switchedFallback = false;
+                const fallbackTimer = setTimeout(() => {
+                    if (!client.connected && !switchedFallback && brokerIndex === 0) {
+                        switchedFallback = true;
+                        connectHostMqtt(code, 1);
+                    }
+                }, 7000);
+
+                client.on('connect', () => {
+                    clearTimeout(fallbackTimer);
+                    setHostConnStatus('connected');
+                    setBanner(prev => (prev && prev.type === 'warn' && prev.text.includes('kết nối')) ? null : prev);
+                    client.subscribe(getHostTopic(code), { qos: 0 }, () => {
+                        broadcastToClients({ forceHost: true, roomCode: code });
+                    });
+                });
+
+                client.on('reconnect', () => {
+                    setHostConnStatus('connecting');
+                });
+
+                client.on('offline', () => {
+                    setHostConnStatus('disconnected');
+                });
+
+                client.on('close', () => {
+                    if (mqttRef.current === client) setHostConnStatus('disconnected');
+                });
+
+                client.on('message', (topic, rawBuf) => {
+                    try {
+                        const msg = JSON.parse(rawBuf.toString());
+                        if (hostMessageHandlerRef.current) {
+                            hostMessageHandlerRef.current(msg);
+                        }
+                    } catch {}
+                });
+
+                if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+                pingIntervalRef.current = setInterval(() => {
+                    setOnlineTokens(getActiveOnlineTokens());
+                }, 8000);
+            };
+
+            const createHostRoom = () => {
+                destroyMqtt();
                 const code = generateRoomCode(5);
-                const peerId = getRoomPeerId(code);
                 setRoomCode(code);
                 setLobbyMembers([]);
                 setChatMessages([]);
@@ -2690,45 +2810,27 @@
                 setPlayers([]);
                 setWinResult(null);
                 setLogs([]);
-                setBanner({ type: 'info', text: `🏠 Đã tạo phòng ${code}! Chia sẻ mã hoặc link cho mọi người vào sảnh chờ.` });
+                setBanner(null);
                 setAppMode('HOST');
                 setLayoutMode('grid');
-
-                const peer = new Peer(peerId, {
-                    debug: 0,
-                    config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
-                });
-                peerRef.current = peer;
-
-                peer.on('disconnected', () => {
-                    try { peer.reconnect(); } catch {}
-                });
-
-                peer.on('connection', (conn) => {
-                    conn.on('data', (msg) => {
-                        if (hostMessageHandlerRef.current) {
-                            hostMessageHandlerRef.current(conn, msg);
-                        }
-                    });
-                    conn.on('close', () => {
-                        if (conn._wolfToken && hostConnsRef.current.get(conn._wolfToken) === conn) {
-                            hostConnsRef.current.delete(conn._wolfToken);
-                            setOnlineTokens(Array.from(hostConnsRef.current.keys()));
-                        }
-                    });
-                });
-
-                peer.on('error', (err) => {
-                    setBanner({ type: 'warn', text: `⚠️ Lỗi kết nối phòng (${err?.type || 'network'}). Thử tạo phòng mới nếu bị ngắt.` });
-                });
+                connectHostMqtt(code, 0);
             };
 
-            const joinRoomAsPlayer = (code, name, existingToken = null) => {
-                if (typeof Peer === 'undefined') {
-                    setPlayerJoinError('Không tải được thư viện PeerJS. Hãy kiểm tra mạng.');
+            const openHostLobby = () => {
+                if (deck.length < 3) {
+                    setBanner({ type: 'warn', text: 'Hãy chọn ít nhất 3 lá bài trước khi mở phòng chờ!' });
                     return;
                 }
-                destroyPeer();
+                setBanner(null);
+                setPhase('HOST_LOBBY');
+            };
+
+            const joinRoomAsPlayer = (code, name, existingToken = null, brokerIndex = 0) => {
+                if (typeof mqtt === 'undefined') {
+                    setPlayerJoinError('Không tải được thư viện kết nối. Hãy kiểm tra mạng và tải lại trang.');
+                    return;
+                }
+                destroyMqtt();
                 const cleanCode = code.trim().toUpperCase();
                 const cleanName = name.trim();
                 const token = existingToken || `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -2743,32 +2845,55 @@
                 setPlayerConnStatus('connecting');
                 setRoomCode(cleanCode);
 
-                const peer = new Peer(undefined, {
-                    debug: 0,
-                    config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
+                const brokerUrl = MQTT_BROKERS[brokerIndex % MQTT_BROKERS.length];
+                const client = mqtt.connect(brokerUrl, {
+                    clientId: `wm_p_${token}_${Math.random().toString(36).slice(2, 5)}`,
+                    clean: true,
+                    reconnectPeriod: 2000,
+                    connectTimeout: 8000,
+                    keepalive: 25
                 });
-                peerRef.current = peer;
+                mqttRef.current = client;
 
-                const connectTimeout = setTimeout(() => {
-                    if (!playerConnRef.current || !playerConnRef.current.open) {
-                        setPlayerConnStatus('disconnected');
-                        setPlayerJoinError(`Không tìm thấy phòng ${cleanCode}. Hãy kiểm tra lại mã phòng hoặc bảo Chủ phòng giữ màn hình mở.`);
+                let gotStateSync = false;
+                const syncTimeout = setTimeout(() => {
+                    if (!gotStateSync) {
+                        if (brokerIndex === 0) {
+                            joinRoomAsPlayer(cleanCode, cleanName, token, 1);
+                        } else {
+                            setPlayerConnStatus('disconnected');
+                            setPlayerJoinError(`Chưa thấy phản hồi từ phòng ${cleanCode}. Hãy kiểm tra đúng mã phòng và bảo Chủ phòng đang mở màn hình phòng chờ nhé.`);
+                        }
                     }
-                }, 9000);
+                }, 7000);
 
-                peer.on('open', () => {
-                    const conn = peer.connect(getRoomPeerId(cleanCode), { reliable: true });
-                    playerConnRef.current = conn;
+                const sendJoinPacket = () => {
+                    if (!client.connected) return;
+                    client.publish(getHostTopic(cleanCode), JSON.stringify({ type: 'JOIN', token, name: cleanName }), { qos: 0 });
+                };
 
-                    conn.on('open', () => {
-                        clearTimeout(connectTimeout);
-                        setPlayerConnStatus('connected');
-                        setAppMode('PLAYER');
-                        conn.send({ type: 'JOIN', token, name: cleanName });
+                client.on('connect', () => {
+                    client.subscribe(getClientTopic(cleanCode, token), { qos: 0 }, () => {
+                        sendJoinPacket();
                     });
+                });
 
-                    conn.on('data', (msg) => {
+                client.on('reconnect', () => {
+                    setPlayerConnStatus('connecting');
+                });
+
+                client.on('offline', () => {
+                    setPlayerConnStatus('disconnected');
+                });
+
+                client.on('message', (topic, rawBuf) => {
+                    try {
+                        const msg = JSON.parse(rawBuf.toString());
                         if (msg && msg.type === 'STATE_SYNC' && msg.state) {
+                            gotStateSync = true;
+                            clearTimeout(syncTimeout);
+                            setPlayerConnStatus('connected');
+                            setAppMode('PLAYER');
                             setPlayerRoomState(prev => {
                                 const prevCount = prev?.chatMessages?.length || 0;
                                 const nextCount = msg.state.chatMessages?.length || 0;
@@ -2778,40 +2903,63 @@
                                 return msg.state;
                             });
                         } else if (msg && msg.type === 'KICKED') {
-                            destroyPeer();
+                            clearTimeout(syncTimeout);
+                            destroyMqtt();
                             setAppMode('HOME');
                             setPlayerRoomState(null);
                             setPlayerJoinError('Bạn đã bị Chủ phòng mời ra khỏi phòng.');
                         }
-                    });
-
-                    conn.on('close', () => {
-                        setPlayerConnStatus('disconnected');
-                    });
-
-                    conn.on('error', () => {
-                        setPlayerConnStatus('disconnected');
-                    });
+                    } catch {}
                 });
 
-                peer.on('error', (err) => {
-                    clearTimeout(connectTimeout);
-                    setPlayerConnStatus('disconnected');
-                    if (appMode !== 'PLAYER') {
-                        setPlayerJoinError(err?.type === 'peer-unavailable'
-                            ? `Phòng ${cleanCode} không tồn tại hoặc Chủ phòng đã đóng.`
-                            : `Lỗi kết nối (${err?.type || 'network'}). Thử lại nhé!`);
+                if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+                pingIntervalRef.current = setInterval(() => {
+                    if (client.connected) {
+                        client.publish(getHostTopic(cleanCode), JSON.stringify({ type: 'PING', token, name: cleanName }), { qos: 0 });
                     }
-                });
+                }, 10000);
             };
+
+            // Tự nối lại ngay khi chuyển từ Zalo/Messenger quay lại Safari trên iPhone!
+            useEffect(() => {
+                const handleResume = () => {
+                    if (document.visibilityState === 'hidden') return;
+                    if (appMode === 'HOST' && roomCode) {
+                        const c = mqttRef.current;
+                        if (!c || !c.connected) {
+                            connectHostMqtt(roomCode, brokerIdxRef.current);
+                        } else {
+                            broadcastToClients({ forceHost: true, roomCode });
+                        }
+                    } else if (appMode === 'PLAYER' && myPlayerInfo) {
+                        const c = mqttRef.current;
+                        if (!c || !c.connected) {
+                            joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token, 0);
+                        } else {
+                            c.publish(getHostTopic(myPlayerInfo.roomCode), JSON.stringify({ type: 'JOIN', token: myPlayerInfo.token, name: myPlayerInfo.name }), { qos: 0 });
+                        }
+                    }
+                };
+                document.addEventListener('visibilitychange', handleResume);
+                window.addEventListener('online', handleResume);
+                return () => {
+                    document.removeEventListener('visibilitychange', handleResume);
+                    window.removeEventListener('online', handleResume);
+                };
+            }, [appMode, roomCode, myPlayerInfo]);
 
             const handlePlayerReconnect = () => {
                 if (!myPlayerInfo) return;
-                joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token);
+                joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token, 0);
             };
 
             const handleLeaveRoom = () => {
-                destroyPeer();
+                if (appMode === 'PLAYER' && myPlayerInfo && mqttRef.current?.connected) {
+                    try {
+                        mqttRef.current.publish(getHostTopic(myPlayerInfo.roomCode), JSON.stringify({ type: 'LEAVE', token: myPlayerInfo.token }), { qos: 0 });
+                    } catch {}
+                }
+                destroyMqtt();
                 setAppMode('HOME');
                 setPlayerRoomState(null);
                 setRoomCode('');
@@ -2820,9 +2968,14 @@
             };
 
             const sendPlayerMessage = (payload) => {
-                if (playerConnRef.current && playerConnRef.current.open) {
-                    playerConnRef.current.send(payload);
-                }
+                if (!myPlayerInfo || !mqttRef.current?.connected) return;
+                try {
+                    mqttRef.current.publish(
+                        getHostTopic(myPlayerInfo.roomCode),
+                        JSON.stringify({ ...payload, token: myPlayerInfo.token }),
+                        { qos: 0 }
+                    );
+                } catch {}
             };
 
             const handleHostSendChat = (channel, text) => {
@@ -2839,12 +2992,9 @@
             };
 
             const handleKickLobbyMember = (token) => {
-                const conn = hostConnsRef.current.get(token);
-                if (conn && conn.open) {
-                    try { conn.send({ type: 'KICKED' }); conn.close(); } catch {}
-                }
-                hostConnsRef.current.delete(token);
-                setOnlineTokens(Array.from(hostConnsRef.current.keys()));
+                publishToClient(roomCode, token, { type: 'KICKED' });
+                lastSeenRef.current.delete(token);
+                setOnlineTokens(getActiveOnlineTokens());
                 setLobbyMembers(prev => prev.filter(m => m.token !== token));
             };
 
@@ -2898,31 +3048,39 @@
             ]);
 
             // Host incoming message processor (always reads freshest hostStateRef)
-            hostMessageHandlerRef.current = (conn, msg) => {
+            hostMessageHandlerRef.current = (msg) => {
                 if (!msg || !msg.type) return;
                 const st = hostStateRef.current;
+                const senderToken = String(msg.token || '').slice(0, 48);
+                if (!senderToken) return;
 
-                if (msg.type === 'JOIN') {
-                    const token = String(msg.token || '').slice(0, 40);
-                    const cleanName = String(msg.name || 'Người chơi').trim().slice(0, 20) || 'Người chơi';
-                    if (!token) return;
-                    conn._wolfToken = token;
-                    hostConnsRef.current.set(token, conn);
-                    setOnlineTokens(Array.from(hostConnsRef.current.keys()));
-
-                    setLobbyMembers(prev => {
-                        const existing = prev.find(m => m.token === token);
-                        if (existing) {
-                            return prev.map(m => m.token === token ? { ...m, name: cleanName } : m);
-                        }
-                        return [...prev, { token, name: cleanName, isManual: false }];
-                    });
-                    // Also update name if already seated
-                    setPlayers(prev => prev.map(p => p.peerToken === token ? { ...p, name: cleanName } : p));
+                if (msg.type === 'LEAVE') {
+                    lastSeenRef.current.delete(senderToken);
+                    setOnlineTokens(getActiveOnlineTokens());
                     return;
                 }
 
-                const senderToken = conn._wolfToken;
+                lastSeenRef.current.set(senderToken, Date.now());
+
+                if (msg.type === 'PING') {
+                    setOnlineTokens(getActiveOnlineTokens());
+                    return;
+                }
+
+                if (msg.type === 'JOIN') {
+                    const cleanName = String(msg.name || 'Người chơi').trim().slice(0, 20) || 'Người chơi';
+                    setOnlineTokens(getActiveOnlineTokens());
+                    setLobbyMembers(prev => {
+                        const existing = prev.find(m => m.token === senderToken);
+                        if (existing) {
+                            return prev.map(m => m.token === senderToken ? { ...m, name: cleanName } : m);
+                        }
+                        return [...prev, { token: senderToken, name: cleanName, isManual: false }];
+                    });
+                    setPlayers(prev => prev.map(p => p.peerToken === senderToken ? { ...p, name: cleanName } : p));
+                    setTimeout(() => broadcastToClients({ forceHost: true }), 80);
+                    return;
+                }
                 if (!senderToken) return;
                 const senderPlayer = (st.players || []).find(p => p.peerToken === senderToken) || null;
                 const senderMember = (st.lobbyMembers || []).find(m => m.token === senderToken) || null;
@@ -3121,7 +3279,7 @@
                     skillStripped: false,
                     canVote: true
                 })));
-                setPhase('SETUP_SEATS');
+                setPhase(appMode === 'HOST' ? 'HOST_LOBBY' : 'SETUP_SEATS');
             };
 
             // ================== LOGIC SETUP (TỰ GÁN HOẶC RANDOM) ==================
@@ -4269,14 +4427,26 @@
                     {appMode === 'HOST' && (
                         <div className="mb-3 p-2.5 rounded-2xl bg-slate-950/85 border border-amber-500/60 flex flex-wrap items-center justify-between gap-2 shadow-lg">
                             <div className="flex items-center gap-2">
-                                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                    hostConnStatus === 'connected' ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' :
+                                    hostConnStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-red-500'
+                                }`} />
                                 <span className="text-xs text-gray-300 font-bold">Mã phòng:</span>
                                 <span className="font-mono text-base font-black tracking-widest text-yellow-300">{roomCode}</span>
                                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold">
-                                    👥 {lobbyMembers.length} ({onlineTokens.length} online)
+                                    👥 {lobbyMembers.length}{deck.length > 0 ? `/${deck.length}` : ''}
                                 </span>
                             </div>
                             <div className="flex items-center gap-1.5">
+                                {hostConnStatus !== 'connected' && (
+                                    <button
+                                        type="button"
+                                        onClick={() => connectHostMqtt(roomCode, (brokerIdxRef.current + 1) % MQTT_BROKERS.length)}
+                                        className="px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-600 text-[11px] font-black text-white"
+                                    >
+                                        🔄 Nối lại
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => copyTextHelper(roomCode, 'Đã copy mã phòng!')}
@@ -4605,47 +4775,8 @@
                     {phase === 'SETUP_DECK' && (
                         <div className="flex-1 flex flex-col h-[86vh]">
                             {appMode === 'HOST' && (
-                                <div className="mb-2.5 p-3 rounded-2xl bg-gray-900/90 border border-gray-700 space-y-2 shrink-0">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className="text-xs font-black text-amber-300 uppercase">
-                                            🏠 Sảnh Chờ Ô Vuông ({lobbyMembers.length} người)
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={handleAddManualLobbyMember}
-                                            className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-gray-200"
-                                        >
-                                            + Ghế phụ
-                                        </button>
-                                    </div>
-                                    {lobbyMembers.length === 0 ? (
-                                        <p className="text-xs text-gray-400 italic py-2 text-center">
-                                            Gửi mã <b className="text-yellow-300 font-mono">{roomCode}</b> hoặc bấm Copy Link để bạn bè vào phòng...
-                                        </p>
-                                    ) : (
-                                        <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-32 overflow-y-auto pr-0.5">
-                                            {lobbyMembers.map((m, idx) => {
-                                                const isOnline = m.isManual || onlineTokens.includes(m.token);
-                                                return (
-                                                    <div key={m.token} className="relative flex flex-col items-center justify-center p-2 rounded-xl bg-gray-800/90 border border-gray-700 text-center">
-                                                        <span className="absolute top-1 left-1.5 text-[9px] font-black text-gray-400">#{idx + 1}</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleKickLobbyMember(m.token)}
-                                                            title="Mời ra khỏi phòng"
-                                                            className="absolute top-0.5 right-1 text-[10px] text-gray-500 hover:text-red-400 font-bold"
-                                                        >
-                                                            ✕
-                                                        </button>
-                                                        <div className="flex items-center gap-1 mt-1">
-                                                            <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-gray-500'}`} />
-                                                            <span className="text-[11px] font-black text-white truncate max-w-[60px]">{m.name}</span>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
+                                <div className="mb-2 px-3 py-2 rounded-xl bg-amber-950/40 border border-amber-700/60 text-xs text-amber-200 font-bold shrink-0">
+                                    Bước 1: Chọn đúng các lá bài muốn chơi trong ván này, rồi bấm <span className="text-white">Mở Phòng Chờ</span>.
                                 </div>
                             )}
                             <input
@@ -4756,23 +4887,14 @@
                                             </button>
                                         )}
                                         {appMode === 'HOST' ? (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    onClick={finalizeSetup}
-                                                    className="bg-gray-800 hover:bg-gray-700 border border-gray-600 px-3 py-1.5 rounded-full font-bold text-xs text-gray-200"
-                                                >
-                                                    Gán tay
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={startHostRandomGame}
-                                                    disabled={lobbyMembers.length < 3 || deck.length !== lobbyMembers.length}
-                                                    className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-700 disabled:text-gray-400 px-4 py-1.5 rounded-full font-black text-xs text-white shadow-lg"
-                                                >
-                                                    🎲 Chia bài & Chơi
-                                                </button>
-                                            </>
+                                            <button
+                                                type="button"
+                                                onClick={openHostLobby}
+                                                disabled={deck.length < 3}
+                                                className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-700 disabled:text-gray-400 px-4 py-1.5 rounded-full font-black text-xs text-white shadow-lg"
+                                            >
+                                                Mở Phòng Chờ ({deck.length} lá) ➔
+                                            </button>
                                         ) : (
                                             <button onClick={finalizeSetup} className="bg-red-600 hover:bg-red-500 px-5 py-1.5 rounded-full font-bold text-sm shadow-lg">
                                                 Xong ➔
@@ -4792,6 +4914,124 @@
                             </div>
                         </div>
                     )}
+
+                    {/* MÀN HÌNH 1.5: PHÒNG CHỜ Ô VUÔNG ONLINE (CHỦ PHÒNG) */}
+                    {phase === 'HOST_LOBBY' && appMode === 'HOST' && (() => {
+                        const totalSlots = Math.max(deck.length, lobbyMembers.length);
+                        const slotIndices = Array.from({ length: totalSlots }, (_, i) => i);
+                        const wolfInDeck = deck.filter(c => c.type === 'Sói').length;
+                        const readyToStart = deck.length >= 3 && lobbyMembers.length === deck.length;
+                        const tooMany = lobbyMembers.length > deck.length;
+                        return (
+                            <div className="flex-1 flex flex-col pb-8 space-y-4">
+                                <div className="p-4 rounded-2xl bg-gradient-to-b from-slate-900 to-gray-950 border-2 border-amber-500/70 text-center space-y-2 shadow-2xl">
+                                    <div className="text-[11px] uppercase tracking-widest text-amber-300 font-black">
+                                        {hostConnStatus === 'connected' ? '🟢 Phòng Đang Mở • Đưa Mã Cho Mọi Người Vào' : '🟡 Đang kết nối máy chủ phòng...'}
+                                    </div>
+                                    <div className="font-mono text-4xl font-black tracking-[0.25em] text-yellow-300 drop-shadow">
+                                        {roomCode}
+                                    </div>
+                                    <div className="flex justify-center gap-2 pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => copyTextHelper(roomCode, 'Đã copy mã phòng!')}
+                                            className="px-4 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-600 text-xs font-bold text-white"
+                                        >
+                                            📋 Copy Mã
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => copyTextHelper(getInviteLink(roomCode), 'Đã copy link mời!')}
+                                            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-black text-black shadow"
+                                        >
+                                            🔗 Copy Link Mời
+                                        </button>
+                                    </div>
+                                    <div className="pt-2 flex items-center justify-center gap-2 text-xs text-gray-300 border-t border-white/10">
+                                        <span>Bộ bài: <b className="text-white">{deck.length} lá</b> (<b className="text-red-400">{wolfInDeck} Sói</b> • <b className="text-emerald-400">{deck.length - wolfInDeck} Dân/Phe 3</b>)</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setPhase('SETUP_DECK')}
+                                            className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-amber-300"
+                                        >
+                                            ← Sửa bài
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="bg-gray-900/85 border border-gray-700 rounded-2xl p-3.5 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <h3 className="text-xs font-black text-white uppercase tracking-wider">
+                                            🪑 Ghế Chờ Ô Vuông ({lobbyMembers.length}/{deck.length} người)
+                                        </h3>
+                                        <button
+                                            type="button"
+                                            onClick={handleAddManualLobbyMember}
+                                            className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-gray-300"
+                                        >
+                                            + Ghế phụ
+                                        </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                                        {slotIndices.map(idx => {
+                                            const m = lobbyMembers[idx];
+                                            if (!m) {
+                                                return (
+                                                    <div key={`slot_${idx}`} className="flex flex-col items-center justify-center p-3 rounded-2xl border-2 border-dashed border-gray-700 bg-gray-950/50 text-center relative aspect-square">
+                                                        <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-600">#{idx + 1}</span>
+                                                        <div className="w-10 h-10 rounded-full border border-dashed border-gray-700 flex items-center justify-center text-gray-600 text-lg font-bold">?</div>
+                                                        <div className="mt-1.5 text-[10px] text-gray-500 font-semibold">Đang chờ...</div>
+                                                    </div>
+                                                );
+                                            }
+                                            const isOnline = m.isManual || onlineTokens.includes(m.token);
+                                            return (
+                                                <div key={m.token} className="flex flex-col items-center justify-center p-3 rounded-2xl border-2 border-emerald-600/70 bg-gray-800/90 text-center relative aspect-square shadow-md">
+                                                    <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{idx + 1}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleKickLobbyMember(m.token)}
+                                                        title="Mời ra khỏi phòng"
+                                                        className="absolute top-1 right-1.5 text-xs text-gray-400 hover:text-red-400 font-black"
+                                                    >
+                                                        ✕
+                                                    </button>
+                                                    <div className="relative">
+                                                        <div className="w-11 h-11 rounded-full bg-emerald-950 border-2 border-emerald-400 flex items-center justify-center text-lg font-black text-white">
+                                                            {m.name.slice(0, 1).toUpperCase()}
+                                                        </div>
+                                                        <span className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-gray-900 ${isOnline ? 'bg-emerald-400' : 'bg-gray-500'}`} />
+                                                    </div>
+                                                    <div className="mt-1.5 text-xs font-black text-white truncate max-w-full">{m.name}</div>
+                                                    <div className="text-[9px] text-emerald-300 font-bold">{m.isManual ? 'Ghế phụ' : (isOnline ? 'Đã vào' : 'Đang nối...')}</div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={startHostRandomGame}
+                                    disabled={!readyToStart}
+                                    className={`w-full py-4 rounded-2xl font-black text-base uppercase tracking-wider shadow-2xl transition ${
+                                        readyToStart
+                                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/60'
+                                            : tooMany
+                                                ? 'bg-amber-900/70 text-amber-200 border border-amber-600 cursor-not-allowed'
+                                                : 'bg-gray-800 text-gray-400 border border-gray-700 cursor-not-allowed'
+                                    }`}
+                                >
+                                    {readyToStart
+                                        ? `▶ BẮT ĐẦU GAME (Tự random chia ${deck.length} vai)`
+                                        : tooMany
+                                            ? `⚠️ Dư người (${lobbyMembers.length}/${deck.length}) — Bớt người hoặc Sửa bài`
+                                            : `⏳ Đang chờ đủ người (${lobbyMembers.length}/${deck.length})...`}
+                                </button>
+                            </div>
+                        );
+                    })()}
 
                     {/* MÀN HÌNH 2: QUẢN TRÒ TỰ GÁN HOẶC RANDOM CHIA VAI */}
                     {phase === 'SETUP_SEATS' && (
@@ -5656,8 +5896,8 @@
                         <ChatDrawer
                             isOpen={chatOpen}
                             onClose={() => setChatOpen(false)}
-                            channels={['all', 'wolves', 'lovers', 'dead']}
-                            sendPermissions={{ all: true, wolves: true, lovers: true, dead: true }}
+                            channels={['all', 'wolves', 'lovers', 'brothers', 'dead']}
+                            sendPermissions={{ all: true, wolves: true, lovers: true, brothers: true, dead: true }}
                             messages={chatMessages}
                             onSend={handleHostSendChat}
                             activeChannel={activeChatChannel}
