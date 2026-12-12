@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V17 - Ma Sói Online Tự Động (Ban Đêm Chạy Cùng Lúc)</title>
+    <title>WolfMaster V17.1 - Ma Sói Online Siêu Nhanh (Đêm Đồng Thời)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -1241,6 +1241,7 @@
                 simultaneousNight = false,
                 nightSubStage = 'MAIN',
                 nightLeft = 0,
+                nightRunning = false,
                 onlineTokens = [],
                 viewerToken = null
             } = ctx;
@@ -1420,6 +1421,7 @@
                 simultaneousNight,
                 nightSubStage,
                 nightLeft,
+                nightRunning,
                 morningReport,
                 winResult: isGameOver ? winResult : null,
                 discussLeft,
@@ -2099,16 +2101,76 @@
             const [selectedTargets, setSelectedTargets] = useState([]);
             const [apothMode, setApothMode] = useState('sleep'); // 'sleep' | 'cure'
             const [wolfSkillMode, setWolfSkillMode] = useState('bite'); // 'bite' | 'fire' | 'boss' | 'white'
+            // V17.1: 0ms Optimistic UI + Khóa cứng Tiên Tri/Cáo ngay khi chạm + Đồng hồ đếm mượt tại chỗ
+            const [optimisticDayVote, setOptimisticDayVote] = useState({ active: false, targetId: undefined });
+            const [optimisticWolfVote, setOptimisticWolfVote] = useState({ active: false, targetId: null });
+            const [optimisticLockedStepKey, setOptimisticLockedStepKey] = useState(null);
+            const [optimisticScanStatus, setOptimisticScanStatus] = useState(null);
+            const [localNightLeft, setLocalNightLeft] = useState(roomState?.nightLeft || 0);
+            const [localDiscussLeft, setLocalDiscussLeft] = useState(roomState?.discussLeft || 0);
+            const [localVoteLeft, setLocalVoteLeft] = useState(roomState?.voteLeft || 0);
 
             const phase = roomState?.phase || 'SETUP_DECK';
             const dayStage = roomState?.dayStage || 'DISCUSS';
             const activeTurn = roomState?.activeNightTurn || null;
 
+            // Đồng bộ đồng hồ từ Host khi có sự kiện mới, còn lại tự đếm mượt tại chỗ (không spam mạng mỗi giây)
+            useEffect(() => {
+                if (typeof roomState?.nightLeft === 'number') setLocalNightLeft(roomState.nightLeft);
+            }, [roomState?.nightLeft, roomState?.nightCount, roomState?.nightSubStage, roomState?.phase]);
+            useEffect(() => {
+                if (typeof roomState?.discussLeft === 'number') setLocalDiscussLeft(roomState.discussLeft);
+            }, [roomState?.discussLeft, roomState?.dayStage, roomState?.phase]);
+            useEffect(() => {
+                if (typeof roomState?.voteLeft === 'number') setLocalVoteLeft(roomState.voteLeft);
+            }, [roomState?.voteLeft, roomState?.dayStage, roomState?.phase]);
+
+            useEffect(() => {
+                if (phase !== 'NIGHT' || !roomState?.simultaneousNight || !roomState?.nightRunning) return;
+                const iv = setInterval(() => setLocalNightLeft(prev => (prev > 0 ? prev - 1 : 0)), 1000);
+                return () => clearInterval(iv);
+            }, [phase, roomState?.simultaneousNight, roomState?.nightRunning, roomState?.nightCount, roomState?.nightSubStage]);
+
+            useEffect(() => {
+                if (phase !== 'DAY' || dayStage !== 'DISCUSS' || !roomState?.discussRunning) return;
+                const iv = setInterval(() => setLocalDiscussLeft(prev => (prev > 0 ? prev - 1 : 0)), 1000);
+                return () => clearInterval(iv);
+            }, [phase, dayStage, roomState?.discussRunning]);
+
+            useEffect(() => {
+                if (phase !== 'DAY' || dayStage !== 'VOTE' || !roomState?.voteRunning) return;
+                const iv = setInterval(() => setLocalVoteLeft(prev => (prev > 0 ? prev - 1 : 0)), 1000);
+                return () => clearInterval(iv);
+            }, [phase, dayStage, roomState?.voteRunning]);
+
             // Reset local selection whenever active night step changes
             useEffect(() => {
                 setSelectedTargets([]);
                 setWolfSkillMode('bite');
-            }, [activeTurn?.stepKey]);
+                setOptimisticWolfVote({ active: false, targetId: null });
+                setOptimisticLockedStepKey(null);
+                setOptimisticScanStatus(null);
+            }, [activeTurn?.stepKey, roomState?.nightCount, roomState?.nightSubStage]);
+
+            // Xóa trạng thái lạc quan ngay khi Host xác nhận trùng khớp hoặc sang pha mới
+            useEffect(() => {
+                setOptimisticDayVote({ active: false, targetId: undefined });
+            }, [phase, dayStage, roomState?.nightCount]);
+            useEffect(() => {
+                if (optimisticDayVote.active && roomState?.myVoteTargetId === optimisticDayVote.targetId) {
+                    setOptimisticDayVote({ active: false, targetId: undefined });
+                }
+            }, [roomState?.myVoteTargetId]);
+            useEffect(() => {
+                if (optimisticWolfVote.active && activeTurn?.mySubmission?.targetId === optimisticWolfVote.targetId) {
+                    setOptimisticWolfVote({ active: false, targetId: null });
+                }
+            }, [activeTurn?.mySubmission?.targetId]);
+            useEffect(() => {
+                if (optimisticScanStatus && roomState?.myPrivateHint) {
+                    setOptimisticScanStatus(null);
+                }
+            }, [roomState?.myPrivateHint]);
 
             const bgThemeClass =
                 phase === 'NIGHT' ? 'bg-night' :
@@ -2129,8 +2191,8 @@
                 }
                 if (activeTurn.disabledIds && activeTurn.disabledIds.includes(p.id)) return false;
                 if (activeTurn.actionType === 'choose_1' || activeTurn.actionType === 'choose_2') {
-                    // Tiên Tri / Hồ Ly chỉ soi 1 lần mỗi đêm
-                    if ((activeTurn.effect === 'see' || activeTurn.effect === 'see_group') && activeTurn.mySubmission) return false;
+                    // Tiên Tri / Cáo chỉ soi 1 lần mỗi đêm — khóa ngay lập tức từ cú chạm đầu tiên!
+                    if ((activeTurn.effect === 'see' || activeTurn.effect === 'see_group') && (activeTurn.mySubmission || optimisticLockedStepKey === activeTurn.stepKey)) return false;
                     return true;
                 }
                 if (activeTurn.actionType === 'witch_potion' && activeTurn.extraData?.canPoison) {
@@ -2147,27 +2209,41 @@
                 return phase === 'DAY' && dayStage === 'VOTE' && !!roomState?.canIVote && p.isAlive && !p.isSelf;
             };
 
-            // 1 CHẠM CHỌN LUÔN — KHÔNG CẦN BẤM NÚT XÁC NHẬN!
+            const triggerDayVote = (targetId) => {
+                setOptimisticDayVote({ active: true, targetId });
+                onSendVote(targetId);
+            };
+
+            // 1 CHẠM CHỌN LUÔN (0ms OPTIMISTIC UI) — KHÔNG CẦN BẤM NÚT XÁC NHẬN!
             const handleTileClick = (p) => {
                 if (phase === 'DAY' && isDayVoteSelectable(p)) {
-                    onSendVote(p.id);
+                    triggerDayVote(p.id);
                     return;
                 }
                 if (phase === 'NIGHT' && isNightTargetSelectable(p)) {
                     if (activeTurn.actionType === 'wolf_pack') {
                         if (wolfSkillMode === 'fire') {
+                            setSelectedTargets([p.id]);
                             onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'soi_lua', actionType: 'choose_1', effect: 'strip_skill', targetId: p.id });
                         } else if (wolfSkillMode === 'boss') {
+                            setSelectedTargets([p.id]);
                             onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'soi_trum', actionType: 'choose_1', effect: 'boss_extra_kill', targetId: p.id });
                         } else if (wolfSkillMode === 'white') {
+                            setSelectedTargets([p.id]);
                             onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'soi_trang', actionType: 'choose_1', effect: 'white_wolf_kill', targetId: p.id });
                         } else {
+                            setSelectedTargets([p.id]);
+                            setOptimisticWolfVote({ active: true, targetId: p.id });
                             onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'wolf_pack', effect: 'kill', targetId: p.id });
                         }
                         return;
                     }
                     if (activeTurn.actionType === 'choose_1') {
                         setSelectedTargets([p.id]);
+                        if (activeTurn.effect === 'see' || activeTurn.effect === 'see_group') {
+                            setOptimisticLockedStepKey(activeTurn.stepKey);
+                            setOptimisticScanStatus(`🔮 Đang soi ${p.name}... (đã khóa lượt soi đêm nay)`);
+                        }
                         onSendNightAction({
                             stepKey: activeTurn.stepKey,
                             stepId: activeTurn.stepId,
@@ -2393,20 +2469,20 @@
                                 </div>
                                 {roomState?.simultaneousNight && (
                                     <div className={`px-3 py-1 rounded-xl font-mono text-xl font-black border ${
-                                        (roomState.nightLeft || 0) <= 10
+                                        localNightLeft <= 10
                                             ? 'bg-red-950/90 border-red-500 text-red-300 animate-pulse'
                                             : 'bg-indigo-950/90 border-indigo-400 text-indigo-100'
                                     }`}>
-                                        {formatTimer(roomState.nightLeft || 0)}
+                                        {formatTimer(localNightLeft)}
                                     </div>
                                 )}
                             </div>
 
                             {/* KẾT QUẢ SOI / THÔNG TIN MẬT HIỆN NGAY LẬP TỨC TRÊN MÀN HÌNH ĐÊM */}
-                            {roomState?.myPrivateHint && (
+                            {(optimisticScanStatus || roomState?.myPrivateHint) && (
                                 <div className="p-3.5 rounded-2xl bg-gradient-to-r from-indigo-950 via-purple-950 to-slate-950 border-2 border-yellow-400/80 shadow-[0_0_25px_rgba(250,204,21,0.25)]">
                                     <div className="text-[10px] font-black uppercase tracking-wider text-yellow-300 mb-0.5">🔮 KẾT QUẢ CHỨC NĂNG CỦA BẠN</div>
-                                    <div className="text-sm sm:text-base font-black text-white">{roomState.myPrivateHint}</div>
+                                    <div className="text-sm sm:text-base font-black text-white">{optimisticScanStatus || roomState.myPrivateHint}</div>
                                 </div>
                             )}
 
@@ -2691,7 +2767,7 @@
                                             ? 'bg-red-950/80 border-red-500 text-red-200'
                                             : 'bg-blue-950/80 border-blue-400 text-blue-100'
                                     }`}>
-                                        {formatTimer(dayStage === 'VOTE' ? roomState.voteLeft : roomState.discussLeft)}
+                                        {formatTimer(dayStage === 'VOTE' ? localVoteLeft : localDiscussLeft)}
                                     </div>
                                 </div>
 
@@ -2709,25 +2785,32 @@
                                     <div className="space-y-2 pt-1 border-t border-white/10">
                                         {roomState.canIVote ? (
                                             <>
-                                                <div className="text-xs text-amber-200 font-bold">
-                                                    👇 Chạm trực tiếp vào ô người bạn muốn treo cổ bên dưới:
-                                                    {roomState.myVoteTargetId !== undefined && (
-                                                        <span className="ml-1.5 text-emerald-300">
-                                                            (Đang chọn: {roomState.myVoteTargetId === null ? 'Phiếu trắng' : (publicPlayers.find(p => p.id === roomState.myVoteTargetId)?.name || '')})
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onSendVote(null)}
-                                                    className={`w-full py-2.5 rounded-xl text-xs font-black border transition ${
-                                                        roomState.myVoteTargetId === null
-                                                            ? 'bg-emerald-700 border-emerald-400 text-white'
-                                                            : 'bg-rose-950/80 hover:bg-rose-900 border-rose-500/70 text-rose-100'
-                                                    }`}
-                                                >
-                                                    {roomState.myVoteTargetId === null ? '✓ Đã chọn Phiếu trắng' : '🏳️ Bỏ Phiếu Trắng'}
-                                                </button>
+                                                {(() => {
+                                                    const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
+                                                    return (
+                                                        <>
+                                                            <div className="text-xs text-amber-200 font-bold">
+                                                                👇 Chạm trực tiếp vào ô người bạn muốn treo cổ bên dưới:
+                                                                {effDayTarget !== undefined && (
+                                                                    <span className="ml-1.5 text-emerald-300">
+                                                                        (Đang chọn: {effDayTarget === null ? 'Phiếu trắng' : (publicPlayers.find(p => p.id === effDayTarget)?.name || '')})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => triggerDayVote(null)}
+                                                                className={`w-full py-2.5 rounded-xl text-xs font-black border transition ${
+                                                                    effDayTarget === null
+                                                                        ? 'bg-emerald-700 border-emerald-400 text-white'
+                                                                        : 'bg-rose-950/80 hover:bg-rose-900 border-rose-500/70 text-rose-100'
+                                                                }`}
+                                                            >
+                                                                {effDayTarget === null ? '✓ Đã chọn Phiếu trắng' : '🏳️ Bỏ Phiếu Trắng'}
+                                                            </button>
+                                                        </>
+                                                    );
+                                                })()}
                                             </>
                                         ) : (
                                             <div className="text-xs text-gray-400 italic">
@@ -2756,8 +2839,34 @@
                             {publicPlayers.map(p => {
                                 const selectableNight = phase === 'NIGHT' && isNightTargetSelectable(p);
                                 const selectableVote = isDayVoteSelectable(p);
-                                const isSelected = (phase === 'NIGHT' && selectedTargets.includes(p.id)) ||
-                                                   (phase === 'DAY' && dayStage === 'VOTE' && roomState.myVoteTargetId === p.id);
+                                const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
+                                const serverDayTarget = roomState.myVoteTargetId;
+                                let displayVoteCount = p.voteCount || 0;
+                                if (phase === 'DAY' && dayStage === 'VOTE' && optimisticDayVote.active) {
+                                    if (serverDayTarget === p.id && effDayTarget !== p.id) displayVoteCount = Math.max(0, displayVoteCount - 1);
+                                    if (effDayTarget === p.id && serverDayTarget !== p.id) displayVoteCount += 1;
+                                }
+                                let displayHasVoted = !!p.hasVoted;
+                                let displayVotedSeat = p.votedSeat;
+                                if (phase === 'DAY' && dayStage === 'VOTE' && p.isSelf && optimisticDayVote.active) {
+                                    displayHasVoted = true;
+                                    displayVotedSeat = effDayTarget === null
+                                        ? 'ABSTAIN'
+                                        : (publicPlayers.find(x => x.id === effDayTarget)?.seatNumber || null);
+                                }
+                                const serverWolfTarget = activeTurn?.actionType === 'wolf_pack' ? (activeTurn?.mySubmission?.targetId ?? null) : null;
+                                const effWolfTarget = optimisticWolfVote.active ? optimisticWolfVote.targetId : serverWolfTarget;
+                                let displayWolfVoteCount = p.wolfVoteCount || 0;
+                                if (phase === 'NIGHT' && optimisticWolfVote.active) {
+                                    if (serverWolfTarget === p.id && effWolfTarget !== p.id) displayWolfVoteCount = Math.max(0, displayWolfVoteCount - 1);
+                                    if (effWolfTarget === p.id && serverWolfTarget !== p.id) displayWolfVoteCount += 1;
+                                }
+                                let displayWolfVotedSeat = p.wolfVotedSeat;
+                                if (phase === 'NIGHT' && p.isSelf && optimisticWolfVote.active) {
+                                    displayWolfVotedSeat = publicPlayers.find(x => x.id === effWolfTarget)?.seatNumber || null;
+                                }
+                                const isSelected = (phase === 'NIGHT' && (selectedTargets.includes(p.id) || (activeTurn?.actionType === 'wolf_pack' && effWolfTarget === p.id))) ||
+                                                   (phase === 'DAY' && dayStage === 'VOTE' && effDayTarget === p.id);
                                 const clickable = selectableNight || selectableVote;
 
                                 return (
@@ -2794,17 +2903,17 @@
                                             {!p.isAlive && (
                                                 <div className="absolute inset-0 flex items-center justify-center text-red-500 text-2xl font-black">✕</div>
                                             )}
-                                            {p.voteCount > 0 && p.isAlive && (
+                                            {displayVoteCount > 0 && p.isAlive && (
                                                 <span className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow">
-                                                    🗳️ {p.voteCount}
+                                                    🗳️ {displayVoteCount}
                                                 </span>
                                             )}
-                                            {phase === 'NIGHT' && p.wolfVoteCount > 0 && p.isAlive && (
+                                            {phase === 'NIGHT' && displayWolfVoteCount > 0 && p.isAlive && (
                                                 <span className="absolute -top-1.5 -left-2 bg-red-700 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-orange-300 shadow">
-                                                    🐺 {p.wolfVoteCount}
+                                                    🐺 {displayWolfVoteCount}
                                                 </span>
                                             )}
-                                            {p.hasVoted && p.isAlive && (
+                                            {displayHasVoted && p.isAlive && (
                                                 <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-600 border border-white text-white text-[9px] font-black flex items-center justify-center">
                                                     ✓
                                                 </span>
@@ -2823,16 +2932,16 @@
                                             <div className="text-[10px] text-amber-300 font-bold">(Bạn)</div>
                                         ) : null}
 
-                                        {phase === 'DAY' && dayStage === 'VOTE' && p.votedSeat && (
+                                        {phase === 'DAY' && dayStage === 'VOTE' && displayVotedSeat && (
                                             <div className={`mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black ${
-                                                p.votedSeat === 'ABSTAIN' ? 'bg-gray-700 text-gray-200' : 'bg-cyan-500/90 text-black'
+                                                displayVotedSeat === 'ABSTAIN' ? 'bg-gray-700 text-gray-200' : 'bg-cyan-500/90 text-black'
                                             }`}>
-                                                {p.votedSeat === 'ABSTAIN' ? '🏳️ Trắng' : `➔ #${p.votedSeat}`}
+                                                {displayVotedSeat === 'ABSTAIN' ? '🏳️ Trắng' : `➔ #${displayVotedSeat}`}
                                             </div>
                                         )}
-                                        {phase === 'NIGHT' && p.wolfVotedSeat && (
+                                        {phase === 'NIGHT' && displayWolfVotedSeat && (
                                             <div className="mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-red-600 text-white">
-                                                🐺 ➔ #{p.wolfVotedSeat}
+                                                🐺 ➔ #{displayWolfVotedSeat}
                                             </div>
                                         )}
                                         <div className="flex gap-0.5 text-[10px] mt-0.5">
@@ -3201,6 +3310,7 @@
                 simultaneousNight: true,
                 nightSubStage: st.nightSubStage,
                 nightLeft: st.nightLeft,
+                nightRunning: !!(st.phase === 'NIGHT' && st.autoPilot && !st.nightIntroPopup),
                 onlineTokens: activeOnline,
                 viewerToken: token
             });
@@ -3357,6 +3467,21 @@
                                 setUnreadChatCount(c => c + (nextCount - prevCount));
                             }
                             return hydrated;
+                        });
+                    } else if (msg && msg.type === 'PRIVATE_RESULT' && msg.hint) {
+                        setPlayerRoomState(prev => {
+                            if (!prev) return prev;
+                            const prevHist = prev.myPrivateHistory || [];
+                            const nextHist = prevHist.includes(msg.hint) ? prevHist : [...prevHist, msg.hint].slice(-5);
+                            const nextTurn = (prev.activeNightTurn && (!msg.stepKey || prev.activeNightTurn.stepKey === msg.stepKey))
+                                ? { ...prev.activeNightTurn, mySubmission: { targetId: msg.targetId } }
+                                : prev.activeNightTurn;
+                            return {
+                                ...prev,
+                                myPrivateHint: msg.hint,
+                                myPrivateHistory: nextHist,
+                                activeNightTurn: nextTurn
+                            };
                         });
                     } else if (msg && msg.type === 'KICKED') {
                         clearInterval(retryTimer);
@@ -3556,22 +3681,41 @@
                 enterNight(seatedPlayers, 1, INITIAL_GAME_STATE, bluffMode);
             };
 
-            // Keep fresh Host state ref & auto-broadcast to all connected clients
+            const lockedStepActionsRef = useRef(new Set());
+            const [timerSyncNonce, setTimerSyncNonce] = useState(0);
+
+            useEffect(() => {
+                lockedStepActionsRef.current.clear();
+            }, [nightCount, nightSubStage, phase]);
+
+            // Luôn giữ hostStateRef mới nhất (không gửi mạng mỗi giây!)
             useEffect(() => {
                 hostStateRef.current = {
                     roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
                     nightData, gameState, dayStage, ballots, morningReport, winResult,
                     discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
-                    privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft
+                    privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
+                    autoPilot, nightIntroPopup
                 };
+            }, [
+                roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
+                nightData, gameState, dayStage, ballots, morningReport, winResult,
+                discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
+                privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
+                autoPilot, nightIntroPopup
+            ]);
+
+            // Chỉ broadcast STATE_SYNC khi có thay đổi trạng thái thật (BỎ nightLeft/discussLeft/voteLeft để hết nghẽn mạng!)
+            useEffect(() => {
                 if (appMode === 'HOST') {
                     broadcastToClients();
                 }
             }, [
                 appMode, roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
                 nightData, gameState, dayStage, ballots, morningReport, winResult,
-                discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
-                privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft, onlineTokens
+                discussRunning, voteRunning, chatMessages, privateHints,
+                privateHistory, nightSubmissions, wolfBallots, nightSubStage,
+                autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens
             ]);
 
             // Host incoming message processor (always reads freshest hostStateRef)
@@ -3652,6 +3796,18 @@
                     if (!simTask || simTask.strippedNotice || simTask.disabledByElder) return;
                     const step = { id: msg.stepId || simTask.stepId, effect: msg.effect || simTask.effect };
                     const stepKey = msg.stepKey || simTask.stepKey;
+
+                    // Khóa cứng 2 lớp cho các vai chỉ chọn 1 lần/đêm (Tiên Tri, Cáo, Sói Lai, Kẻ Trộm, Kẻ Báo Thù, Kịch Sĩ)
+                    const isOneShotRole = step.effect === 'see' || step.effect === 'see_group' ||
+                        msg.actionType === 'thief_pick' || msg.actionType === 'faction_pick' ||
+                        msg.actionType === 'avenger_pick' || msg.actionType === 'actor_pick';
+                    const lockKey = `${stepKey}:${senderPlayer.id}`;
+                    if (isOneShotRole && (lockedStepActionsRef.current.has(lockKey) || (st.nightSubmissions?.[stepKey] && st.nightSubmissions[stepKey][senderPlayer.id]))) {
+                        return;
+                    }
+                    if (isOneShotRole) {
+                        lockedStepActionsRef.current.add(lockKey);
+                    }
 
                     setNightSubmissions(prev => ({
                         ...prev,
@@ -3735,6 +3891,9 @@
                             const isDetectedWolf = isWolfFaction(target) && !isHiddenSoiEm;
                             const shownRole = isHiddenSoiEm ? 'Dân Làng' : (target.role?.name || 'Không rõ');
                             const resTxt = `Đêm ${st.nightCount} • ${target.name}: ${shownRole} — ${isDetectedWolf ? 'LÀ PHE SÓI 🐺' : 'PHE DÂN / PHE 3 🏡'}`;
+                            if (st.roomCode && !isBotToken(senderToken)) {
+                                publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, targetId: tid, hint: resTxt });
+                            }
                             setScanResult(resTxt);
                             setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
                             setPrivateHistory(prev => ({ ...prev, [senderPlayer.id]: [...(prev[senderPlayer.id] || []), resTxt] }));
@@ -3747,6 +3906,9 @@
                                 const trio = [left, aliveList[idx], right];
                                 const hasW = trio.some(x => isWolfFaction(x) && !(x.role?.id === 'soi_em' && hasAliveSoiAnh(st.players)));
                                 const resTxt = `Đêm ${st.nightCount} • Cụm (${trio.map(x => x.name).join(', ')}): ${hasW ? 'CÓ SÓI 🐺' : 'KHÔNG CÓ SÓI (Mất kỹ năng)'}`;
+                                if (st.roomCode && !isBotToken(senderToken)) {
+                                    publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, targetId: tid, hint: resTxt });
+                                }
                                 if (!hasW) setGameState(prev => ({ ...prev, foxLostPower: true }));
                                 setScanResult(resTxt);
                                 setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
@@ -3831,6 +3993,7 @@
                 );
                 if (activeTasks.length > 0 && activeTasks.every(({ task }) => !!task.mySubmission)) {
                     setNightLeft(3);
+                    setTimerSyncNonce(n => n + 1);
                 }
             }, [appMode, phase, autoPilot, nightIntroPopup, nightSubStage, nightSubmissions, wolfBallots]);
 
