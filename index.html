@@ -3834,6 +3834,10 @@
                 }
             }, [appMode, phase, autoPilot, nightIntroPopup, nightSubStage, nightSubmissions, wolfBallots]);
 
+            const eligibleVoters = useMemo(() => getEligibleVoters(players, gameState.mutedDayTargetId), [players, gameState.mutedDayTargetId]);
+            const voteCounts = useMemo(() => tallyBallots(ballots, gameState.ravenTargetId, gameState.mayorId), [ballots, gameState.ravenTargetId, gameState.mayorId]);
+            const voteSummary = useMemo(() => computeVoteLeader(players, voteCounts), [players, voteCounts]);
+
             // Tự động chạy đồng hồ Thảo luận / Vote và tự chốt treo cổ trong chế độ Host Online
             useEffect(() => {
                 if (appMode !== 'HOST' || phase !== 'DAY' || !autoPilot) return;
@@ -4973,9 +4977,7 @@
                 ? alivePlayers.filter(p => activeAvenger.faction === 'Sói' ? !isWolfFaction(p) : isWolfFaction(p))
                 : [];
 
-            const eligibleVoters = useMemo(() => getEligibleVoters(players, gameState.mutedDayTargetId), [players, gameState.mutedDayTargetId]);
-            const voteCounts = useMemo(() => tallyBallots(ballots, gameState.ravenTargetId, gameState.mayorId), [ballots, gameState.ravenTargetId, gameState.mayorId]);
-            const voteSummary = useMemo(() => computeVoteLeader(players, voteCounts), [players, voteCounts]);
+            // (eligibleVoters, voteCounts, voteSummary đã được khai báo phía trên trước Auto-Pilot effects)
 
             const allVoted = eligibleVoters.length > 0 && ballots.length >= eligibleVoters.length;
             const voteFinished = dayStage === 'VOTE' && (voteLeft <= 0 || allVoted);
