@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.2.2 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.2.3 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -993,12 +993,13 @@
             return isWolfFaction(player);
         };
 
-        const getPlayerChatChannels = (player, players, gameState, phase, isHost = false) => {
+        const getPlayerChatChannels = (player, players, gameState, phase, isHost = false, nightCount = 1) => {
             if (isHost) return ['all', 'wolves', 'lovers', 'brothers', 'dead'];
             const channels = ['all'];
             if (!player) return channels;
             if (phase === 'NIGHT' || phase === 'DAY' || phase === 'GAME_OVER') {
-                if (isActiveWolfPackMember(player, players) || (player.role?.id === 'soi_em' && phase === 'GAME_OVER')) {
+                const isLittleGirlPeek = player.role?.id === 'co_be' && player.isAlive && !player.skillStripped && !gameState?.villagePowersDisabled && phase === 'NIGHT' && nightCount >= 2;
+                if (isActiveWolfPackMember(player, players) || isLittleGirlPeek || (player.role?.id === 'soi_em' && phase === 'GAME_OVER')) {
                     channels.push('wolves');
                 }
                 if (gameState?.lovers && gameState.lovers.includes(player.id)) {
@@ -1018,6 +1019,7 @@
             if (isHost) return true;
             const allowed = getPlayerChatChannels(player, players, gameState, phase, false);
             if (!allowed.includes(channel)) return false;
+            if (channel === 'wolves' && player?.role?.id === 'co_be' && !isActiveWolfPackMember(player, players)) return false;
             if (channel === 'all') {
                 if (phase === 'SETUP_DECK' || phase === 'HOST_LOBBY' || phase === 'SETUP_SEATS' || phase === 'GAME_OVER') return true;
                 if (phase === 'NIGHT') return false; // Ban đêm khóa chat chung
@@ -1171,7 +1173,7 @@
                     wolfAbilities: {
                         hasFireSkill,
                         fireCharges: gameState?.fireWolfCharges || 0,
-                        fireTargetId: nightData?.fireStripId ?? null,
+                        fireTargetId: nightData?.stripSkillId ?? nightData?.fireStripId ?? null,
                         hasDevilConvert,
                         devilConvert: !!nightData?.devilConvert,
                         devilBittenName: bittenPlayer ? bittenPlayer.name : null,
@@ -1206,29 +1208,53 @@
             }
 
             if (rid === 'cao' && gameState?.foxLostPower) return null;
-            if (rid === 'kich_si' && gameState?.actorPool && gameState.actorPool.every(x => x.used)) return null;
 
-            const stepKey = `${nightCount}_MAIN_${rid}`;
+            // V2.2.3: Diễn Viên sau khi mượn 1 lá -> lập tức chuyển sang dùng kỹ năng của lá vừa mượn ngay trong đêm đó
+            let effRoleObj = roleObj;
+            let effStepKey = `${nightCount}_MAIN_${rid}`;
+            if (rid === 'kich_si') {
+                if (nightData?.actorBorrowedRoleId) {
+                    const borrowed = getRoleById(nightData.actorBorrowedRoleId);
+                    if (borrowed && borrowed.actionType && borrowed.actionType !== 'none' && borrowed.actionType !== 'info' && borrowed.actionType !== 'medium_info') {
+                        effRoleObj = borrowed;
+                        effStepKey = `${nightCount}_MAIN_kich_si_use_${borrowed.id}`;
+                    } else {
+                        return null;
+                    }
+                } else if (gameState?.actorPool && gameState.actorPool.every(x => x.used)) {
+                    return null;
+                }
+            }
+
+            const stepKey = effStepKey;
             const disabledIds = [];
-            if (roleObj.effect === 'protect') {
+            if (effRoleObj.effect === 'protect') {
                 if (gameState?.lastProtectedId !== null && gameState?.lastProtectedId !== undefined) disabledIds.push(gameState.lastProtectedId);
                 const lg = players.find(p => p.isAlive && p.role?.id === 'co_be');
                 if (lg) disabledIds.push(lg.id);
             }
-            if (roleObj.effect === 'mute' && gameState?.lastMutedId !== null && gameState?.lastMutedId !== undefined) disabledIds.push(gameState.lastMutedId);
-            if (roleObj.effect === 'hypnotize' && gameState?.lastHypnotizedId !== null && gameState?.lastHypnotizedId !== undefined) disabledIds.push(gameState.lastHypnotizedId);
-            if (roleObj.effect === 'raven_mark' && gameState?.lastRavenId !== null && gameState?.lastRavenId !== undefined) disabledIds.push(gameState.lastRavenId);
-            if (roleObj.effect === 'see' || roleObj.effect === 'see_group') disabledIds.push(player.id);
+            if (effRoleObj.effect === 'mute' && gameState?.lastMutedId !== null && gameState?.lastMutedId !== undefined) disabledIds.push(gameState.lastMutedId);
+            if (effRoleObj.effect === 'hypnotize' && gameState?.lastHypnotizedId !== null && gameState?.lastHypnotizedId !== undefined) disabledIds.push(gameState.lastHypnotizedId);
+            if (effRoleObj.effect === 'raven_mark' && gameState?.lastRavenId !== null && gameState?.lastRavenId !== undefined) disabledIds.push(gameState.lastRavenId);
+            if (effRoleObj.effect === 'see' || effRoleObj.effect === 'see_group') disabledIds.push(player.id);
+            let dynMaxSelect = effRoleObj.actionType === 'choose_2' ? 2 : 1;
+            if (effRoleObj.effect === 'charm') {
+                disabledIds.push(player.id);
+                (gameState?.charmedIds || []).forEach(cid => disabledIds.push(cid));
+                const uncharmedAlive = players.filter(p => p.isAlive && p.id !== player.id && !(gameState?.charmedIds || []).includes(p.id));
+                if (uncharmedAlive.length === 0) return null;
+                dynMaxSelect = Math.min(2, uncharmedAlive.length);
+            }
 
             return {
                 stepKey,
-                stepId: rid,
-                stepName: roleObj.name,
-                stepImg: roleObj.img,
-                actionType: roleObj.actionType,
-                effect: roleObj.effect || '',
-                prompt: roleObj.prompt,
-                maxSelect: roleObj.actionType === 'choose_2' ? 2 : 1,
+                stepId: effRoleObj.id,
+                stepName: rid === 'kich_si' && effRoleObj.id !== 'kich_si' ? `Diễn Viên (${effRoleObj.name})` : effRoleObj.name,
+                stepImg: effRoleObj.img,
+                actionType: effRoleObj.actionType,
+                effect: effRoleObj.effect || '',
+                prompt: effRoleObj.prompt,
+                maxSelect: dynMaxSelect,
                 disabledIds,
                 mySubmission: (nightSubmissions?.[stepKey] || {})[player.id] || null,
                 extraData: {
@@ -1291,7 +1317,9 @@
                 nightLeft = 0,
                 nightRunning = false,
                 onlineTokens = [],
-                viewerToken = null
+                viewerToken = null,
+                maxLynchToday = 1,
+                maidTakeover = false
             } = ctx;
 
             const onlineSet = new Set(onlineTokens || []);
@@ -1344,6 +1372,7 @@
                 if (gameState.mutedDayTargetId === p.id) item.isMutedDay = true;
                 if (p.role?.id === 'thang_ngoc' && gameState.foolRevealed) item.isFoolRevealed = true;
                 if (gameState.sectGroups && gameState.sectGroups[p.id]) item.sectGroup = gameState.sectGroups[p.id];
+                if (viewerPlayer?.role?.id === 'thoi_sao' && (gameState.charmedIds || []).includes(p.id)) item.isCharmed = true;
                 if (phase === 'DAY' && dayStage === 'VOTE' && (voteCounts[p.id] || 0) > 0) item.voteCount = voteCounts[p.id];
                 if (phase === 'DAY' && dayStage === 'VOTE' && ballotByVoter[p.id] !== undefined) {
                     item.hasVoted = true;
@@ -1436,12 +1465,94 @@
                 }
             }
 
-            const allowedChannels = getPlayerChatChannels(viewerPlayer, players, gameState, phase, false);
+            const allowedChannels = getPlayerChatChannels(viewerPlayer, players, gameState, phase, false, nightCount);
             const allowedSet = new Set(allowedChannels);
-            const filteredChat = (chatMessages || []).filter(m => allowedSet.has(m.channel)).slice(-15);
+            const isLittleGirlPeeking = viewerPlayer?.role?.id === 'co_be' && viewerPlayer.isAlive && !viewerPlayer.skillStripped && !gameState?.villagePowersDisabled && phase === 'NIGHT' && nightCount >= 2;
+            const filteredChat = (chatMessages || [])
+                .filter(m => allowedSet.has(m.channel))
+                .slice(-15)
+                .map(m => (isLittleGirlPeeking && m.channel === 'wolves' && !m.isHost) ? { ...m, senderName: 'Tiếng thì thầm Sói' } : m);
 
             const myBallot = viewerId !== null ? (ballots.find(b => b.voterId === viewerId) || null) : null;
             const canIVote = phase === 'DAY' && dayStage === 'VOTE' && viewerPlayer && viewerPlayer.isAlive && viewerPlayer.canVote && gameState.mutedDayTargetId !== viewerId;
+
+            // V2.2.3: Kỹ năng chờ xử lý (khi chết / hòa phiếu) dành riêng cho đúng Player
+            let pendingAction = null;
+            if (phase === 'DAY' && viewerPlayer) {
+                if ((gameState.pendingHunterIds || [])[0] === viewerId) {
+                    pendingAction = {
+                        kind: 'hunter_shot',
+                        title: 'Thợ Săn kéo theo',
+                        prompt: 'Chạm 1 người sống trên lưới để bắn kéo theo',
+                        validIds: players.filter(p => p.isAlive && p.id !== viewerId).map(p => p.id)
+                    };
+                } else if ((gameState.pendingAvengerIds || [])[0] === viewerId) {
+                    const validIds = players.filter(p => p.isAlive && (viewerPlayer.faction === 'Sói' ? !isWolfFaction(p) : isWolfFaction(p))).map(p => p.id);
+                    if (validIds.length > 0) {
+                        pendingAction = {
+                            kind: 'avenger_pull',
+                            title: 'Kẻ Báo Thù kéo theo',
+                            prompt: `Chạm 1 người phe ${viewerPlayer.faction === 'Sói' ? 'Dân/Phe 3' : 'Sói'} để kéo theo`,
+                            validIds
+                        };
+                    }
+                } else if (gameState.pendingMayorSuccessor && gameState.mayorId === viewerId) {
+                    pendingAction = {
+                        kind: 'mayor_successor',
+                        title: 'Chuyển giao Trưởng Làng',
+                        prompt: 'Chạm 1 người sống để trao huy hiệu Trưởng Làng',
+                        validIds: players.filter(p => p.isAlive && p.id !== viewerId).map(p => p.id)
+                    };
+                } else if (gameState.pendingScapegoatCurse && viewerPlayer.role?.id === 'ke_the_than') {
+                    pendingAction = {
+                        kind: 'scapegoat_curse',
+                        title: 'Oan Nhân chỉ định',
+                        prompt: 'Chạm 1 người sống để chỉ định treo cổ sáng mai',
+                        validIds: players.filter(p => p.isAlive && p.id !== viewerId).map(p => p.id)
+                    };
+                }
+            }
+
+            // V2.2.3: Kỹ năng chủ động Ban Ngày dành cho Player (Kỵ Sĩ, Thích Khách, Thẩm Phán, Người Hầu Gái)
+            const daySkills = [];
+            if (phase === 'DAY' && viewerPlayer && viewerPlayer.isAlive && !viewerPlayer.skillStripped && !pendingAction) {
+                const vDisabled = !!gameState.villagePowersDisabled;
+                const vRoleId = viewerPlayer.role?.id;
+                if (vRoleId === 'ki_si' && !vDisabled && !gameState.usedKnight) {
+                    daySkills.push({
+                        kind: 'knight_challenge',
+                        label: 'Kỵ Sĩ thách đấu',
+                        mode: 'pick_target',
+                        validIds: players.filter(p => p.isAlive && p.id !== viewerId).map(p => p.id)
+                    });
+                }
+                if (vRoleId === 'sat_thu') {
+                    const pts = gameState.assassinPoints || 0;
+                    daySkills.push({
+                        kind: 'assassin_kill',
+                        label: pts >= 4 ? `Ám sát (${pts}/4)` : `Thích Khách (${pts}/4 phiếu)`,
+                        mode: 'pick_target',
+                        canUse: pts >= 4,
+                        points: pts,
+                        validIds: players.filter(p => p.isAlive && p.id !== viewerId).map(p => p.id)
+                    });
+                }
+                if (vRoleId === 'quan_toa' && !vDisabled && !gameState.usedJudge && maxLynchToday < 2) {
+                    daySkills.push({
+                        kind: 'judge_double',
+                        label: 'Thẩm Phán: Treo 2 người',
+                        mode: 'instant'
+                    });
+                }
+                if (vRoleId === 'co_hau_gai' && !vDisabled && !gameState.usedMaid && !(gameState.lovers || []).includes(viewerId)) {
+                    daySkills.push({
+                        kind: 'maid_takeover',
+                        label: maidTakeover ? 'Đã bật: Cướp vai khi treo cổ' : 'Cướp vai người bị treo cổ',
+                        mode: 'toggle',
+                        active: !!maidTakeover
+                    });
+                }
+            }
 
             const deckRoles = {};
             (players || []).forEach(p => {
@@ -1486,6 +1597,8 @@
                 voteLeft,
                 voteRunning,
                 canIVote,
+                pendingAction,
+                daySkills,
                 myVoteTargetId: myBallot ? myBallot.targetId : undefined, // undefined = not voted, null = abstain, number = playerId
                 allowedChannels,
                 sendPermissions: allowedChannels.reduce((acc, ch) => {
@@ -2175,6 +2288,8 @@
             onLeaveRoom,
             onSendNightAction,
             onSendVote,
+            onSendDayAction,
+            onSendPendingAction,
             onSendChat,
             chatOpen,
             setChatOpen,
@@ -2200,6 +2315,7 @@
             const [optApothTarget, setOptApothTarget] = useState(null); // { mode, targetId }
             const [optWolfSpecial, setOptWolfSpecial] = useState(null); // { mode, targetId }
             const [optOneShotPick, setOptOneShotPick] = useState(null); // string label
+            const [armedDaySkill, setArmedDaySkill] = useState(null); // 'knight_challenge' | 'assassin_kill' | null
             // V2.1.3: Giao diện Online kiểu Wolvesville + Tiên Tri lật bài 4s ngay trong ô + Cặp Đôi thấy vai nhau
             const [inlineChatDraft, setInlineChatDraft] = useState('');
             const chatInputRef = useRef(null);
@@ -2425,7 +2541,27 @@
                 return false;
             };
 
+            const pendingAction = roomState?.pendingAction || null;
+            const daySkills = roomState?.daySkills || [];
+
+            useEffect(() => {
+                if (phase !== 'DAY') setArmedDaySkill(null);
+            }, [phase, roomState?.nightCount]);
+
+            const isPendingTargetSelectable = (p) => {
+                if (phase !== 'DAY' || !pendingAction || !p.isAlive) return false;
+                return Array.isArray(pendingAction.validIds) ? pendingAction.validIds.includes(p.id) : !p.isSelf;
+            };
+
+            const isArmedDayTargetSelectable = (p) => {
+                if (phase !== 'DAY' || !armedDaySkill || !p.isAlive) return false;
+                const sk = daySkills.find(s => s.kind === armedDaySkill);
+                if (!sk || sk.canUse === false) return false;
+                return Array.isArray(sk.validIds) ? sk.validIds.includes(p.id) : !p.isSelf;
+            };
+
             const isDayVoteSelectable = (p) => {
+                if (pendingAction || armedDaySkill) return false;
                 return phase === 'DAY' && dayStage === 'VOTE' && !!roomState?.canIVote && p.isAlive && !p.isSelf;
             };
 
@@ -2436,6 +2572,16 @@
 
             // 1 CHẠM CHỌN LUÔN (0ms OPTIMISTIC UI) — BẤM LẠI ĐÚNG Ô ĐÓ ĐỂ HỦY VOTE!
             const handleTileClick = (p) => {
+                if (phase === 'DAY' && isPendingTargetSelectable(p)) {
+                    onSendPendingAction && onSendPendingAction({ kind: pendingAction.kind, targetId: p.id });
+                    return;
+                }
+                if (phase === 'DAY' && isArmedDayTargetSelectable(p)) {
+                    const kind = armedDaySkill;
+                    setArmedDaySkill(null);
+                    onSendDayAction && onSendDayAction({ kind, targetId: p.id });
+                    return;
+                }
                 if (phase === 'DAY' && isDayVoteSelectable(p)) {
                     const curDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState?.myVoteTargetId;
                     if (curDayTarget === p.id) {
@@ -2482,10 +2628,11 @@
                         return;
                     }
                     if (activeTurn.actionType === 'choose_2') {
+                        const reqCount = Math.max(1, activeTurn.maxSelect || 2);
                         setSelectedTargets(prev => {
                             if (prev.includes(p.id)) return prev.filter(id => id !== p.id);
-                            const next = prev.length >= 2 ? [prev[1], p.id] : [...prev, p.id];
-                            if (next.length === 2) {
+                            const next = prev.length >= reqCount ? [...prev.slice(-(reqCount - 1)), p.id] : [...prev, p.id];
+                            if (next.length === reqCount) {
                                 onSendNightAction({
                                     stepKey: activeTurn.stepKey,
                                     stepId: activeTurn.stepId,
@@ -2904,6 +3051,8 @@
                             <div className="grid grid-cols-4 gap-1.5">
                                 {publicPlayers.map(p => {
                                     const selectableNight = phase === 'NIGHT' && isNightTargetSelectable(p);
+                                    const selectablePending = isPendingTargetSelectable(p);
+                                    const selectableArmedDay = isArmedDayTargetSelectable(p);
                                     const selectableVote = isDayVoteSelectable(p);
                                     const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
                                     const serverDayTarget = roomState.myVoteTargetId;
@@ -2947,7 +3096,7 @@
                                     );
                                     const isSelected = (phase === 'NIGHT' && (selectedTargets.includes(p.id) || isPoisonTarget || isFireTarget || isServerNightPick || (activeTurn?.actionType === 'wolf_pack' && effWolfTarget === p.id))) ||
                                                        (phase === 'DAY' && dayStage === 'VOTE' && effDayTarget === p.id);
-                                    const clickable = selectableNight || selectableVote;
+                                    const clickable = selectableNight || selectablePending || selectableArmedDay || selectableVote;
 
                                     return (
                                         <button
@@ -3028,6 +3177,10 @@
                                                     <span className="px-1 rounded text-[8px] font-black bg-purple-600 text-white">☠️Độc</span>
                                                 ) : isFireTarget ? (
                                                     <span className="px-1 rounded text-[8px] font-black bg-orange-500 text-black">🔥Thiêu</span>
+                                                ) : p.isCharmed ? (
+                                                    <span className="px-1 rounded text-[8px] font-black bg-fuchsia-600/90 text-white">Đã mê hoặc</span>
+                                                ) : p.sectGroup ? (
+                                                    <span className={`px-1 rounded text-[8px] font-black ${p.sectGroup === 'A' ? 'bg-sky-600/90 text-white' : 'bg-amber-600/90 text-black'}`}>Nhóm {p.sectGroup}</span>
                                                 ) : p.isSelf && p.role ? (
                                                     <span className="text-[9px] text-amber-300 font-black truncate max-w-full">{p.role.name}</span>
                                                 ) : null}
@@ -3169,11 +3322,30 @@
                                     )
                                 )}
 
-                                {activeTurn.actionType === 'thief_pick' && (activeTurn.extraData?.thiefPool || []).map((item, idx) => (
-                                    <button key={idx} type="button" onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'thief_pick', roleId: item.id })} className="px-2.5 py-1 rounded-lg bg-indigo-700 text-white text-[10px] font-black">
-                                        Đổi: {item.name}
-                                    </button>
-                                ))}
+                                {activeTurn.actionType === 'thief_pick' && (() => {
+                                    if (optOneShotPick || activeTurn.mySubmission) {
+                                        return <span className="text-[11px] font-black text-emerald-300">Đã đổi sang: {optOneShotPick || getRoleById(activeTurn.mySubmission?.roleId)?.name || 'Lá mới'}</span>;
+                                    }
+                                    const pool = activeTurn.extraData?.thiefPool || [];
+                                    const mustPickWolf = pool.some(x => x.type === 'Sói');
+                                    return pool.map((item, idx) => {
+                                        const blocked = mustPickWolf && item.type !== 'Sói';
+                                        return (
+                                            <button
+                                                key={idx}
+                                                type="button"
+                                                disabled={blocked}
+                                                onClick={() => {
+                                                    setOptOneShotPick(item.name);
+                                                    onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'thief_pick', roleId: item.id });
+                                                }}
+                                                className="px-2.5 py-1 rounded-lg bg-indigo-700 disabled:bg-slate-800 disabled:text-slate-500 text-white text-[10px] font-black"
+                                            >
+                                                Đổi: {item.name}{blocked ? ' (Bắt buộc Sói)' : ''}
+                                            </button>
+                                        );
+                                    });
+                                })()}
 
                                 {activeTurn.actionType === 'actor_pick' && (activeTurn.extraData?.actorPool || []).map(item => (
                                     <button key={item.idx} type="button" disabled={item.used} onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'actor_pick', poolIdx: item.idx, roleId: item.roleId })} className="px-2.5 py-1 rounded-lg bg-emerald-800 disabled:bg-gray-800 text-white text-[10px] font-black">
@@ -3183,6 +3355,89 @@
                             </div>
                         );
                     })()}
+
+                    {/* V2.2.3: THANH KỸ NĂNG CHỜ XỬ LÝ (THỢ SĂN / KẺ BÁO THÙ / TRƯỞNG LÀNG / OAN NHÂN) — ICON SVG SẮC NÉT */}
+                    {inActiveMatch && phase === 'DAY' && pendingAction && (
+                        <div className="mx-1.5 my-1 px-2.5 py-1.5 rounded-xl bg-amber-950/90 border border-amber-400/80 shrink-0 flex items-center gap-2 shadow-lg">
+                            <svg viewBox="0 0 24 24" className="w-4 h-4 text-amber-300 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="12" cy="12" r="9" />
+                                <line x1="12" y1="3" x2="12" y2="7" />
+                                <line x1="12" y1="17" x2="12" y2="21" />
+                                <line x1="3" y1="12" x2="7" y2="12" />
+                                <line x1="17" y1="12" x2="21" y2="12" />
+                            </svg>
+                            <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-black text-amber-200 leading-tight truncate">{pendingAction.title}</div>
+                                <div className="text-[10px] text-amber-100/90 leading-tight truncate">{pendingAction.prompt}</div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* V2.2.3: THANH KỸ NĂNG BAN NGÀY CHO PLAYER (KỴ SĨ / THÍCH KHÁCH / THẨM PHÁN / NGƯỜI HẦU GÁI) — ICON SVG */}
+                    {inActiveMatch && phase === 'DAY' && !pendingAction && daySkills.length > 0 && (
+                        <div className="mx-1.5 my-1 px-2 py-1.5 rounded-xl bg-slate-900/85 backdrop-blur-md border border-sky-400/50 shrink-0 flex flex-wrap items-center gap-1.5">
+                            {daySkills.map(sk => {
+                                const isArmed = armedDaySkill === sk.kind;
+                                const isDisabled = sk.canUse === false;
+                                return (
+                                    <button
+                                        key={sk.kind}
+                                        type="button"
+                                        disabled={isDisabled}
+                                        onClick={() => {
+                                            if (sk.mode === 'pick_target') {
+                                                setArmedDaySkill(isArmed ? null : sk.kind);
+                                            } else {
+                                                onSendDayAction && onSendDayAction({ kind: sk.kind });
+                                            }
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-black border transition active:scale-95 ${
+                                            isDisabled
+                                                ? 'bg-slate-900/70 border-slate-700 text-slate-400 cursor-not-allowed'
+                                                : isArmed
+                                                    ? 'bg-amber-400 border-white text-black shadow-[0_0_12px_rgba(251,191,36,0.6)]'
+                                                    : sk.active
+                                                        ? 'bg-emerald-500 border-emerald-200 text-black'
+                                                        : 'bg-sky-700/90 hover:bg-sky-600 border-sky-300/70 text-white'
+                                        }`}
+                                    >
+                                        {sk.kind === 'knight_challenge' && (
+                                            <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M14.5 17.5L3 6V3h3l11.5 11.5" />
+                                                <path d="M13 19l6-6" />
+                                                <path d="M16 16l4 4" />
+                                                <path d="M19 21l2-2" />
+                                            </svg>
+                                        )}
+                                        {sk.kind === 'assassin_kill' && (
+                                            <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <circle cx="12" cy="12" r="8" />
+                                                <circle cx="12" cy="12" r="3" />
+                                                <line x1="12" y1="2" x2="12" y2="5" />
+                                                <line x1="12" y1="19" x2="12" y2="22" />
+                                            </svg>
+                                        )}
+                                        {sk.kind === 'judge_double' && (
+                                            <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M14 4l6 6-4 4-6-6 4-4z" />
+                                                <path d="M11 11l-7 7" />
+                                                <path d="M3 21h10" />
+                                            </svg>
+                                        )}
+                                        {sk.kind === 'maid_takeover' && (
+                                            <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <polyline points="17 1 21 5 17 9" />
+                                                <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                                                <polyline points="7 23 3 19 7 15" />
+                                                <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                                            </svg>
+                                        )}
+                                        <span>{isArmed ? `Chạm ô trên để ${sk.kind === 'knight_challenge' ? 'thách đấu' : 'ám sát'} (Hủy)` : sk.label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
 
                     {/* 1 DÒNG KẾT QUẢ SOI MỎNG (CHẠM ĐỂ ĐÓNG, LƯU SẴN TRONG 🎭) */}
                     {inActiveMatch && (optimisticScanStatus || (roomState?.myPrivateHint && roomState.myPrivateHint !== dismissedHint)) && (
@@ -3830,7 +4085,9 @@
                 nightLeft: st.nightLeft,
                 nightRunning: !!(st.phase === 'NIGHT' && st.autoPilot && !st.nightIntroPopup),
                 onlineTokens: activeOnline,
-                viewerToken: token
+                viewerToken: token,
+                maxLynchToday: st.maxLynchToday || 1,
+                maidTakeover: !!st.maidTakeover
             });
 
             const broadcastToClients = (override = {}) => {
@@ -4366,8 +4623,18 @@
                 setPrivateHints({});
                 setPrivateHistory({});
                 setNightSubmissions({});
+                const initGS = { ...INITIAL_GAME_STATE };
+                if (seatedPlayers.some(p => p.role?.id === 'bo_lao')) {
+                    const randOrder = shuffleArray(seatedPlayers.map(p => p.id));
+                    const half = Math.ceil(randOrder.length / 2);
+                    const sMap = {};
+                    randOrder.forEach((pid, idx) => { sMap[pid] = idx < half ? 'A' : 'B'; });
+                    initGS.sectGroups = sMap;
+                }
+                const mayorHolder = seatedPlayers.find(p => p.role?.id === 'truong_lang');
+                if (mayorHolder) initGS.mayorId = mayorHolder.id;
                 setBanner(null);
-                enterNight(seatedPlayers, 1, INITIAL_GAME_STATE, bluffMode);
+                enterNight(seatedPlayers, 1, initGS, bluffMode);
             };
 
             const lockedStepActionsRef = useRef(new Set());
@@ -4384,14 +4651,14 @@
                     nightData, gameState, dayStage, ballots, morningReport, winResult,
                     discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
                     privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
-                    autoPilot, nightIntroPopup
+                    autoPilot, nightIntroPopup, maxLynchToday, maidTakeover, lynchDoneCount
                 };
             }, [
                 roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
                 nightData, gameState, dayStage, ballots, morningReport, winResult,
                 discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
                 privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
-                autoPilot, nightIntroPopup
+                autoPilot, nightIntroPopup, maxLynchToday, maidTakeover, lynchDoneCount
             ]);
 
             // Chỉ broadcast STATE_SYNC khi có thay đổi trạng thái thật (BỎ nightLeft/discussLeft/voteLeft để hết nghẽn mạng!)
@@ -4404,7 +4671,7 @@
                 nightData, gameState, dayStage, ballots, morningReport, winResult,
                 discussRunning, voteRunning, chatMessages, privateHints,
                 privateHistory, nightSubmissions, wolfBallots, nightSubStage,
-                autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens
+                autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens, maxLynchToday, maidTakeover
             ]);
 
             // Host incoming message processor (always reads freshest hostStateRef)
@@ -4525,6 +4792,173 @@
                     return;
                 }
 
+                // V2.2.3: Xử lý kỹ năng Ban Ngày từ máy Player (Kỵ Sĩ, Thích Khách, Thẩm Phán, Người Hầu Gái)
+                if (msg.type === 'DAY_ACTION' && senderPlayer && st.phase === 'DAY') {
+                    if (!senderPlayer.isAlive || senderPlayer.skillStripped) return;
+                    const kind = msg.kind;
+                    const vDisabled = !!st.gameState.villagePowersDisabled;
+                    const pushSystemChat = (text) => {
+                        const now = new Date();
+                        const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                        setChatMessages(prev => [...prev.slice(-119), { id: `${Date.now()}_${Math.random()}`, channel: 'all', senderName: 'Quản Trò', isHost: true, text, time }]);
+                    };
+
+                    if (kind === 'knight_challenge' && senderPlayer.role?.id === 'ki_si' && !vDisabled && !st.gameState.usedKnight) {
+                        const tid = parseInt(msg.targetId, 10);
+                        const target = st.players.find(p => p.id === tid && p.isAlive && p.id !== senderPlayer.id);
+                        if (!target) return;
+                        const hitWolf = isWolfFaction(target);
+                        const victimId = hitWolf ? target.id : senderPlayer.id;
+                        const cause = hitWolf ? 'knight' : 'knight_backfire';
+                        const res = applyDeathEvents(st.players, [{ id: victimId, cause }], {
+                            nightCount: st.nightCount,
+                            lovers: st.gameState.lovers,
+                            wildModelId: st.gameState.wildModelId,
+                            shadowTargetId: st.gameState.shadowTargetId,
+                            hypnotizedId: null,
+                            villagePowersDisabled: st.gameState.villagePowersDisabled,
+                            mayorId: st.gameState.mayorId
+                        });
+                        const nextGS = {
+                            ...st.gameState,
+                            usedKnight: true,
+                            pendingAvengerIds: [...(st.gameState.pendingAvengerIds || []), ...res.pendingAvengerIds],
+                            pendingHunterIds: [...(st.gameState.pendingHunterIds || []), ...res.pendingHunterIds]
+                        };
+                        if (res.elderDied) nextGS.villagePowersDisabled = true;
+                        if (res.littleWolfRevenge) nextGS.littleWolfRevengePending = true;
+                        if (res.mayorDied) nextGS.pendingMayorSuccessor = true;
+                        const logTxt = hitWolf
+                            ? `Kỵ Sĩ (${senderPlayer.name}) chỉ đúng Sói (${target.name}) — ${target.name} chết ngay và kết thúc Ban Ngày!`
+                            : `Kỵ Sĩ (${senderPlayer.name}) chỉ sai vào ${target.name} — Kỵ Sĩ chết ngay, ban ngày tiếp tục!`;
+                        pushSystemChat(logTxt);
+                        finalizeDayAction(res.players, nextGS, [logTxt, ...res.logs], { warn: true, autoNight: hitWolf });
+                        return;
+                    }
+
+                    if (kind === 'assassin_kill' && senderPlayer.role?.id === 'sat_thu' && (st.gameState.assassinPoints || 0) >= 4) {
+                        const tid = parseInt(msg.targetId, 10);
+                        const target = st.players.find(p => p.id === tid && p.isAlive && p.id !== senderPlayer.id);
+                        if (!target) return;
+                        const res = applyDeathEvents(st.players, [{ id: tid, cause: 'assassin' }], {
+                            nightCount: st.nightCount,
+                            lovers: st.gameState.lovers,
+                            wildModelId: st.gameState.wildModelId,
+                            shadowTargetId: st.gameState.shadowTargetId,
+                            hypnotizedId: null,
+                            villagePowersDisabled: st.gameState.villagePowersDisabled,
+                            mayorId: st.gameState.mayorId
+                        });
+                        const nextGS = {
+                            ...st.gameState,
+                            assassinPoints: Math.max(0, (st.gameState.assassinPoints || 0) - 4),
+                            pendingAvengerIds: [...(st.gameState.pendingAvengerIds || []), ...res.pendingAvengerIds],
+                            pendingHunterIds: [...(st.gameState.pendingHunterIds || []), ...res.pendingHunterIds]
+                        };
+                        if (res.elderDied) nextGS.villagePowersDisabled = true;
+                        if (res.littleWolfRevenge) nextGS.littleWolfRevengePending = true;
+                        if (res.mayorDied) nextGS.pendingMayorSuccessor = true;
+                        const logTxt = `Thích Khách đã ra tay ám sát ${target.name}!`;
+                        pushSystemChat(logTxt);
+                        finalizeDayAction(res.players, nextGS, [logTxt, ...res.logs], { warn: true });
+                        return;
+                    }
+
+                    if (kind === 'judge_double' && senderPlayer.role?.id === 'quan_toa' && !vDisabled && !st.gameState.usedJudge && (st.maxLynchToday || 1) < 2) {
+                        setMaxLynchToday(2);
+                        setGameState(prev => ({ ...prev, usedJudge: true }));
+                        const logTxt = `Thẩm Phán đã ra hiệu — Ngày ${st.nightCount} sẽ treo cổ 2 người!`;
+                        appendLogs([logTxt]);
+                        pushSystemChat(logTxt);
+                        return;
+                    }
+
+                    if (kind === 'maid_takeover' && senderPlayer.role?.id === 'co_hau_gai' && !vDisabled && !st.gameState.usedMaid && !(st.gameState.lovers || []).includes(senderPlayer.id)) {
+                        setMaidTakeover(prev => !prev);
+                        return;
+                    }
+                    return;
+                }
+
+                // V2.2.3: Xử lý kỹ năng chờ khi chết / hòa phiếu từ máy Player (Thợ Săn, Kẻ Báo Thù, Trưởng Làng, Oan Nhân)
+                if (msg.type === 'PENDING_ACTION' && senderPlayer && st.phase === 'DAY') {
+                    const kind = msg.kind;
+                    const tid = parseInt(msg.targetId, 10);
+                    const target = st.players.find(p => p.id === tid && p.isAlive && p.id !== senderPlayer.id);
+                    if (!target) return;
+                    const pushSystemChat = (text) => {
+                        const now = new Date();
+                        const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                        setChatMessages(prev => [...prev.slice(-119), { id: `${Date.now()}_${Math.random()}`, channel: 'all', senderName: 'Quản Trò', isHost: true, text, time }]);
+                    };
+                    const autoNightFlag = (st.lynchDoneCount || 0) >= (st.maxLynchToday || 1);
+
+                    if (kind === 'hunter_shot' && (st.gameState.pendingHunterIds || [])[0] === senderPlayer.id) {
+                        const res = applyDeathEvents(st.players, [{ id: tid, cause: 'hunter' }], {
+                            nightCount: st.nightCount,
+                            lovers: st.gameState.lovers,
+                            wildModelId: st.gameState.wildModelId,
+                            shadowTargetId: st.gameState.shadowTargetId,
+                            hypnotizedId: null,
+                            villagePowersDisabled: st.gameState.villagePowersDisabled,
+                            mayorId: st.gameState.mayorId
+                        });
+                        const nextGS = {
+                            ...st.gameState,
+                            pendingAvengerIds: [...(st.gameState.pendingAvengerIds || []), ...res.pendingAvengerIds],
+                            pendingHunterIds: [...(st.gameState.pendingHunterIds || []).slice(1), ...res.pendingHunterIds],
+                            lastDeadNames: res.deadNames.length ? res.deadNames : st.gameState.lastDeadNames
+                        };
+                        if (res.mayorDied) nextGS.pendingMayorSuccessor = true;
+                        const logTxt = `Thợ Săn (${senderPlayer.name}) bắn kéo theo ${target.name}!`;
+                        pushSystemChat(logTxt);
+                        finalizeDayAction(res.players, nextGS, [logTxt, ...res.logs], { warn: true, autoNight: autoNightFlag });
+                        return;
+                    }
+
+                    if (kind === 'avenger_pull' && (st.gameState.pendingAvengerIds || [])[0] === senderPlayer.id) {
+                        const validOpp = senderPlayer.faction === 'Sói' ? !isWolfFaction(target) : isWolfFaction(target);
+                        if (!validOpp) return;
+                        const res = applyDeathEvents(st.players, [{ id: tid, cause: 'avenger' }], {
+                            nightCount: st.nightCount,
+                            lovers: st.gameState.lovers,
+                            wildModelId: st.gameState.wildModelId,
+                            shadowTargetId: st.gameState.shadowTargetId,
+                            hypnotizedId: null,
+                            villagePowersDisabled: st.gameState.villagePowersDisabled,
+                            mayorId: st.gameState.mayorId
+                        });
+                        const nextGS = {
+                            ...st.gameState,
+                            pendingAvengerIds: [...(st.gameState.pendingAvengerIds || []).slice(1), ...res.pendingAvengerIds],
+                            pendingHunterIds: [...(st.gameState.pendingHunterIds || []), ...res.pendingHunterIds],
+                            lastDeadNames: res.deadNames.length ? res.deadNames : st.gameState.lastDeadNames
+                        };
+                        if (res.mayorDied) nextGS.pendingMayorSuccessor = true;
+                        const logTxt = `Kẻ Báo Thù (${senderPlayer.name}) kéo theo ${target.name}!`;
+                        pushSystemChat(logTxt);
+                        finalizeDayAction(res.players, nextGS, [logTxt, ...res.logs], { warn: true, autoNight: autoNightFlag });
+                        return;
+                    }
+
+                    if (kind === 'mayor_successor' && st.gameState.pendingMayorSuccessor && st.gameState.mayorId === senderPlayer.id) {
+                        const nextGS = { ...st.gameState, pendingMayorSuccessor: false, mayorId: tid };
+                        const logTxt = `Trưởng Làng (${senderPlayer.name}) trao huy hiệu kế nghiệp cho ${target.name}!`;
+                        pushSystemChat(logTxt);
+                        finalizeDayAction(st.players, nextGS, [logTxt], { autoNight: autoNightFlag });
+                        return;
+                    }
+
+                    if (kind === 'scapegoat_curse' && st.gameState.pendingScapegoatCurse && senderPlayer.role?.id === 'ke_the_than') {
+                        const nextGS = { ...st.gameState, pendingScapegoatCurse: false, scapegoatCursedId: tid };
+                        const logTxt = `Oan Nhân (${senderPlayer.name}) chỉ định ${target.name} bị treo cổ vào sáng mai!`;
+                        pushSystemChat(logTxt);
+                        finalizeDayAction(st.players, nextGS, [logTxt], { autoNight: autoNightFlag });
+                        return;
+                    }
+                    return;
+                }
+
                 if (msg.type === 'NIGHT_ACTION' && senderPlayer && st.phase === 'NIGHT') {
                     const simTask = getPlayerSimultaneousNightTask(
                         senderPlayer, st.players, st.gameState, st.nightData, st.nightCount, st.nightSubStage, st.wolfBallots, st.nightSubmissions
@@ -4568,13 +5002,14 @@
                         setNightData(prev => ({
                             ...prev,
                             witchHeal: !!msg.heal,
+                            witchHealId: msg.heal ? prev.wolfKillId : null,
                             witchPoisonId: msg.poisonId !== null && msg.poisonId !== undefined ? parseInt(msg.poisonId, 10) : null
                         }));
                     } else if (msg.actionType === 'apothecary') {
                         const tid = parseInt(msg.targetId, 10);
                         if (!Number.isNaN(tid)) {
                             if (msg.apothMode === 'sleep') setNightData(prev => ({ ...prev, apothecarySleepId: tid }));
-                            else setNightData(prev => ({ ...prev, apothecaryCureId: tid }));
+                            else setNightData(prev => ({ ...prev, apothecaryRestoreId: tid }));
                         }
                     } else if (msg.actionType === 'devil_convert') {
                         setNightData(prev => ({ ...prev, devilConvert: !!msg.convert }));
@@ -4599,12 +5034,12 @@
                             setNightData(prev => ({ ...prev, actorBorrowedRoleId: msg.roleId }));
                             setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: `Bạn đã mượn kỹ năng: ${rObj.name}.` }));
                         }
-                    } else if (msg.actionType === 'choose_2' && Array.isArray(msg.targetIds) && msg.targetIds.length === 2) {
-                        const [a, b] = msg.targetIds.map(x => parseInt(x, 10));
-                        if (step.effect === 'link') {
-                            setGameState(prev => ({ ...prev, lovers: [a, b] }));
-                        } else if (step.effect === 'charm') {
-                            setNightData(prev => ({ ...prev, charmIds: [a, b] }));
+                    } else if (msg.actionType === 'choose_2' && Array.isArray(msg.targetIds) && msg.targetIds.length >= 1) {
+                        const parsedIds = msg.targetIds.map(x => parseInt(x, 10)).filter(x => !Number.isNaN(x));
+                        if (step.effect === 'link' && parsedIds.length === 2) {
+                            setGameState(prev => ({ ...prev, lovers: parsedIds }));
+                        } else if (step.effect === 'charm' && parsedIds.length >= 1 && parsedIds.length <= 2) {
+                            setNightData(prev => ({ ...prev, charmIds: parsedIds }));
                         }
                     } else if (msg.actionType === 'choose_1') {
                         const tid = parseInt(msg.targetId, 10);
@@ -4613,12 +5048,15 @@
                         if (!target) return;
                         if (step.effect === 'protect') setNightData(prev => ({ ...prev, protectId: tid }));
                         else if (step.effect === 'mute') setNightData(prev => ({ ...prev, mutedId: tid }));
-                        else if (step.effect === 'hypnotize') setNightData(prev => ({ ...prev, hypnotizedId: tid }));
+                        else if (step.effect === 'hypnotize') setNightData(prev => ({ ...prev, hypnotizeId: tid }));
                         else if (step.effect === 'raven_mark') setNightData(prev => ({ ...prev, ravenId: tid }));
-                        else if (step.effect === 'hunter_pin') setNightData(prev => ({ ...prev, hunterId: tid }));
+                        else if (step.effect === 'hunter_pin') {
+                            setNightData(prev => ({ ...prev, hunterId: tid }));
+                            setPlayers(prev => prev.map(p => p.id === senderPlayer.id ? { ...p, hunterTarget: tid } : p));
+                        }
                         else if (step.effect === 'boss_extra_kill') setNightData(prev => ({ ...prev, bossExtraKillId: tid }));
                         else if (step.effect === 'white_wolf_kill') setNightData(prev => ({ ...prev, whiteWolfKillId: tid }));
-                        else if (step.effect === 'strip_skill') setNightData(prev => ({ ...prev, fireStripId: tid }));
+                        else if (step.effect === 'strip_skill') setNightData(prev => ({ ...prev, stripSkillId: tid, fireStripId: tid }));
                         else if (step.effect === 'little_wolf_kill') setNightData(prev => ({ ...prev, littleWolfKillId: tid }));
                         else if (step.effect === 'wild_model') setGameState(prev => ({ ...prev, wildModelId: tid }));
                         else if (step.effect === 'shadow_target') setGameState(prev => ({ ...prev, shadowTargetId: tid }));
@@ -4777,6 +5215,12 @@
                 dayVoteResolvedRef.current = true;
                 setVoteRunning(false);
                 const tid = setTimeout(() => {
+                    // V2.2.3: Tự cộng điểm phiếu cho Thích Khách nếu có phiếu chỉ vào Thích Khách
+                    const assassinP = players.find(p => p.isAlive && p.role?.id === 'sat_thu' && !p.skillStripped);
+                    const assassinVotes = assassinP ? (voteCounts[assassinP.id] || 0) : 0;
+                    if (assassinP && assassinVotes > 0) {
+                        setGameState(prev => ({ ...prev, assassinPoints: (prev.assassinPoints || 0) + assassinVotes }));
+                    }
                     if (voteSummary.winner && !voteSummary.isTie) {
                         executeLynch(voteSummary.winner.id);
                     } else if (voteSummary.isTie) {
@@ -5496,7 +5940,8 @@
                 }
 
                 if (gameState.pendingScapegoatCurse) {
-                    const delay = 1500;
+                    const sgPlayer = players.find(p => p.role?.id === 'ke_the_than');
+                    const delay = (!sgPlayer || isBotPlayer(sgPlayer)) ? 1500 : 12000;
                     const tid = setTimeout(() => {
                         const chosen = pickRandom(aliveNow);
                         const nextGS = { ...gameState, pendingScapegoatCurse: false, scapegoatCursedId: chosen ? chosen.id : null };
@@ -6144,6 +6589,8 @@
                         onLeaveRoom={handleLeaveRoom}
                         onSendNightAction={(payload) => sendPlayerMessage({ type: 'NIGHT_ACTION', ...payload })}
                         onSendVote={(targetId, cancel = false) => sendPlayerMessage({ type: 'CAST_VOTE', targetId, cancel })}
+                        onSendDayAction={(payload) => sendPlayerMessage({ type: 'DAY_ACTION', ...payload })}
+                        onSendPendingAction={(payload) => sendPlayerMessage({ type: 'PENDING_ACTION', ...payload })}
                         onSendChat={(channel, text) => sendPlayerMessage({ type: 'CHAT', channel, text })}
                         chatOpen={chatOpen}
                         setChatOpen={setChatOpen}
