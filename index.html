@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.2.1 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.2.2 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -2429,15 +2429,20 @@
                 return phase === 'DAY' && dayStage === 'VOTE' && !!roomState?.canIVote && p.isAlive && !p.isSelf;
             };
 
-            const triggerDayVote = (targetId) => {
-                setOptimisticDayVote({ active: true, targetId });
-                onSendVote(targetId);
+            const triggerDayVote = (targetId, cancel = false) => {
+                setOptimisticDayVote({ active: true, targetId: cancel ? undefined : targetId });
+                onSendVote(cancel ? null : targetId, cancel);
             };
 
-            // 1 CHẠM CHỌN LUÔN (0ms OPTIMISTIC UI) — KHÔNG CẦN BẤM NÚT XÁC NHẬN!
+            // 1 CHẠM CHỌN LUÔN (0ms OPTIMISTIC UI) — BẤM LẠI ĐÚNG Ô ĐÓ ĐỂ HỦY VOTE!
             const handleTileClick = (p) => {
                 if (phase === 'DAY' && isDayVoteSelectable(p)) {
-                    triggerDayVote(p.id);
+                    const curDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState?.myVoteTargetId;
+                    if (curDayTarget === p.id) {
+                        triggerDayVote(undefined, true);
+                    } else {
+                        triggerDayVote(p.id, false);
+                    }
                     return;
                 }
                 if (phase === 'NIGHT' && isNightTargetSelectable(p)) {
@@ -2910,10 +2915,12 @@
                                     let displayHasVoted = !!p.hasVoted;
                                     let displayVotedSeat = p.votedSeat;
                                     if (phase === 'DAY' && dayStage === 'VOTE' && p.isSelf && optimisticDayVote.active) {
-                                        displayHasVoted = true;
-                                        displayVotedSeat = effDayTarget === null
-                                            ? 'ABSTAIN'
-                                            : (publicPlayers.find(x => x.id === effDayTarget)?.seatNumber || null);
+                                        displayHasVoted = effDayTarget !== undefined;
+                                        displayVotedSeat = effDayTarget === undefined
+                                            ? null
+                                            : effDayTarget === null
+                                                ? 'ABSTAIN'
+                                                : (publicPlayers.find(x => x.id === effDayTarget)?.seatNumber || null);
                                     }
                                     const serverWolfTarget = activeTurn?.actionType === 'wolf_pack' ? (activeTurn?.mySubmission?.targetId ?? null) : null;
                                     const effWolfTarget = optimisticWolfVote.active ? optimisticWolfVote.targetId : serverWolfTarget;
@@ -3056,27 +3063,6 @@
                             </div>
                         </div>
                     )}
-
-                    {/* THANH HÀNH ĐỘNG MẢNH (CHỈ HIỆN KHI CẦN BẤM VOTE PHIẾU TRẮNG HOẶC KỸ NĂNG ĐÊM) */}
-                    {inActiveMatch && phase === 'DAY' && dayStage === 'VOTE' && roomState.canIVote && (() => {
-                        const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
-                        return (
-                            <div className="mx-2 my-1 px-2.5 py-1.5 rounded-xl bg-rose-950/85 border border-rose-500/60 flex items-center justify-between gap-2 shrink-0">
-                                <span className="text-[11px] font-bold text-amber-200 truncate">
-                                    🗳️ Chạm ô trên để Vote{effDayTarget !== undefined ? ` • Chọn: ${effDayTarget === null ? 'Trắng' : (publicPlayers.find(x => x.id === effDayTarget)?.name || '')}` : ''}
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={() => triggerDayVote(null)}
-                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black border shrink-0 ${
-                                        effDayTarget === null ? 'bg-emerald-600 border-emerald-300 text-white' : 'bg-slate-900 border-rose-400/70 text-rose-200'
-                                    }`}
-                                >
-                                    {effDayTarget === null ? '✓ Trắng' : '🏳️ Trắng'}
-                                </button>
-                            </div>
-                        );
-                    })()}
 
                     {/* V2.1.2: CHỈ HIỆN 1 DÒNG NÚT MỎNG KHI VAI CÓ NÚT PHỤ BẮT BUỘC — VAI 1 CHẠM (SÓI, TIÊN TRI, BẢO VỆ...) KHÔNG HIỆN KHUNG GÌ ĐỂ DÀNH TRỌN CHỖ CHO CHAT */}
                     {inActiveMatch && phase === 'NIGHT' && activeTurn && (() => {
@@ -4526,6 +4512,10 @@
                 if (msg.type === 'CAST_VOTE' && senderPlayer) {
                     if (st.phase !== 'DAY' || st.dayStage !== 'VOTE') return;
                     if (!senderPlayer.isAlive || !senderPlayer.canVote || st.gameState.mutedDayTargetId === senderPlayer.id) return;
+                    if (msg.cancel || msg.targetId === undefined) {
+                        setBallots(prev => prev.filter(b => b.voterId !== senderPlayer.id));
+                        return;
+                    }
                     const targetId = msg.targetId === null ? null : parseInt(msg.targetId, 10);
                     if (targetId !== null && (Number.isNaN(targetId) || targetId === senderPlayer.id)) return;
                     setBallots(prev => {
@@ -6153,7 +6143,7 @@
                         onReconnect={handlePlayerReconnect}
                         onLeaveRoom={handleLeaveRoom}
                         onSendNightAction={(payload) => sendPlayerMessage({ type: 'NIGHT_ACTION', ...payload })}
-                        onSendVote={(targetId) => sendPlayerMessage({ type: 'CAST_VOTE', targetId })}
+                        onSendVote={(targetId, cancel = false) => sendPlayerMessage({ type: 'CAST_VOTE', targetId, cancel })}
                         onSendChat={(channel, text) => sendPlayerMessage({ type: 'CHAT', channel, text })}
                         chatOpen={chatOpen}
                         setChatOpen={setChatOpen}
