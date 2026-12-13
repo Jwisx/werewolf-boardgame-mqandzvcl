@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V17.1 - Ma Sói Online Siêu Nhanh (Đêm Đồng Thời)</title>
+    <title>WolfMaster V18 - Ma Sói Online Siêu Tốc (P2P Trực Tiếp + Đêm Đồng Thời)</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -917,6 +917,24 @@
         const getRoomPeerId = (code) => `wolfmaster-v16-${String(code || '').trim().toUpperCase()}`;
         const getHostTopic = (code) => `wm16h_${String(code || '').trim().toUpperCase()}`;
         const getClientTopic = (code, token) => `wm16c_${String(code || '').trim().toUpperCase()}_${String(token || '').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+        // V18: WebRTC Direct P2P DataChannel (100% Free Google STUN — 2~35ms ping VN/LAN, tự fallback ntfy HTTPS 443)
+        const RTC_CONFIG = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' },
+                { urls: 'stun:stun2.l.google.com:19302' }
+            ]
+        };
+        const waitForIceGatheringComplete = (pc, timeoutMs = 900) => new Promise((resolve) => {
+            if (!pc || pc.iceGatheringState === 'complete') { resolve(); return; }
+            let done = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            const tid = setTimeout(finish, timeoutMs);
+            pc.addEventListener('icegatheringstatechange', () => {
+                if (pc.iceGatheringState === 'complete') { clearTimeout(tid); finish(); }
+            });
+        });
 
         // Khôi phục thông tin lá bài từ roleId trên máy người chơi (giúp gói tin siêu nhẹ < 2KB)
         const hydratePlayerViewState = (raw) => {
@@ -2095,7 +2113,8 @@
             activeChatChannel,
             setActiveChatChannel,
             unreadChatCount,
-            myName
+            myName,
+            p2pConnected = false
         }) => {
             const [cardRevealed, setCardRevealed] = useState(false);
             const [selectedTargets, setSelectedTargets] = useState([]);
@@ -2106,6 +2125,17 @@
             const [optimisticWolfVote, setOptimisticWolfVote] = useState({ active: false, targetId: null });
             const [optimisticLockedStepKey, setOptimisticLockedStepKey] = useState(null);
             const [optimisticScanStatus, setOptimisticScanStatus] = useState(null);
+            // V18: 0ms Optimistic UI cho Phù Thủy, Dược Sĩ, Sói Lây Nhiễm, Sói Lửa/Trùm/Trắng, Sói Lai/Kẻ Trộm/Kịch Sĩ
+            const [optWitchHeal, setOptWitchHeal] = useState(null); // null = use server, boolean = optimistic
+            const [optWitchPoisonId, setOptWitchPoisonId] = useState(undefined); // undefined = use server, null = clear, number = targetId
+            const [optDevilConvert, setOptDevilConvert] = useState(null);
+            const [optApothTarget, setOptApothTarget] = useState(null); // { mode, targetId }
+            const [optWolfSpecial, setOptWolfSpecial] = useState(null); // { mode, targetId }
+            const [optOneShotPick, setOptOneShotPick] = useState(null); // string label
+            // V18: Khung Chat to ngay phía trên lưới ô người chơi — tự mở khi Thảo luận, tự đóng khi Vote/Đêm
+            const [inlineChatOpen, setInlineChatOpen] = useState(false);
+            const [inlineChatDraft, setInlineChatDraft] = useState('');
+            const inlineChatEndRef = useRef(null);
             const [localNightLeft, setLocalNightLeft] = useState(roomState?.nightLeft || 0);
             const [localDiscussLeft, setLocalDiscussLeft] = useState(roomState?.discussLeft || 0);
             const [localVoteLeft, setLocalVoteLeft] = useState(roomState?.voteLeft || 0);
@@ -2150,7 +2180,29 @@
                 setOptimisticWolfVote({ active: false, targetId: null });
                 setOptimisticLockedStepKey(null);
                 setOptimisticScanStatus(null);
+                setOptWitchHeal(null);
+                setOptWitchPoisonId(undefined);
+                setOptDevilConvert(null);
+                setOptApothTarget(null);
+                setOptWolfSpecial(null);
+                setOptOneShotPick(null);
             }, [activeTurn?.stepKey, roomState?.nightCount, roomState?.nightSubStage]);
+
+            // Tự động mở khung Chat to khi vào pha Thảo luận (DISCUSS) và tự đóng khi sang Vote / Ban đêm
+            useEffect(() => {
+                if (phase === 'DAY' && dayStage === 'DISCUSS') {
+                    setActiveChatChannel('all');
+                    setInlineChatOpen(true);
+                } else if ((phase === 'DAY' && dayStage === 'VOTE') || phase === 'NIGHT') {
+                    setInlineChatOpen(false);
+                }
+            }, [phase, dayStage]);
+
+            useEffect(() => {
+                if (inlineChatOpen && inlineChatEndRef.current) {
+                    inlineChatEndRef.current.scrollIntoView({ behavior: 'smooth' });
+                }
+            }, [inlineChatOpen, roomState?.chatMessages?.length, activeChatChannel]);
 
             // Xóa trạng thái lạc quan ngay khi Host xác nhận trùng khớp hoặc sang pha mới
             useEffect(() => {
@@ -2224,12 +2276,15 @@
                     if (activeTurn.actionType === 'wolf_pack') {
                         if (wolfSkillMode === 'fire') {
                             setSelectedTargets([p.id]);
+                            setOptWolfSpecial({ mode: 'fire', targetId: p.id });
                             onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'soi_lua', actionType: 'choose_1', effect: 'strip_skill', targetId: p.id });
                         } else if (wolfSkillMode === 'boss') {
                             setSelectedTargets([p.id]);
+                            setOptWolfSpecial({ mode: 'boss', targetId: p.id });
                             onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'soi_trum', actionType: 'choose_1', effect: 'boss_extra_kill', targetId: p.id });
                         } else if (wolfSkillMode === 'white') {
                             setSelectedTargets([p.id]);
+                            setOptWolfSpecial({ mode: 'white', targetId: p.id });
                             onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'soi_trang', actionType: 'choose_1', effect: 'white_wolf_kill', targetId: p.id });
                         } else {
                             setSelectedTargets([p.id]);
@@ -2271,17 +2326,23 @@
                         return;
                     }
                     if (activeTurn.actionType === 'witch_potion') {
-                        const nextPoison = activeTurn.extraData?.witchPoisonId === p.id ? null : p.id;
+                        const curHeal = optWitchHeal !== null ? optWitchHeal : !!activeTurn.extraData?.witchHealed;
+                        const curPoison = optWitchPoisonId !== undefined ? optWitchPoisonId : (activeTurn.extraData?.witchPoisonId ?? null);
+                        const nextPoison = curPoison === p.id ? null : p.id;
+                        setOptWitchPoisonId(nextPoison);
+                        setSelectedTargets(nextPoison !== null ? [nextPoison] : []);
                         onSendNightAction({
                             stepKey: activeTurn.stepKey,
                             stepId: activeTurn.stepId,
                             actionType: 'witch_potion',
-                            heal: !!activeTurn.extraData?.witchHealed,
+                            heal: curHeal,
                             poisonId: nextPoison
                         });
                         return;
                     }
                     if (activeTurn.actionType === 'apothecary') {
+                        setSelectedTargets([p.id]);
+                        setOptApothTarget({ mode: apothMode, targetId: p.id });
                         onSendNightAction({
                             stepKey: activeTurn.stepKey,
                             stepId: activeTurn.stepId,
@@ -2295,7 +2356,7 @@
 
             const openChannel = (ch) => {
                 setActiveChatChannel(ch);
-                setChatOpen(true);
+                setInlineChatOpen(true);
             };
 
             return (
@@ -2310,8 +2371,17 @@
                                 connStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-red-500'
                             }`} />
                             <div className="min-w-0">
-                                <div className="text-xs font-black text-white truncate">
-                                    Phòng <span className="font-mono text-yellow-300">{roomState?.roomCode || '...'}</span>
+                                <div className="text-xs font-black text-white truncate flex items-center gap-1.5">
+                                    <span>Phòng <span className="font-mono text-yellow-300">{roomState?.roomCode || '...'}</span></span>
+                                    {connStatus === 'connected' && (
+                                        <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black border ${
+                                            p2pConnected
+                                                ? 'bg-emerald-950/90 border-emerald-400 text-emerald-300'
+                                                : 'bg-slate-900 border-slate-600 text-slate-300'
+                                        }`}>
+                                            {p2pConnected ? '⚡ P2P' : '🌐 Relay'}
+                                        </span>
+                                    )}
                                 </div>
                                 <div className="text-[10px] text-gray-300 truncate">{myName}</div>
                             </div>
@@ -2550,26 +2620,33 @@
                                                 </div>
                                             )}
 
-                                            {activeTurn.wolfAbilities.hasDevilConvert && (
-                                                <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-600 flex items-center justify-between gap-2">
-                                                    <div className="text-xs text-emerald-200">
-                                                        🦠 Sói đang nhắm: <b className="text-white">{activeTurn.wolfAbilities.devilBittenName || 'Chưa chọn'}</b>
+                                            {activeTurn.wolfAbilities.hasDevilConvert && (() => {
+                                                const effDevil = optDevilConvert !== null ? optDevilConvert : !!activeTurn.wolfAbilities.devilConvert;
+                                                return (
+                                                    <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-600 flex items-center justify-between gap-2">
+                                                        <div className="text-xs text-emerald-200">
+                                                            🦠 Sói đang nhắm: <b className="text-white">{activeTurn.wolfAbilities.devilBittenName || 'Chưa chọn'}</b>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            disabled={!activeTurn.wolfAbilities.devilBittenName}
+                                                            onClick={() => {
+                                                                const nextVal = !effDevil;
+                                                                setOptDevilConvert(nextVal);
+                                                                onSendNightAction({
+                                                                    stepKey: activeTurn.stepKey,
+                                                                    stepId: 'soi_lay_nhiem',
+                                                                    actionType: 'devil_convert',
+                                                                    convert: nextVal
+                                                                });
+                                                            }}
+                                                            className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 transition ${effDevil ? 'bg-emerald-500 text-black' : 'bg-emerald-800 disabled:bg-gray-700 text-white'}`}
+                                                        >
+                                                            {effDevil ? '✓ Sẽ biến Sói' : 'Biến thành Sói'}
+                                                        </button>
                                                     </div>
-                                                    <button
-                                                        type="button"
-                                                        disabled={!activeTurn.wolfAbilities.devilBittenName}
-                                                        onClick={() => onSendNightAction({
-                                                            stepKey: activeTurn.stepKey,
-                                                            stepId: 'soi_lay_nhiem',
-                                                            actionType: 'devil_convert',
-                                                            convert: !activeTurn.wolfAbilities.devilConvert
-                                                        })}
-                                                        className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 ${activeTurn.wolfAbilities.devilConvert ? 'bg-emerald-500 text-black' : 'bg-emerald-800 disabled:bg-gray-700 text-white'}`}
-                                                    >
-                                                        {activeTurn.wolfAbilities.devilConvert ? '✓ Sẽ biến Sói' : 'Biến thành Sói'}
-                                                    </button>
-                                                </div>
-                                            )}
+                                                );
+                                            })()}
 
                                             {allowedChannels.includes('wolves') && (
                                                 <button type="button" onClick={() => openChannel('wolves')} className="w-full py-2 rounded-xl bg-red-900/80 border border-red-500 text-red-100 text-xs font-black">
@@ -2579,43 +2656,74 @@
                                         </div>
                                     )}
 
-                                    {/* PHÙ THỦY: THẤY NGAY NẠN NHÂN SÓI ĐANG NHẮM + 1 CHẠM CỨU / ĐỘC */}
-                                    {activeTurn.actionType === 'witch_potion' && (
-                                        <div className="space-y-2">
-                                            {activeTurn.extraData?.canHeal && (
-                                                <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-700 space-y-2">
-                                                    <div className="text-xs text-emerald-200">
-                                                        🩸 Sói đang nhắm cắn: <b className="text-white">{activeTurn.extraData.bittenPlayerName || '⏳ Đang chờ Sói chọn...'}</b>
+                                    {/* PHÙ THỦY: BÌNH CỨU & BÌNH ĐỘC PHẢN HỒI 0ms */}
+                                    {activeTurn.actionType === 'witch_potion' && (() => {
+                                        const effHeal = optWitchHeal !== null ? optWitchHeal : !!activeTurn.extraData?.witchHealed;
+                                        const effPoisonId = optWitchPoisonId !== undefined ? optWitchPoisonId : (activeTurn.extraData?.witchPoisonId ?? null);
+                                        const poisonedName = effPoisonId !== null ? (publicPlayers.find(p => p.id === effPoisonId)?.name || `#${effPoisonId + 1}`) : null;
+                                        return (
+                                            <div className="space-y-2">
+                                                {activeTurn.extraData?.canHeal ? (
+                                                    <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-700 space-y-2">
+                                                        <div className="text-xs text-emerald-200">
+                                                            🩸 Sói đang nhắm cắn: <b className="text-white">{activeTurn.extraData.bittenPlayerName || '⏳ Đang chờ Sói chọn...'}</b>
+                                                        </div>
+                                                        {activeTurn.extraData.bittenPlayerId !== null && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    const nextHeal = !effHeal;
+                                                                    setOptWitchHeal(nextHeal);
+                                                                    onSendNightAction({
+                                                                        stepKey: activeTurn.stepKey,
+                                                                        stepId: activeTurn.stepId,
+                                                                        actionType: 'witch_potion',
+                                                                        heal: nextHeal,
+                                                                        poisonId: effPoisonId
+                                                                    });
+                                                                }}
+                                                                className={`w-full py-2.5 rounded-xl text-xs font-black uppercase transition active:scale-95 ${effHeal ? 'bg-emerald-400 text-black shadow-lg' : 'bg-emerald-800 hover:bg-emerald-700 text-white'}`}
+                                                            >
+                                                                {effHeal ? `✓ ĐÃ BẤM CỨU ${activeTurn.extraData.bittenPlayerName} (Chạm để hủy)` : `💚 Chạm để CỨU ${activeTurn.extraData.bittenPlayerName}`}
+                                                            </button>
+                                                        )}
                                                     </div>
-                                                    {activeTurn.extraData.bittenPlayerId !== null && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => onSendNightAction({
-                                                                stepKey: activeTurn.stepKey,
-                                                                stepId: activeTurn.stepId,
-                                                                actionType: 'witch_potion',
-                                                                heal: !activeTurn.extraData.witchHealed,
-                                                                poisonId: activeTurn.extraData.witchPoisonId
-                                                            })}
-                                                            className={`w-full py-2.5 rounded-xl text-xs font-black uppercase ${activeTurn.extraData.witchHealed ? 'bg-emerald-500 text-black' : 'bg-emerald-800 hover:bg-emerald-700 text-white'}`}
-                                                        >
-                                                            {activeTurn.extraData.witchHealed ? `✓ Đã bấm CỨU ${activeTurn.extraData.bittenPlayerName} (Chạm để hủy)` : `💚 Chạm để CỨU ${activeTurn.extraData.bittenPlayerName}`}
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            )}
-                                            {activeTurn.extraData?.canPoison && (
-                                                <div className="text-xs text-purple-200 font-semibold">
-                                                    ☠️ Muốn dùng Bình Độc? Chạm thẳng 1 ô người chơi bên dưới
-                                                    {activeTurn.extraData.witchPoisonId !== null && (
-                                                        <span className="ml-1 text-yellow-300 font-black">
-                                                            (Đang độc: {publicPlayers.find(p => p.id === activeTurn.extraData.witchPoisonId)?.name})
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
+                                                ) : (
+                                                    <div className="text-[11px] text-gray-400 italic">💚 Bình Cứu đã dùng hết.</div>
+                                                )}
+                                                {activeTurn.extraData?.canPoison ? (
+                                                    <div className={`p-3 rounded-xl border space-y-1.5 transition ${effPoisonId !== null ? 'bg-purple-950/85 border-purple-400' : 'bg-purple-950/45 border-purple-700/80'}`}>
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div className="text-xs text-purple-100 font-bold">
+                                                                ☠️ Bình Độc: {poisonedName ? <span className="text-yellow-300 font-black">Đang chọn độc {poisonedName}</span> : <span className="text-purple-200">Chạm thẳng 1 ô người chơi bên dưới</span>}
+                                                            </div>
+                                                            {effPoisonId !== null && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setOptWitchPoisonId(null);
+                                                                        setSelectedTargets([]);
+                                                                        onSendNightAction({
+                                                                            stepKey: activeTurn.stepKey,
+                                                                            stepId: activeTurn.stepId,
+                                                                            actionType: 'witch_potion',
+                                                                            heal: effHeal,
+                                                                            poisonId: null
+                                                                        });
+                                                                    }}
+                                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 text-[10px] font-black shrink-0"
+                                                                >
+                                                                    Hủy độc
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="text-[11px] text-gray-400 italic">☠️ Bình Độc đã dùng hết.</div>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
 
                                     {activeTurn.actionType === 'apothecary' && (
                                         <div className="grid grid-cols-2 gap-2">
@@ -2639,22 +2747,34 @@
                                     )}
 
                                     {(activeTurn.actionType === 'faction_pick' || activeTurn.actionType === 'avenger_pick') && (
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Sói' })}
-                                                className="py-3 rounded-xl bg-red-700 hover:bg-red-600 text-white text-xs font-black"
-                                            >
-                                                🐺 Theo Sói
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Dân' })}
-                                                className="py-3 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-xs font-black"
-                                            >
-                                                🏡 Theo Dân
-                                            </button>
-                                        </div>
+                                        optOneShotPick || activeTurn.mySubmission ? (
+                                            <div className="p-3 rounded-xl bg-emerald-950/70 border border-emerald-500 text-emerald-200 text-xs font-black text-center">
+                                                ✓ Đã chốt phe: {optOneShotPick || activeTurn.mySubmission?.faction || 'Đã chọn'}
+                                            </div>
+                                        ) : (
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setOptOneShotPick('🐺 Theo Sói');
+                                                        onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Sói' });
+                                                    }}
+                                                    className="py-3 rounded-xl bg-red-700 hover:bg-red-600 active:scale-95 text-white text-xs font-black transition"
+                                                >
+                                                    🐺 Theo Sói
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setOptOneShotPick('🏡 Theo Dân');
+                                                        onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Dân' });
+                                                    }}
+                                                    className="py-3 rounded-xl bg-blue-700 hover:bg-blue-600 active:scale-95 text-white text-xs font-black transition"
+                                                >
+                                                    🏡 Theo Dân
+                                                </button>
+                                            </div>
+                                        )
                                     )}
 
                                     {activeTurn.actionType === 'thief_pick' && (
@@ -2833,6 +2953,117 @@
                         </div>
                     )}
 
+                    {/* KHUNG CHAT TO NGAY TRÊN LƯỚI Ô NGƯỜI CHƠI (TỰ MỞ KHI THẢO LUẬN, TỰ ĐÓNG KHI VOTE) */}
+                    {publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS' && (() => {
+                        const curCh = allowedChannels.includes(activeChatChannel) ? activeChatChannel : (allowedChannels[0] || 'all');
+                        const chMsgs = (roomState?.chatMessages || []).filter(m => m.channel === curCh);
+                        const canSendCur = !!(roomState?.sendPermissions && roomState.sendPermissions[curCh]);
+                        return (
+                            <div className="mb-3 rounded-2xl bg-slate-950/90 border border-blue-500/50 shadow-xl overflow-hidden">
+                                <button
+                                    type="button"
+                                    onClick={() => setInlineChatOpen(v => !v)}
+                                    className="w-full px-3.5 py-2.5 flex items-center justify-between bg-gradient-to-r from-blue-950/90 via-slate-900 to-slate-900 hover:from-blue-900/90 transition"
+                                >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <span className="text-base">💬</span>
+                                        <span className="text-xs sm:text-sm font-black text-white uppercase tracking-wide">
+                                            {inlineChatOpen ? 'Khung Chat Phòng' : 'Mở Khung Chat'}
+                                        </span>
+                                        <span className="px-2 py-0.5 rounded-full bg-blue-900/80 border border-blue-400/50 text-[10px] font-black text-blue-200">
+                                            {CHAT_CHANNEL_META[curCh]?.label || '💬 Chung'}
+                                        </span>
+                                        {!inlineChatOpen && unreadChatCount > 0 && (
+                                            <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black animate-pulse">
+                                                +{unreadChatCount} mới
+                                            </span>
+                                        )}
+                                    </div>
+                                    <span className="text-[11px] font-black text-blue-300 shrink-0">
+                                        {inlineChatOpen ? 'Thu gọn ▲' : 'Mở rộng ▼'}
+                                    </span>
+                                </button>
+
+                                {inlineChatOpen && (
+                                    <div className="border-t border-white/10">
+                                        {allowedChannels.length > 1 && (
+                                            <div className="flex gap-1.5 px-2.5 py-2 overflow-x-auto bg-gray-950/80 border-b border-gray-800">
+                                                {allowedChannels.map(ch => {
+                                                    const meta = CHAT_CHANNEL_META[ch] || { label: ch, activeCls: 'bg-blue-700 text-white border-blue-400' };
+                                                    return (
+                                                        <button
+                                                            key={ch}
+                                                            type="button"
+                                                            onClick={() => setActiveChatChannel(ch)}
+                                                            className={`px-2.5 py-1 rounded-xl text-[11px] font-black whitespace-nowrap border transition ${
+                                                                curCh === ch ? meta.activeCls : 'bg-gray-900 text-gray-400 border-gray-700'
+                                                            }`}
+                                                        >
+                                                            {meta.label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                        <div className="max-h-44 overflow-y-auto p-2.5 space-y-1.5 bg-slate-950/60">
+                                            {chMsgs.length === 0 ? (
+                                                <div className="text-center text-gray-500 text-xs py-4">
+                                                    Chưa có tin nhắn nào trong {CHAT_CHANNEL_META[curCh]?.label || 'kênh này'}.
+                                                </div>
+                                            ) : chMsgs.map((m, i) => {
+                                                const isMe = m.senderName === myName && !m.isHost;
+                                                return (
+                                                    <div key={m.id || i} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
+                                                        <div className="text-[10px] text-gray-400 px-1 mb-0.5">
+                                                            <span className={m.isHost ? 'text-amber-400 font-black' : 'font-bold text-gray-300'}>{m.senderName}</span>
+                                                            <span className="ml-1.5 opacity-60">{m.time}</span>
+                                                        </div>
+                                                        <div className={`max-w-[85%] px-3 py-1.5 rounded-2xl text-xs leading-snug break-words ${
+                                                            m.isHost
+                                                                ? 'bg-amber-900/50 border border-amber-500/60 text-amber-100'
+                                                                : isMe
+                                                                    ? 'bg-blue-600 text-white rounded-br-sm'
+                                                                    : 'bg-gray-800 text-gray-100 rounded-bl-sm'
+                                                        }`}>
+                                                            {m.text}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                            <div ref={inlineChatEndRef} />
+                                        </div>
+                                        <form
+                                            onSubmit={(e) => {
+                                                e.preventDefault();
+                                                const txt = inlineChatDraft.trim();
+                                                if (!txt || !canSendCur) return;
+                                                onSendChat(curCh, txt);
+                                                setInlineChatDraft('');
+                                            }}
+                                            className="p-2 bg-gray-900/90 border-t border-gray-800 flex gap-2"
+                                        >
+                                            <input
+                                                type="text"
+                                                value={inlineChatDraft}
+                                                onChange={(e) => setInlineChatDraft(e.target.value)}
+                                                disabled={!canSendCur}
+                                                placeholder={canSendCur ? `Nhắn vào ${CHAT_CHANNEL_META[curCh]?.label || 'phòng'}...` : 'Kênh chat đang tạm khóa ở pha này'}
+                                                className="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 disabled:opacity-50"
+                                            />
+                                            <button
+                                                type="submit"
+                                                disabled={!canSendCur || !inlineChatDraft.trim()}
+                                                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-gray-700 text-white text-xs font-black shrink-0"
+                                            >
+                                                Gửi
+                                            </button>
+                                        </form>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })()}
+
                     {/* BÀN CHƠI Ô VUÔNG (GRID) */}
                     {publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS' && (
                         <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
@@ -2865,7 +3096,19 @@
                                 if (phase === 'NIGHT' && p.isSelf && optimisticWolfVote.active) {
                                     displayWolfVotedSeat = publicPlayers.find(x => x.id === effWolfTarget)?.seatNumber || null;
                                 }
-                                const isSelected = (phase === 'NIGHT' && (selectedTargets.includes(p.id) || (activeTurn?.actionType === 'wolf_pack' && effWolfTarget === p.id))) ||
+                                const effWitchPoisonId = activeTurn?.actionType === 'witch_potion'
+                                    ? (optWitchPoisonId !== undefined ? optWitchPoisonId : (activeTurn?.extraData?.witchPoisonId ?? null))
+                                    : null;
+                                const isPoisonTarget = phase === 'NIGHT' && effWitchPoisonId === p.id;
+                                const isFireTarget = phase === 'NIGHT' && activeTurn?.actionType === 'wolf_pack' && (
+                                    (optWolfSpecial?.mode === 'fire' && optWolfSpecial.targetId === p.id) ||
+                                    (!optWolfSpecial && activeTurn?.wolfAbilities?.fireTargetId === p.id)
+                                );
+                                const isServerNightPick = phase === 'NIGHT' && (
+                                    activeTurn?.mySubmission?.targetId === p.id ||
+                                    (Array.isArray(activeTurn?.mySubmission?.targetIds) && activeTurn.mySubmission.targetIds.includes(p.id))
+                                );
+                                const isSelected = (phase === 'NIGHT' && (selectedTargets.includes(p.id) || isPoisonTarget || isFireTarget || isServerNightPick || (activeTurn?.actionType === 'wolf_pack' && effWolfTarget === p.id))) ||
                                                    (phase === 'DAY' && dayStage === 'VOTE' && effDayTarget === p.id);
                                 const clickable = selectableNight || selectableVote;
 
@@ -2942,6 +3185,16 @@
                                         {phase === 'NIGHT' && displayWolfVotedSeat && (
                                             <div className="mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-red-600 text-white">
                                                 🐺 ➔ #{displayWolfVotedSeat}
+                                            </div>
+                                        )}
+                                        {isPoisonTarget && (
+                                            <div className="mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-purple-600 text-white">
+                                                ☠️ Độc
+                                            </div>
+                                        )}
+                                        {isFireTarget && (
+                                            <div className="mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-orange-500 text-black">
+                                                🔥 Thiêu
                                             </div>
                                         )}
                                         <div className="flex gap-0.5 text-[10px] mt-0.5">
@@ -3219,13 +3472,29 @@
             };
 
 
-            // ================== MULTIPLAYER HTTPS PORT-443 SSE ENGINE (V16.2) ==================
+            // ================== MULTIPLAYER HYBRID P2P WEBRTC + HTTPS PORT-443 ENGINE (V18) ==================
+            const hostRtcPeersRef = useRef(new Map()); // token -> RTCPeerConnection
+            const hostRtcDcsRef = useRef(new Map());   // token -> RTCDataChannel
+            const playerRtcPcRef = useRef(null);
+            const playerRtcDcRef = useRef(null);
+            const [p2pConnected, setP2pConnected] = useState(false);
+
             const postRelay = (topic, payload) => {
                 if (!topic) return Promise.resolve(false);
                 return fetch(`${RELAY_BASE}/${topic}`, {
                     method: 'POST',
                     body: JSON.stringify(payload)
                 }).then(r => r.ok).catch(() => false);
+            };
+
+            const closeAllRtc = () => {
+                hostRtcDcsRef.current.forEach(dc => { try { dc.close(); } catch {} });
+                hostRtcPeersRef.current.forEach(pc => { try { pc.close(); } catch {} });
+                hostRtcDcsRef.current.clear();
+                hostRtcPeersRef.current.clear();
+                if (playerRtcDcRef.current) { try { playerRtcDcRef.current.close(); } catch {} playerRtcDcRef.current = null; }
+                if (playerRtcPcRef.current) { try { playerRtcPcRef.current.close(); } catch {} playerRtcPcRef.current = null; }
+                setP2pConnected(false);
             };
 
             const destroyRelay = () => {
@@ -3237,6 +3506,7 @@
                     try { esRef.current.close(); } catch {}
                     esRef.current = null;
                 }
+                closeAllRtc();
                 lastSeenRef.current.clear();
                 setOnlineTokens([]);
                 setHostConnStatus('disconnected');
@@ -3280,6 +3550,13 @@
 
             const publishToClient = (code, token, payload) => {
                 if (!code || !token) return;
+                const dc = hostRtcDcsRef.current.get(token);
+                if (dc && dc.readyState === 'open' && payload?.type !== 'RTC_ANSWER') {
+                    try {
+                        dc.send(JSON.stringify(payload));
+                        return;
+                    } catch {}
+                }
                 postRelay(getClientTopic(code, token), payload);
             };
 
@@ -3453,12 +3730,51 @@
                         if (seenMsgIdsRef.current.has(envelope.id)) return;
                         seenMsgIdsRef.current.add(envelope.id);
                     }
-                    const msg = JSON.parse(envelope.message);
-                    if (msg && msg.type === 'STATE_SYNC' && msg.state) {
+                    const msg = typeof envelope.message === 'string' ? JSON.parse(envelope.message) : envelope.message;
+                    handleIncomingPlayerMsg(msg);
+                };
+
+                const startPlayerWebRTC = async () => {
+                    if (typeof RTCPeerConnection === 'undefined') return;
+                    if (playerRtcDcRef.current && playerRtcDcRef.current.readyState === 'open') return;
+                    if (playerRtcPcRef.current && playerRtcPcRef.current.connectionState === 'connecting') return;
+                    try {
+                        if (playerRtcPcRef.current) { try { playerRtcPcRef.current.close(); } catch {} }
+                        const pc = new RTCPeerConnection(RTC_CONFIG);
+                        playerRtcPcRef.current = pc;
+                        const dc = pc.createDataChannel('wolfmaster', { ordered: true });
+                        playerRtcDcRef.current = dc;
+                        dc.onopen = () => setP2pConnected(true);
+                        dc.onclose = () => setP2pConnected(false);
+                        dc.onerror = () => setP2pConnected(false);
+                        dc.onmessage = (ev) => {
+                            try { handleIncomingPlayerMsg(JSON.parse(ev.data)); } catch {}
+                        };
+                        const offer = await pc.createOffer();
+                        await pc.setLocalDescription(offer);
+                        await waitForIceGatheringComplete(pc, 900);
+                        if (pc.localDescription?.sdp) {
+                            postRelay(getHostTopic(cleanCode), { type: 'RTC_OFFER', token, sdp: pc.localDescription.sdp });
+                        }
+                    } catch {}
+                };
+
+                const handleIncomingPlayerMsg = (msg) => {
+                    if (!msg) return;
+                    if (msg.type === 'RTC_ANSWER' && msg.sdp && playerRtcPcRef.current) {
+                        try {
+                            if (playerRtcPcRef.current.signalingState === 'have-local-offer') {
+                                playerRtcPcRef.current.setRemoteDescription({ type: 'answer', sdp: msg.sdp }).catch(() => {});
+                            }
+                        } catch {}
+                        return;
+                    }
+                    if (msg.type === 'STATE_SYNC' && msg.state) {
                         gotStateSync = true;
                         clearInterval(retryTimer);
                         setPlayerConnStatus('connected');
                         setAppMode('PLAYER');
+                        if (!playerRtcPcRef.current) startPlayerWebRTC();
                         const hydrated = hydratePlayerViewState(msg.state);
                         setPlayerRoomState(prev => {
                             const prevCount = prev?.chatMessages?.length || 0;
@@ -3597,7 +3913,15 @@
 
             const sendPlayerMessage = (payload) => {
                 if (!myPlayerInfo) return;
-                postRelay(getHostTopic(myPlayerInfo.roomCode), { ...payload, token: myPlayerInfo.token });
+                const full = { ...payload, token: myPlayerInfo.token };
+                const dc = playerRtcDcRef.current;
+                if (dc && dc.readyState === 'open') {
+                    try {
+                        dc.send(JSON.stringify(full));
+                        return;
+                    } catch {}
+                }
+                postRelay(getHostTopic(myPlayerInfo.roomCode), full);
             };
 
             const handleHostSendChat = (channel, text) => {
@@ -3724,6 +4048,37 @@
                 const st = hostStateRef.current;
                 const senderToken = String(msg.token || '').slice(0, 48);
                 if (!senderToken) return;
+
+                if (msg.type === 'RTC_OFFER' && msg.sdp && typeof RTCPeerConnection !== 'undefined') {
+                    (async () => {
+                        try {
+                            const oldPc = hostRtcPeersRef.current.get(senderToken);
+                            if (oldPc) { try { oldPc.close(); } catch {} }
+                            const pc = new RTCPeerConnection(RTC_CONFIG);
+                            hostRtcPeersRef.current.set(senderToken, pc);
+                            pc.ondatachannel = (ev) => {
+                                const dc = ev.channel;
+                                dc.onopen = () => { hostRtcDcsRef.current.set(senderToken, dc); };
+                                dc.onclose = () => { if (hostRtcDcsRef.current.get(senderToken) === dc) hostRtcDcsRef.current.delete(senderToken); };
+                                dc.onerror = () => { if (hostRtcDcsRef.current.get(senderToken) === dc) hostRtcDcsRef.current.delete(senderToken); };
+                                dc.onmessage = (mEv) => {
+                                    try {
+                                        const inner = JSON.parse(mEv.data);
+                                        if (hostMessageHandlerRef.current) hostMessageHandlerRef.current(inner);
+                                    } catch {}
+                                };
+                            };
+                            await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+                            const answer = await pc.createAnswer();
+                            await pc.setLocalDescription(answer);
+                            await waitForIceGatheringComplete(pc, 900);
+                            if (pc.localDescription?.sdp && st.roomCode) {
+                                postRelay(getClientTopic(st.roomCode, senderToken), { type: 'RTC_ANSWER', sdp: pc.localDescription.sdp });
+                            }
+                        } catch {}
+                    })();
+                    return;
+                }
 
                 if (msg.type === 'LEAVE') {
                     lastSeenRef.current.delete(senderToken);
@@ -3984,51 +4339,58 @@
                 }
             }, [appMode, phase, autoPilot, nightIntroPopup, nightLeft, nightSubStage]);
 
-            // Nếu TẤT CẢ các vai đêm nay đã thao tác xong -> rút ngắn đồng hồ còn 3s để đọc kết quả rồi tự qua!
-            useEffect(() => {
-                if (appMode !== 'HOST' || phase !== 'NIGHT' || !autoPilot || nightIntroPopup) return;
-                if (nightLeft <= 3) return;
-                const activeTasks = getAllActiveSimultaneousTasks(
-                    players, gameState, nightData, nightCount, nightSubStage, wolfBallots, nightSubmissions
-                );
-                if (activeTasks.length > 0 && activeTasks.every(({ task }) => !!task.mySubmission)) {
-                    setNightLeft(3);
-                    setTimerSyncNonce(n => n + 1);
-                }
-            }, [appMode, phase, autoPilot, nightIntroPopup, nightSubStage, nightSubmissions, wolfBallots]);
-
+            // V18: Ban Đêm luôn chạy hết đồng hồ về 00:00 mới tự chốt (KHÔNG tự rút xuống 3s để tránh lộ thông tin & cho phép đổi lựa chọn)
             const eligibleVoters = useMemo(() => getEligibleVoters(players, gameState.mutedDayTargetId), [players, gameState.mutedDayTargetId]);
             const voteCounts = useMemo(() => tallyBallots(ballots, gameState.ravenTargetId, gameState.mayorId), [ballots, gameState.ravenTargetId, gameState.mayorId]);
             const voteSummary = useMemo(() => computeVoteLeader(players, voteCounts), [players, voteCounts]);
+            const dayVoteResolvedRef = useRef(false);
 
-            // Tự động chạy đồng hồ Thảo luận / Vote và tự chốt treo cổ trong chế độ Host Online
+            useEffect(() => {
+                if (phase !== 'DAY' || dayStage !== 'VOTE' || voteLeft > 0) {
+                    dayVoteResolvedRef.current = false;
+                }
+            }, [phase, dayStage, nightCount, voteLeft]);
+
+            // Tự động chạy đồng hồ Thảo luận / Vote (luôn chạy đủ hết giờ để ai bấm nhầm còn đổi phiếu!)
             useEffect(() => {
                 if (appMode !== 'HOST' || phase !== 'DAY' || !autoPilot) return;
                 if (dayStage === 'DISCUSS' && !nightPopup && !discussRunning && discussLeft > 0) {
                     setDiscussRunning(true);
                 }
-                if (dayStage === 'VOTE' && !voteRunning && voteLeft > 0 && ballots.length < eligibleVoters.length) {
+                if (dayStage === 'VOTE' && !voteRunning && voteLeft > 0) {
                     setVoteRunning(true);
                 }
             }, [appMode, phase, autoPilot, dayStage, nightPopup]);
 
+            // V18: BẮT BUỘC đợi hết giờ Vote (voteLeft <= 0) mới tự chốt — xử lý đủ cả 3 nhánh: Treo cổ / Hòa phiếu / 0 phiếu -> tự sang Đêm tiếp theo!
             useEffect(() => {
                 if (appMode !== 'HOST' || phase !== 'DAY' || dayStage !== 'VOTE' || !autoPilot) return;
-                const finished = (eligibleVoters.length > 0 && ballots.length >= eligibleVoters.length) || voteLeft <= 0;
-                if (!finished) return;
+                if (voteLeft > 0 || dayVoteResolvedRef.current) return;
                 const hasPending = (gameState.pendingAvengerIds?.length > 0) || (gameState.pendingHunterIds?.length > 0) ||
                     !!gameState.pendingMayorSuccessor || !!gameState.pendingScapegoatCurse;
                 if (hasPending) return;
 
+                dayVoteResolvedRef.current = true;
+                setVoteRunning(false);
                 const tid = setTimeout(() => {
                     if (voteSummary.leader && !voteSummary.isTie) {
                         executeLynch(voteSummary.leader.id);
-                    } else if (voteSummary.maxVotes === 0) {
+                    } else if (voteSummary.isTie) {
+                        const sg = players.find(p => p.isAlive && p.role?.id === 'ke_the_than' && !p.skillStripped);
+                        if (sg) {
+                            handleScapegoatTie();
+                        } else {
+                            appendLogs([`⚖️ Ngày ${nightCount}: Hòa phiếu — không ai bị treo cổ, chuyển sang Đêm ${nightCount + 1}.`]);
+                            setBallots([]);
+                            setDiscussRunning(false);
+                            startNextNight();
+                        }
+                    } else {
                         skipAllVotesToNight();
                     }
-                }, 2500);
+                }, 1200);
                 return () => clearTimeout(tid);
-            }, [appMode, phase, dayStage, autoPilot, ballots.length, eligibleVoters.length, voteLeft]);
+            }, [appMode, phase, dayStage, autoPilot, voteLeft]);
 
             // 2. Bot AI tự nhắn thảo luận ban ngày
             useEffect(() => {
@@ -5235,6 +5597,7 @@
                         setActiveChatChannel={setActiveChatChannel}
                         unreadChatCount={unreadChatCount}
                         myName={myPlayerInfo?.name || 'Người chơi'}
+                        p2pConnected={p2pConnected}
                     />
                 );
             }
