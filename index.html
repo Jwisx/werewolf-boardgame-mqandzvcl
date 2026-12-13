@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.1.1 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.1.2 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -2184,6 +2184,7 @@
             const [roleIntroLeft, setRoleIntroLeft] = useState(5);
             const [maskModalOpen, setMaskModalOpen] = useState(false);
             const [maskTab, setMaskTab] = useState('role'); // 'role' | 'deck'
+            const [dismissedHint, setDismissedHint] = useState(null);
             const prevAliveRef = useRef(null);
             const prevPhaseKeyRef = useRef(null);
             const roleIntroShownKeyRef = useRef(null);
@@ -2992,351 +2993,135 @@
                         );
                     })()}
 
-                    {inActiveMatch && phase === 'NIGHT' && activeTurn && (
-                        <div className="mx-2 my-1 max-h-[22dvh] overflow-y-auto shrink-0">
-                    {/* BAN ĐÊM (CHẠY CÙNG LÚC + 1 CHẠM CHỌN LUÔN) */}
-                    {phase === 'NIGHT' && (
-                        <div className="space-y-3 mb-4">
-                            {/* THANH ĐẾM NGƯỢC BAN ĐÊM CHUNG CHO MỌI NGƯỜI */}
-                            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-slate-950/85 border border-indigo-500/60 shadow-lg">
-                                <div>
-                                    <div className="text-xs font-black uppercase tracking-wider text-indigo-300">
-                                        🌙 Đêm thứ {roomState?.nightCount || 1} {roomState?.nightSubStage === 'INIT' ? '• Nhịp 1A (Chọn phe)' : ''}
-                                    </div>
-                                    <div className="text-[11px] text-gray-400">
-                                        {activeTurn && !activeTurn.strippedNotice && !activeTurn.disabledByElder
-                                            ? 'Chạm thẳng vào ô vuông để thực hiện chức năng'
-                                            : 'Cả làng nhắm mắt chờ trời sáng...'}
-                                    </div>
-                                </div>
-                                {roomState?.simultaneousNight && (
-                                    <div className={`px-3 py-1 rounded-xl font-mono text-xl font-black border ${
-                                        localNightLeft <= 10
-                                            ? 'bg-red-950/90 border-red-500 text-red-300 animate-pulse'
-                                            : 'bg-indigo-950/90 border-indigo-400 text-indigo-100'
-                                    }`}>
-                                        {formatTimer(localNightLeft)}
-                                    </div>
+                    {/* V2.1.2: CHỈ HIỆN 1 DÒNG NÚT MỎNG KHI VAI CÓ NÚT PHỤ BẮT BUỘC — VAI 1 CHẠM (SÓI, TIÊN TRI, BẢO VỆ...) KHÔNG HIỆN KHUNG GÌ ĐỂ DÀNH TRỌN CHỖ CHO CHAT */}
+                    {inActiveMatch && phase === 'NIGHT' && activeTurn && (() => {
+                        const wa = activeTurn.wolfAbilities || {};
+                        const hasWolfExtra = activeTurn.actionType === 'wolf_pack' && (wa.hasFireSkill || wa.hasBossExtraKill || wa.hasWhiteWolfKill || wa.hasDevilConvert);
+                        const hasSecondary = hasWolfExtra ||
+                            activeTurn.actionType === 'witch_potion' ||
+                            activeTurn.actionType === 'apothecary' ||
+                            activeTurn.actionType === 'faction_pick' ||
+                            activeTurn.actionType === 'avenger_pick' ||
+                            activeTurn.actionType === 'thief_pick' ||
+                            activeTurn.actionType === 'actor_pick';
+                        if (!hasSecondary) return null;
+
+                        return (
+                            <div className="mx-1.5 my-1 px-2 py-1.5 rounded-xl bg-slate-900/95 border border-indigo-500/50 shrink-0 flex flex-wrap items-center gap-1.5">
+                                {hasWolfExtra && (
+                                    <>
+                                        {(wa.hasFireSkill || wa.hasBossExtraKill || wa.hasWhiteWolfKill) && (
+                                            <>
+                                                <button type="button" onClick={() => setWolfSkillMode('bite')} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${wolfSkillMode === 'bite' ? 'bg-red-700 border-yellow-300 text-white' : 'bg-slate-950 border-slate-700 text-gray-300'}`}>🐺 Cắn</button>
+                                                {wa.hasFireSkill && <button type="button" onClick={() => setWolfSkillMode('fire')} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${wolfSkillMode === 'fire' ? 'bg-orange-600 border-yellow-300 text-white' : 'bg-slate-950 border-orange-700 text-orange-300'}`}>🔥 Thiêu ({wa.fireCharges})</button>}
+                                                {wa.hasBossExtraKill && <button type="button" onClick={() => setWolfSkillMode('boss')} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${wolfSkillMode === 'boss' ? 'bg-rose-700 border-yellow-300 text-white' : 'bg-slate-950 border-rose-700 text-rose-300'}`}>👑 Cắn thêm</button>}
+                                                {wa.hasWhiteWolfKill && <button type="button" onClick={() => setWolfSkillMode('white')} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${wolfSkillMode === 'white' ? 'bg-slate-200 border-cyan-400 text-black' : 'bg-slate-950 border-slate-500 text-gray-200'}`}>🤍 Cắn Sói</button>}
+                                            </>
+                                        )}
+                                        {wa.hasDevilConvert && (() => {
+                                            const effDevil = optDevilConvert !== null ? optDevilConvert : !!wa.devilConvert;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    disabled={!wa.devilBittenName}
+                                                    onClick={() => {
+                                                        const nextVal = !effDevil;
+                                                        setOptDevilConvert(nextVal);
+                                                        onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'soi_lay_nhiem', actionType: 'devil_convert', convert: nextVal });
+                                                    }}
+                                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${effDevil ? 'bg-emerald-500 text-black' : 'bg-emerald-800 disabled:bg-gray-700 text-white'}`}
+                                                >
+                                                    {effDevil ? `✓ Biến Sói (${wa.devilBittenName})` : `🦠 Biến Sói${wa.devilBittenName ? `: ${wa.devilBittenName}` : ' (chờ cắn)'}`}
+                                                </button>
+                                            );
+                                        })()}
+                                    </>
                                 )}
-                            </div>
 
-                            {/* KẾT QUẢ SOI / THÔNG TIN MẬT HIỆN NGAY LẬP TỨC TRÊN MÀN HÌNH ĐÊM */}
-                            {(optimisticScanStatus || roomState?.myPrivateHint) && (
-                                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-indigo-950 via-purple-950 to-slate-950 border-2 border-yellow-400/80 shadow-[0_0_25px_rgba(250,204,21,0.25)]">
-                                    <div className="text-[10px] font-black uppercase tracking-wider text-yellow-300 mb-0.5">🔮 KẾT QUẢ CHỨC NĂNG CỦA BẠN</div>
-                                    <div className="text-sm sm:text-base font-black text-white">{optimisticScanStatus || roomState.myPrivateHint}</div>
-                                </div>
-                            )}
-
-                            {activeTurn?.strippedNotice ? (
-                                <div className="p-4 rounded-2xl bg-red-950/60 border border-red-600 text-center space-y-1">
-                                    <div className="text-2xl">🔥</div>
-                                    <div className="text-sm font-black text-red-200">Kỹ năng của bạn đã bị Sói Lửa thiêu rụi vĩnh viễn!</div>
-                                    <div className="text-xs text-gray-400">Bạn chỉ có thể ngồi chờ trời sáng như Dân Làng.</div>
-                                </div>
-                            ) : activeTurn?.disabledByElder ? (
-                                <div className="p-4 rounded-2xl bg-amber-950/50 border border-amber-700 text-center space-y-1">
-                                    <div className="text-2xl">👴</div>
-                                    <div className="text-sm font-black text-amber-200">Già Làng đã chết — Kỹ năng phe Dân tạm vô hiệu!</div>
-                                </div>
-                            ) : activeTurn ? (
-                                <div className="p-4 rounded-2xl bg-indigo-950/90 border-2 border-cyan-400 shadow-[0_0_28px_rgba(34,211,238,0.25)] space-y-3">
-                                    <div className="flex items-center gap-3">
-                                        <img src={activeTurn.stepImg} alt={activeTurn.stepName} className="w-12 h-12 rounded-xl border-2 border-cyan-400 object-cover shrink-0" />
-                                        <div className="min-w-0">
-                                            <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300">✨ CHỨC NĂNG CỦA BẠN ĐANG MỞ</div>
-                                            <h3 className="text-base sm:text-lg font-black text-white uppercase truncate">{activeTurn.stepName}</h3>
-                                        </div>
-                                    </div>
-                                    <p className="text-xs text-gray-200 leading-relaxed">{activeTurn.prompt}</p>
-
-                                    {/* KỸ NĂNG PHỤ CỦA SÓI (SÓI LỬA / SÓI QUỶ / SÓI TRÙM / SÓI TRẮNG) */}
-                                    {activeTurn.actionType === 'wolf_pack' && activeTurn.wolfAbilities && (
-                                        <div className="space-y-2">
-                                            {(activeTurn.wolfAbilities.hasFireSkill || activeTurn.wolfAbilities.hasBossExtraKill || activeTurn.wolfAbilities.hasWhiteWolfKill) && (
-                                                <div className="flex flex-wrap gap-1.5">
+                                {activeTurn.actionType === 'witch_potion' && (() => {
+                                    const effHeal = optWitchHeal !== null ? optWitchHeal : !!activeTurn.extraData?.witchHealed;
+                                    const effPoisonId = optWitchPoisonId !== undefined ? optWitchPoisonId : (activeTurn.extraData?.witchPoisonId ?? null);
+                                    const poisonedName = effPoisonId !== null ? (publicPlayers.find(p => p.id === effPoisonId)?.name || `#${effPoisonId + 1}`) : null;
+                                    return (
+                                        <>
+                                            {activeTurn.extraData?.canHeal && activeTurn.extraData?.bittenPlayerId !== null ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const nextHeal = !effHeal;
+                                                        setOptWitchHeal(nextHeal);
+                                                        onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'witch_potion', heal: nextHeal, poisonId: effPoisonId });
+                                                    }}
+                                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${effHeal ? 'bg-emerald-400 text-black' : 'bg-emerald-800 text-white'}`}
+                                                >
+                                                    {effHeal ? `✓ Đã cứu ${activeTurn.extraData.bittenPlayerName}` : `💚 Cứu ${activeTurn.extraData.bittenPlayerName}`}
+                                                </button>
+                                            ) : activeTurn.extraData?.canHeal ? (
+                                                <span className="text-[10px] text-emerald-300 font-bold">💚 Chờ Sói cắn...</span>
+                                            ) : null}
+                                            {activeTurn.extraData?.canPoison && (
+                                                poisonedName ? (
                                                     <button
                                                         type="button"
-                                                        onClick={() => setWolfSkillMode('bite')}
-                                                        className={`px-3 py-1.5 rounded-xl text-xs font-black border ${wolfSkillMode === 'bite' ? 'bg-red-700 border-yellow-300 text-white' : 'bg-gray-900 border-gray-700 text-gray-300'}`}
+                                                        onClick={() => {
+                                                            setOptWitchPoisonId(null);
+                                                            setSelectedTargets([]);
+                                                            onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'witch_potion', heal: effHeal, poisonId: null });
+                                                        }}
+                                                        className="px-2.5 py-1 rounded-lg bg-purple-700 text-white text-[10px] font-black"
                                                     >
-                                                        🐺 Vote cắn chung
+                                                        ☠️ Độc: {poisonedName} (Hủy ✕)
                                                     </button>
-                                                    {activeTurn.wolfAbilities.hasFireSkill && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setWolfSkillMode('fire')}
-                                                            className={`px-3 py-1.5 rounded-xl text-xs font-black border ${wolfSkillMode === 'fire' ? 'bg-orange-600 border-yellow-300 text-white' : 'bg-gray-900 border-orange-700 text-orange-300'}`}
-                                                        >
-                                                            🔥 Thiêu kỹ năng (còn {activeTurn.wolfAbilities.fireCharges})
-                                                        </button>
-                                                    )}
-                                                    {activeTurn.wolfAbilities.hasBossExtraKill && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setWolfSkillMode('boss')}
-                                                            className={`px-3 py-1.5 rounded-xl text-xs font-black border ${wolfSkillMode === 'boss' ? 'bg-rose-700 border-yellow-300 text-white' : 'bg-gray-900 border-rose-700 text-rose-300'}`}
-                                                        >
-                                                            👑 Cắn thêm (Sói Trùm)
-                                                        </button>
-                                                    )}
-                                                    {activeTurn.wolfAbilities.hasWhiteWolfKill && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setWolfSkillMode('white')}
-                                                            className={`px-3 py-1.5 rounded-xl text-xs font-black border ${wolfSkillMode === 'white' ? 'bg-slate-200 border-cyan-400 text-black' : 'bg-gray-900 border-gray-500 text-gray-200'}`}
-                                                        >
-                                                            🤍 Cắn 1 Sói (Sói Trắng)
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            )}
-
-                                            {activeTurn.wolfAbilities.hasDevilConvert && (() => {
-                                                const effDevil = optDevilConvert !== null ? optDevilConvert : !!activeTurn.wolfAbilities.devilConvert;
-                                                return (
-                                                    <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-600 flex items-center justify-between gap-2">
-                                                        <div className="text-xs text-emerald-200">
-                                                            🦠 Sói đang nhắm: <b className="text-white">{activeTurn.wolfAbilities.devilBittenName || 'Chưa chọn'}</b>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            disabled={!activeTurn.wolfAbilities.devilBittenName}
-                                                            onClick={() => {
-                                                                const nextVal = !effDevil;
-                                                                setOptDevilConvert(nextVal);
-                                                                onSendNightAction({
-                                                                    stepKey: activeTurn.stepKey,
-                                                                    stepId: 'soi_lay_nhiem',
-                                                                    actionType: 'devil_convert',
-                                                                    convert: nextVal
-                                                                });
-                                                            }}
-                                                            className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 transition ${effDevil ? 'bg-emerald-500 text-black' : 'bg-emerald-800 disabled:bg-gray-700 text-white'}`}
-                                                        >
-                                                            {effDevil ? '✓ Sẽ biến Sói' : 'Biến thành Sói'}
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })()}
-
-                                            {allowedChannels.includes('wolves') && (
-                                                <button type="button" onClick={() => openChannel('wolves')} className="w-full py-2 rounded-xl bg-red-900/80 border border-red-500 text-red-100 text-xs font-black">
-                                                    🐺 Mở Chat Riêng Phe Sói
-                                                </button>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {/* PHÙ THỦY: BÌNH CỨU & BÌNH ĐỘC PHẢN HỒI 0ms */}
-                                    {activeTurn.actionType === 'witch_potion' && (() => {
-                                        const effHeal = optWitchHeal !== null ? optWitchHeal : !!activeTurn.extraData?.witchHealed;
-                                        const effPoisonId = optWitchPoisonId !== undefined ? optWitchPoisonId : (activeTurn.extraData?.witchPoisonId ?? null);
-                                        const poisonedName = effPoisonId !== null ? (publicPlayers.find(p => p.id === effPoisonId)?.name || `#${effPoisonId + 1}`) : null;
-                                        return (
-                                            <div className="space-y-2">
-                                                {activeTurn.extraData?.canHeal ? (
-                                                    <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-700 space-y-2">
-                                                        <div className="text-xs text-emerald-200">
-                                                            🩸 Sói đang nhắm cắn: <b className="text-white">{activeTurn.extraData.bittenPlayerName || '⏳ Đang chờ Sói chọn...'}</b>
-                                                        </div>
-                                                        {activeTurn.extraData.bittenPlayerId !== null && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    const nextHeal = !effHeal;
-                                                                    setOptWitchHeal(nextHeal);
-                                                                    onSendNightAction({
-                                                                        stepKey: activeTurn.stepKey,
-                                                                        stepId: activeTurn.stepId,
-                                                                        actionType: 'witch_potion',
-                                                                        heal: nextHeal,
-                                                                        poisonId: effPoisonId
-                                                                    });
-                                                                }}
-                                                                className={`w-full py-2.5 rounded-xl text-xs font-black uppercase transition active:scale-95 ${effHeal ? 'bg-emerald-400 text-black shadow-lg' : 'bg-emerald-800 hover:bg-emerald-700 text-white'}`}
-                                                            >
-                                                                {effHeal ? `✓ ĐÃ BẤM CỨU ${activeTurn.extraData.bittenPlayerName} (Chạm để hủy)` : `💚 Chạm để CỨU ${activeTurn.extraData.bittenPlayerName}`}
-                                                            </button>
-                                                        )}
-                                                    </div>
                                                 ) : (
-                                                    <div className="text-[11px] text-gray-400 italic">💚 Bình Cứu đã dùng hết.</div>
-                                                )}
-                                                {activeTurn.extraData?.canPoison ? (
-                                                    <div className={`p-3 rounded-xl border space-y-1.5 transition ${effPoisonId !== null ? 'bg-purple-950/85 border-purple-400' : 'bg-purple-950/45 border-purple-700/80'}`}>
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <div className="text-xs text-purple-100 font-bold">
-                                                                ☠️ Bình Độc: {poisonedName ? <span className="text-yellow-300 font-black">Đang chọn độc {poisonedName}</span> : <span className="text-purple-200">Chạm thẳng 1 ô người chơi bên dưới</span>}
-                                                            </div>
-                                                            {effPoisonId !== null && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setOptWitchPoisonId(null);
-                                                                        setSelectedTargets([]);
-                                                                        onSendNightAction({
-                                                                            stepKey: activeTurn.stepKey,
-                                                                            stepId: activeTurn.stepId,
-                                                                            actionType: 'witch_potion',
-                                                                            heal: effHeal,
-                                                                            poisonId: null
-                                                                        });
-                                                                    }}
-                                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-200 text-[10px] font-black shrink-0"
-                                                                >
-                                                                    Hủy độc
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <div className="text-[11px] text-gray-400 italic">☠️ Bình Độc đã dùng hết.</div>
-                                                )}
-                                            </div>
-                                        );
-                                    })()}
+                                                    <span className="text-[10px] text-purple-300 font-bold">☠️ Chạm ô trên để quăng Độc</span>
+                                                )
+                                            )}
+                                        </>
+                                    );
+                                })()}
 
-                                    {activeTurn.actionType === 'apothecary' && (
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <button
-                                                type="button"
-                                                disabled={!activeTurn.extraData?.apothecarySleep}
-                                                onClick={() => setApothMode('sleep')}
-                                                className={`py-2 rounded-xl text-xs font-bold border ${apothMode === 'sleep' ? 'bg-purple-700 border-purple-400 text-white' : 'bg-gray-800 border-gray-700 text-gray-300 disabled:opacity-40'}`}
-                                            >
-                                                💤 Mê Hồn Dược ({activeTurn.extraData?.apothecarySleep || 0})
-                                            </button>
-                                            <button
-                                                type="button"
-                                                disabled={!activeTurn.extraData?.apothecaryCure}
-                                                onClick={() => setApothMode('cure')}
-                                                className={`py-2 rounded-xl text-xs font-bold border ${apothMode === 'cure' ? 'bg-emerald-700 border-emerald-400 text-white' : 'bg-gray-800 border-gray-700 text-gray-300 disabled:opacity-40'}`}
-                                            >
-                                                🧪 Hồi Phục Dược ({activeTurn.extraData?.apothecaryCure || 0})
-                                            </button>
-                                        </div>
-                                    )}
+                                {activeTurn.actionType === 'apothecary' && (
+                                    <>
+                                        <button type="button" disabled={!activeTurn.extraData?.apothecarySleep} onClick={() => setApothMode('sleep')} className={`px-2.5 py-1 rounded-lg text-[10px] font-black border ${apothMode === 'sleep' ? 'bg-purple-700 border-purple-400 text-white' : 'bg-slate-950 border-slate-700 text-gray-300 disabled:opacity-40'}`}>💤 Mê Hồn ({activeTurn.extraData?.apothecarySleep || 0})</button>
+                                        <button type="button" disabled={!activeTurn.extraData?.apothecaryCure} onClick={() => setApothMode('cure')} className={`px-2.5 py-1 rounded-lg text-[10px] font-black border ${apothMode === 'cure' ? 'bg-emerald-700 border-emerald-400 text-white' : 'bg-slate-950 border-slate-700 text-gray-300 disabled:opacity-40'}`}>🧪 Hồi Phục ({activeTurn.extraData?.apothecaryCure || 0})</button>
+                                    </>
+                                )}
 
-                                    {(activeTurn.actionType === 'faction_pick' || activeTurn.actionType === 'avenger_pick') && (
-                                        optOneShotPick || activeTurn.mySubmission ? (
-                                            <div className="p-3 rounded-xl bg-emerald-950/70 border border-emerald-500 text-emerald-200 text-xs font-black text-center">
-                                                ✓ Đã chốt phe: {optOneShotPick || activeTurn.mySubmission?.faction || 'Đã chọn'}
-                                            </div>
-                                        ) : (
-                                            <div className="grid grid-cols-2 gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setOptOneShotPick('🐺 Theo Sói');
-                                                        onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Sói' });
-                                                    }}
-                                                    className="py-3 rounded-xl bg-red-700 hover:bg-red-600 active:scale-95 text-white text-xs font-black transition"
-                                                >
-                                                    🐺 Theo Sói
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setOptOneShotPick('🏡 Theo Dân');
-                                                        onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Dân' });
-                                                    }}
-                                                    className="py-3 rounded-xl bg-blue-700 hover:bg-blue-600 active:scale-95 text-white text-xs font-black transition"
-                                                >
-                                                    🏡 Theo Dân
-                                                </button>
-                                            </div>
-                                        )
-                                    )}
+                                {(activeTurn.actionType === 'faction_pick' || activeTurn.actionType === 'avenger_pick') && (
+                                    optOneShotPick || activeTurn.mySubmission ? (
+                                        <span className="text-[11px] font-black text-emerald-300">✓ Đã chọn: {optOneShotPick || activeTurn.mySubmission?.faction}</span>
+                                    ) : (
+                                        <>
+                                            <button type="button" onClick={() => { setOptOneShotPick('🐺 Theo Sói'); onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Sói' }); }} className="flex-1 py-1.5 rounded-lg bg-red-700 text-white text-[11px] font-black">🐺 Theo Sói</button>
+                                            <button type="button" onClick={() => { setOptOneShotPick('🏡 Theo Dân'); onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: activeTurn.actionType, faction: 'Dân' }); }} className="flex-1 py-1.5 rounded-lg bg-blue-700 text-white text-[11px] font-black">🏡 Theo Dân</button>
+                                        </>
+                                    )
+                                )}
 
-                                    {activeTurn.actionType === 'thief_pick' && (
-                                        <div className="grid grid-cols-2 gap-2">
-                                            {(activeTurn.extraData?.thiefPool || []).map((item, idx) => (
-                                                <button
-                                                    key={idx}
-                                                    type="button"
-                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'thief_pick', roleId: item.id })}
-                                                    className="p-2.5 rounded-xl bg-indigo-800 hover:bg-indigo-700 border border-indigo-500 text-white text-xs font-black"
-                                                >
-                                                    Đổi lấy: {item.name} ({item.type})
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
+                                {activeTurn.actionType === 'thief_pick' && (activeTurn.extraData?.thiefPool || []).map((item, idx) => (
+                                    <button key={idx} type="button" onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'thief_pick', roleId: item.id })} className="px-2.5 py-1 rounded-lg bg-indigo-700 text-white text-[10px] font-black">
+                                        Đổi: {item.name}
+                                    </button>
+                                ))}
 
-                                    {activeTurn.actionType === 'actor_pick' && (
-                                        <div className="space-y-1.5">
-                                            {(activeTurn.extraData?.actorPool || []).map(item => (
-                                                <button
-                                                    key={item.idx}
-                                                    type="button"
-                                                    disabled={item.used}
-                                                    onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'actor_pick', poolIdx: item.idx, roleId: item.roleId })}
-                                                    className="w-full p-2.5 rounded-xl bg-emerald-900/80 disabled:bg-gray-800 disabled:text-gray-500 text-white text-xs font-bold flex justify-between"
-                                                >
-                                                    <span>{item.name}</span>
-                                                    <span>{item.used ? 'Đã dùng' : 'Chạm để mượn'}</span>
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
+                                {activeTurn.actionType === 'actor_pick' && (activeTurn.extraData?.actorPool || []).map(item => (
+                                    <button key={item.idx} type="button" disabled={item.used} onClick={() => onSendNightAction({ stepKey: activeTurn.stepKey, stepId: activeTurn.stepId, actionType: 'actor_pick', poolIdx: item.idx, roleId: item.roleId })} className="px-2.5 py-1 rounded-lg bg-emerald-800 disabled:bg-gray-800 text-white text-[10px] font-black">
+                                        {item.name}{item.used ? ' (Đã dùng)' : ''}
+                                    </button>
+                                ))}
+                            </div>
+                        );
+                    })()}
 
-                                    {activeTurn.actionType === 'info' && (activeTurn.extraData?.teammatesNames || []).length > 0 && (
-                                        <div className="p-2.5 rounded-xl bg-blue-950/60 border border-blue-600 text-xs text-blue-100 font-bold">
-                                            🤝 Đồng đội của bạn: {activeTurn.extraData.teammatesNames.join(' • ')}
-                                        </div>
-                                    )}
-
-                                    {activeTurn.actionType === 'lovers_info' && allowedChannels.includes('lovers') && (
-                                        <button type="button" onClick={() => openChannel('lovers')} className="w-full py-2.5 rounded-xl bg-pink-900/80 border border-pink-500 text-pink-100 text-xs font-black">
-                                            💘 Mở Chat Riêng Cặp Đôi ({(activeTurn.extraData?.loversNames || []).join(' & ')})
-                                        </button>
-                                    )}
-
-                                    {activeTurn.actionType === 'choose_2' && (
-                                        <div className="text-xs text-cyan-200 font-bold">
-                                            👇 Chạm lần lượt 2 ô người chơi bên dưới ({selectedTargets.length}/2) — đủ 2 ô sẽ tự chốt!
-                                        </div>
-                                    )}
-
-                                    {activeTurn.mySubmission && (
-                                        <div className="p-2 rounded-xl bg-emerald-950/70 border border-emerald-600 text-emerald-200 text-xs font-bold text-center">
-                                            ✅ Đã ghi nhận thao tác! {activeTurn.actionType === 'wolf_pack' ? '(Có thể chạm ô khác để đổi phiếu trước khi hết giờ)' : ''}
-                                        </div>
-                                    )}
-                                </div>
-                            ) : (
-                                <div className="p-4 rounded-2xl bg-slate-950/75 border border-indigo-900/70 text-center space-y-2 shadow-xl">
-                                    <div className="text-3xl">😴</div>
-                                    <p className="text-xs text-gray-300 font-semibold">Bạn không có chức năng cần dùng lúc này — cứ ngồi yên chờ trời sáng nhé!</p>
-                                    <div className="flex flex-wrap justify-center gap-2 pt-1">
-                                        {allowedChannels.includes('wolves') && (
-                                            <button type="button" onClick={() => openChannel('wolves')} className="px-3 py-1.5 rounded-xl bg-red-950 border border-red-600 text-red-200 text-xs font-black">
-                                                🐺 Chat Phe Sói
-                                            </button>
-                                        )}
-                                        {allowedChannels.includes('lovers') && (
-                                            <button type="button" onClick={() => openChannel('lovers')} className="px-3 py-1.5 rounded-xl bg-pink-950 border border-pink-600 text-pink-200 text-xs font-black">
-                                                💘 Chat Cặp Đôi
-                                            </button>
-                                        )}
-                                        {allowedChannels.includes('brothers') && (
-                                            <button type="button" onClick={() => openChannel('brothers')} className="px-3 py-1.5 rounded-xl bg-teal-950 border border-teal-600 text-teal-200 text-xs font-black">
-                                                🤝 Chat 3 Anh Em
-                                            </button>
-                                        )}
-                                        {allowedChannels.includes('dead') && (
-                                            <button type="button" onClick={() => openChannel('dead')} className="px-3 py-1.5 rounded-xl bg-purple-950 border border-purple-600 text-purple-200 text-xs font-black">
-                                                👻 Phòng Ma
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
+                    {/* 1 DÒNG KẾT QUẢ SOI MỎNG (CHẠM ĐỂ ĐÓNG, LƯU SẴN TRONG 🎭) */}
+                    {inActiveMatch && (optimisticScanStatus || (roomState?.myPrivateHint && roomState.myPrivateHint !== dismissedHint)) && (
+                        <div className="mx-1.5 my-0.5 px-2.5 py-1 rounded-lg bg-indigo-950/90 border border-indigo-400/70 flex items-center justify-between gap-2 shrink-0">
+                            <span className="text-[11px] font-bold text-indigo-100 truncate">
+                                🔮 {roomState?.myPrivateHint || optimisticScanStatus}
+                            </span>
+                            {roomState?.myPrivateHint && (
+                                <button type="button" onClick={() => setDismissedHint(roomState.myPrivateHint)} className="text-[10px] text-indigo-300 font-black shrink-0">✕</button>
                             )}
-                        </div>
-                    )}
-
-
                         </div>
                     )}
 
