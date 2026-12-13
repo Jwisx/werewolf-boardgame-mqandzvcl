@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.0.2 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.1 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -1019,7 +1019,10 @@
                 if (gameState?.mutedDayTargetId === player.id) return false;
                 return true;
             }
-            if (channel === 'wolves' || channel === 'lovers' || channel === 'brothers') {
+            if (channel === 'wolves') {
+                return !!(player && player.isAlive && phase === 'NIGHT');
+            }
+            if (channel === 'lovers' || channel === 'brothers') {
                 return !!(player && player.isAlive);
             }
             if (channel === 'dead') {
@@ -1431,12 +1434,18 @@
             const myBallot = viewerId !== null ? (ballots.find(b => b.voterId === viewerId) || null) : null;
             const canIVote = phase === 'DAY' && dayStage === 'VOTE' && viewerPlayer && viewerPlayer.isAlive && viewerPlayer.canVote && gameState.mutedDayTargetId !== viewerId;
 
+            const deckRoles = {};
+            (players || []).forEach(p => {
+                if (p.role?.id) deckRoles[p.role.id] = (deckRoles[p.role.id] || 0) + 1;
+            });
+
             return {
                 roomCode,
                 phase,
                 nightCount,
                 dayStage,
                 deckCount,
+                deckRoles,
                 lobbyMembers: (phase === 'SETUP_DECK' || phase === 'HOST_LOBBY' || phase === 'SETUP_SEATS') ? (lobbyMembers || []).map((m, idx) => ({
                     token: m.token,
                     name: m.name,
@@ -2153,14 +2162,19 @@
             const [optApothTarget, setOptApothTarget] = useState(null); // { mode, targetId }
             const [optWolfSpecial, setOptWolfSpecial] = useState(null); // { mode, targetId }
             const [optOneShotPick, setOptOneShotPick] = useState(null); // string label
-            // V2.0: Khung Chat to ngay trên lưới ô + Nháy viền đỏ khi vừa chết + Popup chuyển Ngày/Đêm trên máy Player
-            const [inlineChatOpen, setInlineChatOpen] = useState(false);
+            // V2.1: Giao diện Online kiểu Wolvesville + Popup lá bài 5s -> Popup Đêm 1 + Modal Mặt Nạ 🎭
+            const [inlineChatOpen, setInlineChatOpen] = useState(true);
             const [inlineChatDraft, setInlineChatDraft] = useState('');
             const inlineChatEndRef = useRef(null);
             const [deathFlashActive, setDeathFlashActive] = useState(false);
             const [phaseBannerPopup, setPhaseBannerPopup] = useState(null); // { kind: 'NIGHT' | 'DAY', nightCount, report }
+            const [roleIntroPopup, setRoleIntroPopup] = useState(false);
+            const [roleIntroLeft, setRoleIntroLeft] = useState(5);
+            const [maskModalOpen, setMaskModalOpen] = useState(false);
+            const [maskTab, setMaskTab] = useState('role'); // 'role' | 'deck'
             const prevAliveRef = useRef(null);
             const prevPhaseKeyRef = useRef(null);
+            const roleIntroShownKeyRef = useRef(null);
             const [localNightLeft, setLocalNightLeft] = useState(roomState?.nightLeft || 0);
             const [localDiscussLeft, setLocalDiscussLeft] = useState(roomState?.discussLeft || 0);
             const [localVoteLeft, setLocalVoteLeft] = useState(roomState?.voteLeft || 0);
@@ -2237,39 +2251,66 @@
                 }
             }, [myPlayer?.isAlive]);
 
-            // V2.0: Popup chuyển cảnh Ngày / Đêm trên máy Player
+            // V2.1: Khi bắt đầu ván (Đêm 1) hiện Popup lá bài 5 giây -> hết 5 giây tự hiện Popup ĐÊM THỨ 1
             useEffect(() => {
                 if (phase !== 'NIGHT' && phase !== 'DAY') {
                     prevPhaseKeyRef.current = null;
+                    roleIntroShownKeyRef.current = null;
                     setPhaseBannerPopup(null);
+                    setRoleIntroPopup(false);
                     return;
                 }
-                const key = `${phase}_${roomState?.nightCount || 1}`;
+                const nc = roomState?.nightCount || 1;
+                const key = `${phase}_${nc}`;
                 if (prevPhaseKeyRef.current !== key) {
                     prevPhaseKeyRef.current = key;
+                    const introKey = `${roomState?.roomCode || ''}_n1_${myPlayer?.role?.id || ''}`;
+                    if (phase === 'NIGHT' && nc === 1 && myPlayer?.role && roleIntroShownKeyRef.current !== introKey) {
+                        roleIntroShownKeyRef.current = introKey;
+                        setRoleIntroLeft(5);
+                        setRoleIntroPopup(true);
+                        return;
+                    }
                     setPhaseBannerPopup({
                         kind: phase,
-                        nightCount: roomState?.nightCount || 1,
+                        nightCount: nc,
                         report: phase === 'DAY' ? (roomState?.morningReport || null) : null
                     });
                     const tid = setTimeout(() => setPhaseBannerPopup(null), phase === 'DAY' ? 4000 : 2500);
                     return () => clearTimeout(tid);
                 }
-            }, [phase, roomState?.nightCount]);
+            }, [phase, roomState?.nightCount, myPlayer?.role?.id]);
 
-            // Tự động mở khung Chat to khi vào pha Thảo luận (DISCUSS) và tự đóng khi sang Vote / Ban đêm
+            // Đếm ngược 5 giây Popup lá bài -> đóng lá bài và bật ngay Popup ĐÊM THỨ 1
             useEffect(() => {
-                if (phase === 'DAY' && dayStage === 'DISCUSS') {
-                    if (myPlayer && !myPlayer.isAlive && allowedChannels.includes('dead')) {
-                        setActiveChatChannel('dead');
+                if (!roleIntroPopup) return;
+                if (roleIntroLeft <= 0) {
+                    setRoleIntroPopup(false);
+                    setPhaseBannerPopup({ kind: 'NIGHT', nightCount: roomState?.nightCount || 1, report: null });
+                    const tid = setTimeout(() => setPhaseBannerPopup(null), 2500);
+                    return () => clearTimeout(tid);
+                }
+                const tid = setTimeout(() => setRoleIntroLeft(prev => prev - 1), 1000);
+                return () => clearTimeout(tid);
+            }, [roleIntroPopup, roleIntroLeft]);
+
+            // V2.1: Tự động chuyển tab Chat chuẩn luật:
+            // - Đã chết -> Phòng Ma (vẫn bấm xem Chung / Sói nếu là Sói chết, nhưng khóa gửi)
+            // - Ban đêm + Sói còn sống -> tự mở tab 🐺 Sói
+            // - Ban ngày + Còn sống -> tự mở tab 💬 Chung
+            useEffect(() => {
+                if (myPlayer && !myPlayer.isAlive && allowedChannels.includes('dead')) {
+                    setActiveChatChannel('dead');
+                } else if (phase === 'NIGHT') {
+                    if (myPlayer && myPlayer.isAlive && allowedChannels.includes('wolves')) {
+                        setActiveChatChannel('wolves');
                     } else {
                         setActiveChatChannel('all');
                     }
-                    setInlineChatOpen(true);
-                } else if ((phase === 'DAY' && dayStage === 'VOTE') || phase === 'NIGHT') {
-                    setInlineChatOpen(false);
+                } else if (phase === 'DAY') {
+                    setActiveChatChannel('all');
                 }
-            }, [phase, dayStage]);
+            }, [phase, dayStage, myPlayer?.isAlive, allowedChannels.join(',')]);
 
             useEffect(() => {
                 if (inlineChatOpen && inlineChatEndRef.current) {
@@ -2429,21 +2470,79 @@
                 setInlineChatOpen(true);
             };
 
+            const inActiveMatch = publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS';
+            const closeRoleIntroNow = () => {
+                setRoleIntroPopup(false);
+                setPhaseBannerPopup({ kind: 'NIGHT', nightCount: roomState?.nightCount || 1, report: null });
+                setTimeout(() => setPhaseBannerPopup(null), 2500);
+            };
+            const curCh = allowedChannels.includes(activeChatChannel) ? activeChatChannel : (allowedChannels[0] || 'all');
+            const chMsgs = (roomState?.chatMessages || []).filter(m => m.channel === curCh);
+            const canSendCur = !!(roomState?.sendPermissions && roomState.sendPermissions[curCh]);
+            const deckEntries = Object.entries(roomState?.deckRoles || {})
+                .map(([rid, count]) => ({ role: getRoleById(rid), count }))
+                .filter(item => item.role)
+                .sort((a, b) => {
+                    const order = { 'Sói': 0, 'Phe thứ 3': 1, 'Dân': 2 };
+                    return (order[a.role.type] ?? 3) - (order[b.role.type] ?? 3);
+                });
+
             return (
-                <div className="max-w-xl mx-auto px-3 sm:px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative pb-10">
+                <div className={inActiveMatch
+                    ? "max-w-xl mx-auto h-[100dvh] overflow-hidden flex flex-col font-sans relative bg-slate-950"
+                    : "max-w-xl mx-auto px-3 sm:px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative pb-10"
+                }>
                     <div className={`bg-theme-layer ${bgThemeClass}`} />
 
                     {/* V2.0: NHÁY VIỀN ĐỎ KỊCH TÍNH CHỈ TRÊN MÁY NGƯỜI VỪA CHẾT */}
                     {deathFlashActive && (
-                        <div className="fixed inset-0 pointer-events-none z-50 death-flash-overlay border-4 border-red-500/90 flex items-start justify-center pt-16">
-                            <div className="px-5 py-2.5 rounded-2xl bg-red-950/95 border-2 border-red-400 text-red-100 text-sm font-black uppercase tracking-wider shadow-2xl animate-bounce">
+                        <div className="fixed inset-0 pointer-events-none z-50 death-flash-overlay border-4 border-red-500/90 flex items-start justify-center pt-14">
+                            <div className="px-4 py-2 rounded-2xl bg-red-950/95 border-2 border-red-400 text-red-100 text-xs sm:text-sm font-black uppercase tracking-wider shadow-2xl animate-bounce">
                                 💀 BẠN ĐÃ CHẾT — ĐÃ CHUYỂN SANG 👻 PHÒNG MA
                             </div>
                         </div>
                     )}
 
+                    {/* V2.1: POPUP LÁ BÀI 5 GIÂY KHI BẮT ĐẦU VÁN -> HẾT 5S TỰ CHUYỂN POPUP ĐÊM 1 */}
+                    {roleIntroPopup && myPlayer?.role && (
+                        <div
+                            onClick={closeRoleIntroNow}
+                            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-5 cursor-pointer"
+                        >
+                            <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-slate-900 via-slate-950 to-black border-2 border-amber-400/90 text-center space-y-3 shadow-[0_0_50px_rgba(251,191,36,0.45)]">
+                                <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-widest">
+                                    <span className="text-amber-300">🃏 Vai trò của bạn</span>
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/60 text-amber-200 font-mono">
+                                        {roleIntroLeft}s
+                                    </span>
+                                </div>
+                                <img
+                                    src={myPlayer.role.img}
+                                    alt={myPlayer.role.name}
+                                    className="w-28 h-28 mx-auto rounded-2xl object-cover border-2 border-amber-400 shadow-xl"
+                                />
+                                <div>
+                                    <h2 className="text-2xl font-black text-white uppercase tracking-wide">{myPlayer.role.name}</h2>
+                                    <div className={`inline-block mt-1 px-2.5 py-0.5 rounded-full text-[11px] font-black ${
+                                        (myPlayer.faction || myPlayer.role.type) === 'Sói'
+                                            ? 'bg-red-900/80 text-red-200 border border-red-500/70'
+                                            : (myPlayer.faction || myPlayer.role.type) === 'Phe thứ 3'
+                                                ? 'bg-purple-900/80 text-purple-200 border border-purple-500/70'
+                                                : 'bg-emerald-900/80 text-emerald-200 border border-emerald-500/70'
+                                    }`}>
+                                        Phe {myPlayer.faction || myPlayer.role.type}
+                                    </div>
+                                </div>
+                                <p className="text-xs text-gray-200 leading-relaxed bg-white/5 border border-white/10 rounded-xl p-3">
+                                    {myPlayer.role.desc}
+                                </p>
+                                <div className="text-[11px] text-gray-400">Tự động vào Đêm 1 sau {roleIntroLeft}s • Chạm để đóng sớm</div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* V2.0: POPUP CHUYỂN CẢNH NGÀY / ĐÊM TRÊN MÁY PLAYER */}
-                    {phaseBannerPopup && (
+                    {phaseBannerPopup && !roleIntroPopup && (
                         <div
                             onClick={() => setPhaseBannerPopup(null)}
                             className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
@@ -2482,109 +2581,176 @@
                         </div>
                     )}
 
-                    {/* TOP BAR */}
-                    <div className="flex items-center justify-between gap-2 mb-3 bg-black/50 backdrop-blur-md border border-white/10 rounded-2xl px-3 py-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                                connStatus === 'connected' ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' :
-                                connStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-red-500'
-                            }`} />
-                            <div className="min-w-0">
-                                <div className="text-xs font-black text-white truncate flex items-center gap-1.5">
-                                    <span>Phòng <span className="font-mono text-yellow-300">{roomState?.roomCode || '...'}</span></span>
-                                    {connStatus === 'connected' && (
-                                        <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black border ${
-                                            p2pConnected
-                                                ? 'bg-emerald-950/90 border-emerald-400 text-emerald-300'
-                                                : 'bg-slate-900 border-slate-600 text-slate-300'
-                                        }`}>
-                                            {p2pConnected ? '⚡ P2P' : '🌐 Relay'}
-                                        </span>
-                                    )}
-                                </div>
-                                <div className="text-[10px] text-gray-300 truncate">{myName}</div>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                            {connStatus !== 'connected' && (
-                                <button type="button" onClick={onReconnect} className="px-2.5 py-1.5 rounded-xl bg-amber-600 text-white text-[11px] font-black">
-                                    🔄 Kết nối lại
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => setChatOpen(true)}
-                                className="relative px-3 py-1.5 rounded-xl bg-blue-900/80 border border-blue-500/70 text-blue-100 text-xs font-black"
+                    {/* V2.1: MODAL MẶT NẠ 🎭 (XEM LẠI LÁ BÀI, HƯỚNG DẪN CHỨC NĂNG & DANH SÁCH LÁ TRONG VÁN) */}
+                    {maskModalOpen && (
+                        <div
+                            onClick={() => setMaskModalOpen(false)}
+                            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4"
+                        >
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-full max-w-md max-h-[82dvh] flex flex-col rounded-3xl bg-slate-950 border border-white/15 shadow-2xl overflow-hidden"
                             >
-                                💬 Chat
-                                {unreadChatCount > 0 && (
-                                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 border border-white text-[10px] font-black text-white flex items-center justify-center">
-                                        {unreadChatCount > 9 ? '9+' : unreadChatCount}
-                                    </span>
-                                )}
-                            </button>
-                            <button type="button" onClick={onLeaveRoom} className="px-2.5 py-1.5 rounded-xl bg-gray-800/90 border border-gray-600 text-gray-300 text-[11px] font-bold">
-                                Rời
-                            </button>
-                        </div>
-                    </div>
+                                <div className="flex items-center justify-between px-4 py-3 bg-slate-900/95 border-b border-white/10 shrink-0">
+                                    <div className="flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => setMaskTab('role')}
+                                            className={`px-3 py-1.5 rounded-xl text-xs font-black transition ${
+                                                maskTab === 'role' ? 'bg-amber-500 text-black' : 'bg-slate-800 text-gray-300'
+                                            }`}
+                                        >
+                                            🎭 Vai của bạn
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setMaskTab('deck')}
+                                            className={`px-3 py-1.5 rounded-xl text-xs font-black transition ${
+                                                maskTab === 'deck' ? 'bg-amber-500 text-black' : 'bg-slate-800 text-gray-300'
+                                            }`}
+                                        >
+                                            🃏 Các lá trong ván ({publicPlayers.length})
+                                        </button>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setMaskModalOpen(false)}
+                                        className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-gray-300 font-black text-sm flex items-center justify-center"
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
 
-                    {/* THẺ BÀI BÍ MẬT CỦA NGƯỜI CHƠI (MẶC ĐỊNH ÚP CHỐNG NHÌN TRỘM) */}
-                    {myPlayer && myPlayer.role && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS' && (
-                        <div className="mb-3">
-                            {!cardRevealed ? (
-                                <button
-                                    type="button"
-                                    onClick={() => setCardRevealed(true)}
-                                    className="w-full p-3 rounded-2xl bg-gray-900/90 border-2 border-amber-500/60 hover:border-amber-400 flex items-center justify-between gap-3 shadow-lg transition"
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <img src={CARD_BACK_IMG} alt="Úp bài" className="w-11 h-11 rounded-xl object-cover border border-amber-600/70 shrink-0" />
-                                        <div className="text-left">
-                                            <div className="text-sm font-black text-amber-300">🃏 Lá bài bí mật của bạn (Đang úp)</div>
-                                            <div className="text-[11px] text-gray-400">Chạm để mở xem vai & kết quả soi — tránh người bên cạnh nhìn</div>
-                                        </div>
-                                    </div>
-                                    <span className="px-3 py-1.5 rounded-xl bg-amber-600 text-black text-xs font-black shrink-0">👁️ Xem</span>
-                                </button>
-                            ) : (
-                                <div className="p-3.5 rounded-2xl bg-gray-950/95 border-2 border-red-600/80 shadow-2xl space-y-2.5">
-                                    <div className="flex items-start gap-3">
-                                        <img src={myPlayer.role.img} alt={myPlayer.role.name} className="w-16 h-16 rounded-xl object-cover border-2 border-red-500 shrink-0" />
-                                        <div className="flex-1 min-w-0">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <h3 className="text-lg font-black text-red-400 uppercase truncate">{myPlayer.role.name}</h3>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setCardRevealed(false)}
-                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-bold text-gray-200 shrink-0"
-                                                >
-                                                    🙈 Ẩn bài
-                                                </button>
+                                <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                                    {maskTab === 'role' ? (
+                                        myPlayer?.role ? (
+                                            <div className="space-y-3">
+                                                <div className="flex items-start gap-3">
+                                                    <img src={myPlayer.role.img} alt={myPlayer.role.name} className="w-20 h-20 rounded-2xl object-cover border-2 border-amber-400 shrink-0" />
+                                                    <div className="min-w-0">
+                                                        <h3 className="text-lg font-black text-white uppercase">{myPlayer.role.name}</h3>
+                                                        <div className="text-xs font-bold text-amber-300 mt-0.5">
+                                                            Phe: {myPlayer.faction || myPlayer.role.type} • {myPlayer.isAlive ? '❤️ Đang sống' : '💀 Đã chết'}
+                                                        </div>
+                                                        <p className="text-xs text-gray-300 mt-1.5 leading-relaxed">{myPlayer.role.desc}</p>
+                                                    </div>
+                                                </div>
+                                                {roomState?.myPrivateHint && (
+                                                    <div className="p-3 rounded-xl bg-indigo-950/90 border border-indigo-400/70 text-indigo-100 text-xs font-bold">
+                                                        🔮 Kết quả mới nhất: {roomState.myPrivateHint}
+                                                    </div>
+                                                )}
+                                                {roomState?.myPrivateHistory && roomState.myPrivateHistory.length > 1 && (
+                                                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 space-y-1">
+                                                        <div className="text-[10px] font-black uppercase text-gray-400">📜 Lịch sử soi riêng:</div>
+                                                        {roomState.myPrivateHistory.map((h, i) => (
+                                                            <div key={i} className="text-xs text-gray-200">• {h}</div>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
-                                            <div className="text-xs font-bold text-amber-300">
-                                                Phe: {myPlayer.faction || myPlayer.role.type} • {myPlayer.isAlive ? '❤️ Đang sống' : '💀 Đã chết'}
-                                            </div>
-                                            <p className="text-[11px] text-gray-300 mt-1 leading-relaxed">{myPlayer.role.desc}</p>
-                                        </div>
-                                    </div>
-                                    {roomState?.myPrivateHint && (
-                                        <div className="p-2.5 rounded-xl bg-indigo-950/80 border border-indigo-500 text-indigo-100 text-xs font-bold">
-                                            🔮 Mới nhất: {roomState.myPrivateHint}
-                                        </div>
-                                    )}
-                                    {roomState?.myPrivateHistory && roomState.myPrivateHistory.length > 1 && (
-                                        <div className="p-2 rounded-xl bg-gray-900 border border-gray-700 space-y-1">
-                                            <div className="text-[10px] font-black uppercase text-gray-400">📜 Lịch sử soi riêng:</div>
-                                            {roomState.myPrivateHistory.map((h, i) => (
-                                                <div key={i} className="text-[11px] text-gray-200">• {h}</div>
+                                        ) : (
+                                            <div className="text-center text-xs text-gray-400 py-8">Chưa chia bài.</div>
+                                        )
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {deckEntries.length === 0 ? (
+                                                <div className="text-center text-xs text-gray-400 py-8">Chưa có danh sách lá bài.</div>
+                                            ) : deckEntries.map(({ role, count }) => (
+                                                <div key={role.id} className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-900/90 border border-white/10">
+                                                    <img src={role.img} alt={role.name} className="w-11 h-11 rounded-xl object-cover border border-white/20 shrink-0" />
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span className="text-xs font-black text-white truncate">{role.name}</span>
+                                                            <div className="flex items-center gap-1 shrink-0">
+                                                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${
+                                                                    role.type === 'Sói' ? 'bg-red-900/80 text-red-200' :
+                                                                    role.type === 'Phe thứ 3' ? 'bg-purple-900/80 text-purple-200' :
+                                                                    'bg-emerald-900/80 text-emerald-200'
+                                                                }`}>{role.type}</span>
+                                                                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-black">
+                                                                    ×{count}
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                        <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">{role.desc}</p>
+                                                    </div>
+                                                </div>
                                             ))}
                                         </div>
                                     )}
                                 </div>
-                            )}
+                            </div>
                         </div>
                     )}
+
+                    {/* TOP BAR SIÊU GỌN 1 DÒNG (KIỂU WOLVESVILLE KHI ĐANG CHƠI) */}
+                    <div className={`flex items-center justify-between gap-2 shrink-0 bg-slate-950/90 backdrop-blur-md border-b border-white/10 ${
+                        inActiveMatch ? 'px-2.5 py-2' : 'mb-3 rounded-2xl px-3 py-2 border'
+                    }`}>
+                        <div className="flex items-center gap-2 min-w-0">
+                            <button
+                                type="button"
+                                onClick={onLeaveRoom}
+                                title="Rời phòng"
+                                className="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-gray-300 text-xs font-black flex items-center justify-center shrink-0"
+                            >
+                                ✕
+                            </button>
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${
+                                connStatus === 'connected' ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' :
+                                connStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-red-500'
+                            }`} />
+                            {inActiveMatch ? (
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-xs font-black text-white truncate">
+                                        {phase === 'NIGHT'
+                                            ? `🌙 Đêm ${roomState?.nightCount || 1}${roomState?.nightSubStage === 'INIT' ? ' (1A)' : ''}`
+                                            : phase === 'DAY'
+                                                ? `☀️ Ngày ${roomState?.nightCount || 1} • ${dayStage === 'VOTE' ? '🗳️ Vote' : '🗣️ Thảo luận'}`
+                                                : '🏆 Kết thúc'}
+                                    </span>
+                                    {(phase === 'NIGHT' || phase === 'DAY') && (
+                                        <span className={`px-1.5 py-0.5 rounded-md font-mono text-xs font-black border shrink-0 ${
+                                            phase === 'NIGHT' ? 'bg-indigo-950/90 border-indigo-400/70 text-indigo-200' :
+                                            dayStage === 'VOTE' ? 'bg-red-950/90 border-red-400/70 text-red-200' :
+                                            'bg-amber-950/90 border-amber-400/70 text-amber-200'
+                                        }`}>
+                                            {formatTimer(phase === 'NIGHT' ? localNightLeft : (dayStage === 'VOTE' ? localVoteLeft : localDiscussLeft))}
+                                        </span>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="min-w-0">
+                                    <div className="text-xs font-black text-white truncate flex items-center gap-1.5">
+                                        <span>Phòng <span className="font-mono text-yellow-300">{roomState?.roomCode || '...'}</span></span>
+                                        {connStatus === 'connected' && (
+                                            <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black border ${
+                                                p2pConnected
+                                                    ? 'bg-emerald-950/90 border-emerald-400 text-emerald-300'
+                                                    : 'bg-slate-900 border-slate-600 text-slate-300'
+                                            }`}>
+                                                {p2pConnected ? '⚡ P2P' : '🌐 Relay'}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="text-[10px] text-gray-300 truncate">{myName}</div>
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            {connStatus !== 'connected' && (
+                                <button type="button" onClick={onReconnect} className="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-black">
+                                    🔄 Kết nối lại
+                                </button>
+                            )}
+                            {inActiveMatch && (
+                                <span className="text-[10px] font-bold text-gray-400">
+                                    ❤️ {publicPlayers.filter(p => p.isAlive).length}/{publicPlayers.length}
+                                </span>
+                            )}
+                        </div>
+                    </div>
 
                     {/* NỘI DUNG THEO PHA */}
                     {(phase === 'SETUP_DECK' || phase === 'HOST_LOBBY' || phase === 'SETUP_SEATS') && (() => {
@@ -2641,6 +2807,181 @@
                         );
                     })()}
 
+
+                    {/* KẾT THÚC VÁN (GỌN NỔI BẬT TRÊN LƯỚI) */}
+                    {phase === 'GAME_OVER' && roomState?.winResult && (
+                        <div className={`mx-2 mt-2 p-3 rounded-2xl border-2 text-center shadow-xl shrink-0 ${
+                            roomState.winResult.code === 'WOLF_WIN' ? 'bg-red-950/90 border-red-500' :
+                            roomState.winResult.code === 'VILLAGE_WIN' ? 'bg-emerald-950/90 border-emerald-400' :
+                            roomState.winResult.code === 'LOVERS_WIN' ? 'bg-pink-950/90 border-pink-400' :
+                            'bg-amber-950/90 border-amber-400'
+                        }`}>
+                            <div className="text-base font-black text-white uppercase">
+                                {roomState.winResult.emoji} {roomState.winResult.winner}
+                            </div>
+                            <p className="text-[11px] text-gray-200 mt-0.5">{roomState.winResult.reason}</p>
+                        </div>
+                    )}
+
+                    {/* NỬA TRÊN: LƯỚI PLAYER 4 CỘT KIỂU WOLVESVILLE */}
+                    {inActiveMatch && (
+                        <div className="px-1.5 pt-1.5 pb-1 shrink-0 max-h-[54dvh] overflow-y-auto">
+                            <div className="grid grid-cols-4 gap-1.5">
+                                {publicPlayers.map(p => {
+                                    const selectableNight = phase === 'NIGHT' && isNightTargetSelectable(p);
+                                    const selectableVote = isDayVoteSelectable(p);
+                                    const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
+                                    const serverDayTarget = roomState.myVoteTargetId;
+                                    let displayVoteCount = p.voteCount || 0;
+                                    if (phase === 'DAY' && dayStage === 'VOTE' && optimisticDayVote.active) {
+                                        if (serverDayTarget === p.id && effDayTarget !== p.id) displayVoteCount = Math.max(0, displayVoteCount - 1);
+                                        if (effDayTarget === p.id && serverDayTarget !== p.id) displayVoteCount += 1;
+                                    }
+                                    let displayHasVoted = !!p.hasVoted;
+                                    let displayVotedSeat = p.votedSeat;
+                                    if (phase === 'DAY' && dayStage === 'VOTE' && p.isSelf && optimisticDayVote.active) {
+                                        displayHasVoted = true;
+                                        displayVotedSeat = effDayTarget === null
+                                            ? 'ABSTAIN'
+                                            : (publicPlayers.find(x => x.id === effDayTarget)?.seatNumber || null);
+                                    }
+                                    const serverWolfTarget = activeTurn?.actionType === 'wolf_pack' ? (activeTurn?.mySubmission?.targetId ?? null) : null;
+                                    const effWolfTarget = optimisticWolfVote.active ? optimisticWolfVote.targetId : serverWolfTarget;
+                                    let displayWolfVoteCount = p.wolfVoteCount || 0;
+                                    if (phase === 'NIGHT' && optimisticWolfVote.active) {
+                                        if (serverWolfTarget === p.id && effWolfTarget !== p.id) displayWolfVoteCount = Math.max(0, displayWolfVoteCount - 1);
+                                        if (effWolfTarget === p.id && serverWolfTarget !== p.id) displayWolfVoteCount += 1;
+                                    }
+                                    let displayWolfVotedSeat = p.wolfVotedSeat;
+                                    if (phase === 'NIGHT' && p.isSelf && optimisticWolfVote.active) {
+                                        displayWolfVotedSeat = publicPlayers.find(x => x.id === effWolfTarget)?.seatNumber || null;
+                                    }
+                                    const effWitchPoisonId = activeTurn?.actionType === 'witch_potion'
+                                        ? (optWitchPoisonId !== undefined ? optWitchPoisonId : (activeTurn?.extraData?.witchPoisonId ?? null))
+                                        : null;
+                                    const isPoisonTarget = phase === 'NIGHT' && effWitchPoisonId === p.id;
+                                    const isFireTarget = phase === 'NIGHT' && activeTurn?.actionType === 'wolf_pack' && (
+                                        (optWolfSpecial?.mode === 'fire' && optWolfSpecial.targetId === p.id) ||
+                                        (!optWolfSpecial && activeTurn?.wolfAbilities?.fireTargetId === p.id)
+                                    );
+                                    const isServerNightPick = phase === 'NIGHT' && (
+                                        activeTurn?.mySubmission?.targetId === p.id ||
+                                        (Array.isArray(activeTurn?.mySubmission?.targetIds) && activeTurn.mySubmission.targetIds.includes(p.id))
+                                    );
+                                    const isSelected = (phase === 'NIGHT' && (selectedTargets.includes(p.id) || isPoisonTarget || isFireTarget || isServerNightPick || (activeTurn?.actionType === 'wolf_pack' && effWolfTarget === p.id))) ||
+                                                       (phase === 'DAY' && dayStage === 'VOTE' && effDayTarget === p.id);
+                                    const clickable = selectableNight || selectableVote;
+
+                                    return (
+                                        <button
+                                            key={p.id}
+                                            type="button"
+                                            disabled={!clickable}
+                                            onClick={() => handleTileClick(p)}
+                                            className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative transition min-h-[86px] sm:min-h-[96px] ${
+                                                !p.isAlive
+                                                    ? 'bg-black/85 border-red-900/80 shadow-inner'
+                                                    : isSelected
+                                                        ? 'bg-red-900/80 border-yellow-400 ring-2 ring-yellow-400 scale-[1.02] shadow-lg'
+                                                        : clickable
+                                                            ? 'bg-slate-800/90 hover:bg-slate-700/90 border-cyan-400/60 cursor-pointer active:scale-95'
+                                                            : p.isSelf
+                                                                ? 'bg-slate-900/95 border-amber-400/80'
+                                                                : 'bg-slate-900/85 border-white/15'
+                                            }`}
+                                        >
+                                            {/* HÀNG TRÊN: SỐ GHẾ + TÊN (Y NHƯ MẪU WOLVESVILLE) */}
+                                            <div className={`w-full text-[10px] font-black truncate leading-tight ${
+                                                !p.isAlive ? 'line-through text-gray-500' : p.isSelf ? 'text-amber-300' : 'text-white'
+                                            }`}>
+                                                {p.seatNumber} {p.name}
+                                            </div>
+
+                                            {/* GIỮA: AVATAR HOẶC BIA MỘ TO */}
+                                            <div className="relative my-0.5 flex items-center justify-center">
+                                                {!p.isAlive ? (
+                                                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-b from-slate-800/90 to-black border border-red-700/80 flex items-center justify-center shadow-[0_0_12px_rgba(220,38,38,0.35)]">
+                                                        <span className="text-3xl sm:text-4xl leading-none select-none">🪦</span>
+                                                    </div>
+                                                ) : (
+                                                    <img
+                                                        src={(p.role && phase === 'GAME_OVER') ? p.role.img : CARD_BACK_IMG}
+                                                        alt={p.name}
+                                                        className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border-2 ${
+                                                            isSelected ? 'border-yellow-300' :
+                                                            p.isSelf ? 'border-amber-400' : 'border-slate-500'
+                                                        }`}
+                                                    />
+                                                )}
+                                                {displayVoteCount > 0 && p.isAlive && (
+                                                    <span className="absolute -top-1 -right-2 bg-red-600 text-white rounded-full px-1 py-0.2 text-[9px] font-black border border-yellow-300 shadow">
+                                                        {displayVoteCount}
+                                                    </span>
+                                                )}
+                                                {phase === 'NIGHT' && displayWolfVoteCount > 0 && p.isAlive && (
+                                                    <span className="absolute -top-1 -right-2 bg-red-700 text-white rounded-full px-1 py-0.2 text-[9px] font-black border border-orange-300 shadow">
+                                                        🐺{displayWolfVoteCount}
+                                                    </span>
+                                                )}
+                                                {displayHasVoted && p.isAlive && (
+                                                    <span className="absolute -bottom-0.5 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-600 border border-white text-white text-[8px] font-black flex items-center justify-center">
+                                                        ✓
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {/* DÒNG DƯỚI: VAI / BADGE / MỤC TIÊU */}
+                                            <div className="w-full min-h-[13px] flex items-center justify-center gap-0.5 flex-wrap">
+                                                {phase === 'GAME_OVER' && p.role ? (
+                                                    <span className="text-[9px] text-amber-300 font-bold truncate max-w-full">{p.role.name}</span>
+                                                ) : p.knownTeamBadge ? (
+                                                    <span className="text-[9px] text-red-300 font-black truncate max-w-full">{p.knownTeamBadge}</span>
+                                                ) : phase === 'DAY' && dayStage === 'VOTE' && displayVotedSeat ? (
+                                                    <span className={`px-1 rounded text-[8px] font-black ${
+                                                        displayVotedSeat === 'ABSTAIN' ? 'bg-gray-700 text-gray-200' : 'bg-cyan-500 text-black'
+                                                    }`}>
+                                                        {displayVotedSeat === 'ABSTAIN' ? '🏳️' : `➔#${displayVotedSeat}`}
+                                                    </span>
+                                                ) : phase === 'NIGHT' && displayWolfVotedSeat ? (
+                                                    <span className="px-1 rounded text-[8px] font-black bg-red-600 text-white">
+                                                        🐺➔#{displayWolfVotedSeat}
+                                                    </span>
+                                                ) : isPoisonTarget ? (
+                                                    <span className="px-1 rounded text-[8px] font-black bg-purple-600 text-white">☠️Độc</span>
+                                                ) : isFireTarget ? (
+                                                    <span className="px-1 rounded text-[8px] font-black bg-orange-500 text-black">🔥Thiêu</span>
+                                                ) : null}
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* THANH HÀNH ĐỘNG MẢNH (CHỈ HIỆN KHI CẦN BẤM VOTE PHIẾU TRẮNG HOẶC KỸ NĂNG ĐÊM) */}
+                    {inActiveMatch && phase === 'DAY' && dayStage === 'VOTE' && roomState.canIVote && (() => {
+                        const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
+                        return (
+                            <div className="mx-2 my-1 px-2.5 py-1.5 rounded-xl bg-rose-950/85 border border-rose-500/60 flex items-center justify-between gap-2 shrink-0">
+                                <span className="text-[11px] font-bold text-amber-200 truncate">
+                                    🗳️ Chạm ô trên để Vote{effDayTarget !== undefined ? ` • Chọn: ${effDayTarget === null ? 'Trắng' : (publicPlayers.find(x => x.id === effDayTarget)?.name || '')}` : ''}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => triggerDayVote(null)}
+                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black border shrink-0 ${
+                                        effDayTarget === null ? 'bg-emerald-600 border-emerald-300 text-white' : 'bg-slate-900 border-rose-400/70 text-rose-200'
+                                    }`}
+                                >
+                                    {effDayTarget === null ? '✓ Trắng' : '🏳️ Trắng'}
+                                </button>
+                            </div>
+                        );
+                    })()}
+
+                    {inActiveMatch && phase === 'NIGHT' && activeTurn && (
+                        <div className="mx-2 my-1 max-h-[22dvh] overflow-y-auto shrink-0">
                     {/* BAN ĐÊM (CHẠY CÙNG LÚC + 1 CHẠM CHỌN LUÔN) */}
                     {phase === 'NIGHT' && (
                         <div className="space-y-3 mb-4">
@@ -2983,352 +3324,112 @@
                         </div>
                     )}
 
-                    {/* BAN NGÀY */}
-                    {phase === 'DAY' && (
-                        <div className="space-y-3 mb-4">
-                            <div className="p-3.5 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-white/15 shadow-xl space-y-2.5">
-                                <div className="flex items-center justify-between">
-                                    <div>
-                                        <div className="text-xs font-black uppercase tracking-wider text-yellow-300">
-                                            ☀️ Ngày thứ {roomState.nightCount} • {dayStage === 'VOTE' ? '🗳️ BỎ PHIẾU TREO CỔ' : '🗣️ THẢO LUẬN'}
-                                        </div>
-                                        {roomState.morningReport && (
-                                            <div className="text-xs text-gray-200 mt-0.5">
-                                                {roomState.morningReport.deadNames?.length > 0
-                                                    ? `💀 Đêm qua chết: ${roomState.morningReport.deadNames.join(', ')}`
-                                                    : '🌅 Đêm qua bình yên, không ai chết.'}
-                                                {roomState.morningReport.bearGrowl ? ' • 🐻 Thần Gấu GẦM!' : ''}
-                                            </div>
-                                        )}
-                                    </div>
-                                    <div className={`px-3 py-1.5 rounded-xl font-mono text-lg font-black border ${
-                                        dayStage === 'VOTE'
-                                            ? 'bg-red-950/80 border-red-500 text-red-200'
-                                            : 'bg-blue-950/80 border-blue-400 text-blue-100'
-                                    }`}>
-                                        {formatTimer(dayStage === 'VOTE' ? localVoteLeft : localDiscussLeft)}
-                                    </div>
+
+                        </div>
+                    )}
+
+                    {/* NỬA DƯỚI: KHUNG CHAT CỐ ĐỊNH KIỂU WOLVESVILLE */}
+                    {inActiveMatch && (
+                        <div className="flex-1 min-h-0 flex flex-col bg-slate-950/95 border-t border-white/15">
+                            {allowedChannels.length > 1 && (
+                                <div className="flex items-center gap-1 px-2 py-1 bg-slate-900/90 border-b border-white/10 overflow-x-auto shrink-0">
+                                    {allowedChannels.map(ch => {
+                                        const meta = CHAT_CHANNEL_META[ch] || { label: ch, activeCls: 'bg-blue-700 text-white border-blue-400' };
+                                        return (
+                                            <button
+                                                key={ch}
+                                                type="button"
+                                                onClick={() => setActiveChatChannel(ch)}
+                                                className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black whitespace-nowrap border transition ${
+                                                    curCh === ch ? meta.activeCls : 'bg-slate-950 text-gray-400 border-slate-700'
+                                                }`}
+                                            >
+                                                {meta.label}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
+                            )}
 
-                                {dayStage === 'DISCUSS' && myPlayer && !myPlayer.isAlive && (
-                                    <div className="px-3 py-2 rounded-xl bg-purple-950/80 border border-purple-500/70 text-purple-200 text-xs font-bold text-center">
-                                        💀 Bạn đã chết — đang mở sẵn 👻 Phòng Ma bên dưới để chat với người chết!
+                            <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1.5 space-y-1">
+                                {chMsgs.length === 0 ? (
+                                    <div className="text-center text-gray-500 text-[11px] py-4">
+                                        {curCh === 'wolves' ? '🐺 Kênh Sói — chỉ phe Sói thấy trong đêm.' :
+                                         curCh === 'dead' ? '👻 Phòng Ma — nơi người đã chết trò chuyện.' :
+                                         'Chưa có tin nhắn nào...'}
                                     </div>
-                                )}
-
-                                {dayStage === 'VOTE' && (
-                                    <div className="space-y-2 pt-1 border-t border-white/10">
-                                        {roomState.canIVote ? (
-                                            <>
-                                                {(() => {
-                                                    const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
-                                                    return (
-                                                        <>
-                                                            <div className="text-xs text-amber-200 font-bold">
-                                                                👇 Chạm trực tiếp vào ô người bạn muốn treo cổ bên dưới:
-                                                                {effDayTarget !== undefined && (
-                                                                    <span className="ml-1.5 text-emerald-300">
-                                                                        (Đang chọn: {effDayTarget === null ? 'Phiếu trắng' : (publicPlayers.find(p => p.id === effDayTarget)?.name || '')})
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => triggerDayVote(null)}
-                                                                className={`w-full py-2.5 rounded-xl text-xs font-black border transition ${
-                                                                    effDayTarget === null
-                                                                        ? 'bg-emerald-700 border-emerald-400 text-white'
-                                                                        : 'bg-rose-950/80 hover:bg-rose-900 border-rose-500/70 text-rose-100'
-                                                                }`}
-                                                            >
-                                                                {effDayTarget === null ? '✓ Đã chọn Phiếu trắng' : '🏳️ Bỏ Phiếu Trắng'}
-                                                            </button>
-                                                        </>
-                                                    );
-                                                })()}
-                                            </>
-                                        ) : (
-                                            <div className="text-xs text-gray-400 italic">
-                                                {!myPlayer?.isAlive ? '💀 Bạn đã chết — đang xem làng bỏ phiếu.' : '🚫 Bạn không có quyền bỏ phiếu lượt này.'}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
+                                ) : chMsgs.map((m, i) => {
+                                    const senderP = publicPlayers.find(x => x.name === m.senderName);
+                                    const seatPrefix = senderP ? `${senderP.seatNumber} ` : '';
+                                    return (
+                                        <div key={m.id || i} className={`text-xs leading-snug break-words ${
+                                            m.isHost ? 'text-amber-300 font-bold bg-amber-950/40 px-2 py-0.5 rounded-lg' :
+                                            curCh === 'wolves' ? 'text-red-100' :
+                                            curCh === 'dead' ? 'text-purple-100' : 'text-gray-100'
+                                        }`}>
+                                            <span className={`font-black mr-1 ${
+                                                m.isHost ? 'text-amber-400' :
+                                                m.senderName === myName ? 'text-cyan-300' :
+                                                curCh === 'wolves' ? 'text-red-400' :
+                                                curCh === 'dead' ? 'text-purple-300' : 'text-white'
+                                            }`}>
+                                                {m.isHost ? '👑 Quản Trò:' : `${seatPrefix}${m.senderName}:`}
+                                            </span>
+                                            <span>{m.text}</span>
+                                        </div>
+                                    );
+                                })}
+                                <div ref={inlineChatEndRef} />
                             </div>
-                        </div>
-                    )}
 
-                    {/* KẾT THÚC VÁN */}
-                    {phase === 'GAME_OVER' && roomState?.winResult && (
-                        <div className={`p-6 rounded-3xl border-2 text-center mb-4 shadow-2xl space-y-2 ${
-                            roomState.winResult.code === 'WOLF_WIN' ? 'bg-gradient-to-b from-red-950 via-slate-950 to-black border-red-500 shadow-[0_0_40px_rgba(239,68,68,0.45)]' :
-                            roomState.winResult.code === 'VILLAGE_WIN' ? 'bg-gradient-to-b from-emerald-950 via-slate-950 to-black border-emerald-400 shadow-[0_0_40px_rgba(16,185,129,0.45)]' :
-                            roomState.winResult.code === 'LOVERS_WIN' ? 'bg-gradient-to-b from-pink-950 via-slate-950 to-black border-pink-400 shadow-[0_0_40px_rgba(236,72,153,0.45)]' :
-                            'bg-gradient-to-b from-amber-950 via-slate-950 to-black border-amber-400 shadow-[0_0_40px_rgba(251,191,36,0.4)]'
-                        }`}>
-                            <div className="text-xs font-black uppercase tracking-[0.25em] text-amber-300">🏆 KẾT THÚC VÁN CHƠI</div>
-                            <div className="text-5xl">{roomState.winResult.emoji}</div>
-                            <h2 className="text-2xl font-black text-white uppercase tracking-wide">{roomState.winResult.winner}</h2>
-                            <p className="text-sm text-gray-200 font-medium">{roomState.winResult.reason}</p>
-                            <p className="text-xs text-gray-400 pt-1">Toàn bộ lá bài đã lật mở bên dưới • Chờ Chủ phòng bắt đầu ván mới</p>
-                        </div>
-                    )}
-
-                    {/* KHUNG CHAT TO NGAY TRÊN LƯỚI Ô NGƯỜI CHƠI (TỰ MỞ KHI THẢO LUẬN, TỰ ĐÓNG KHI VOTE) */}
-                    {publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS' && (() => {
-                        const curCh = allowedChannels.includes(activeChatChannel) ? activeChatChannel : (allowedChannels[0] || 'all');
-                        const chMsgs = (roomState?.chatMessages || []).filter(m => m.channel === curCh);
-                        const canSendCur = !!(roomState?.sendPermissions && roomState.sendPermissions[curCh]);
-                        return (
-                            <div className="mb-3 rounded-2xl bg-slate-950/90 border border-blue-500/50 shadow-xl overflow-hidden">
+                            {/* THANH NHẬP CHAT + ICON MẶT NẠ 🎭 GÓC DƯỚI BÊN TRÁI (Y NHƯ MẪU WOLVESVILLE) */}
+                            <form
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const txt = inlineChatDraft.trim();
+                                    if (!txt || !canSendCur) return;
+                                    onSendChat(curCh, txt);
+                                    setInlineChatDraft('');
+                                }}
+                                className="px-2 py-1.5 bg-slate-900 border-t border-white/10 flex items-center gap-1.5 shrink-0"
+                            >
                                 <button
                                     type="button"
-                                    onClick={() => setInlineChatOpen(v => !v)}
-                                    className="w-full px-3.5 py-2.5 flex items-center justify-between bg-gradient-to-r from-blue-950/90 via-slate-900 to-slate-900 hover:from-blue-900/90 transition"
+                                    onClick={() => { setMaskTab('role'); setMaskModalOpen(true); }}
+                                    title="Xem lá bài, chức năng & danh sách các lá trong ván"
+                                    className="relative w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-lg flex items-center justify-center shrink-0 active:scale-95 transition"
                                 >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <span className="text-base">💬</span>
-                                        <span className="text-xs sm:text-sm font-black text-white uppercase tracking-wide">
-                                            {inlineChatOpen ? 'Khung Chat Phòng' : 'Mở Khung Chat'}
-                                        </span>
-                                        <span className="px-2 py-0.5 rounded-full bg-blue-900/80 border border-blue-400/50 text-[10px] font-black text-blue-200">
-                                            {CHAT_CHANNEL_META[curCh]?.label || '💬 Chung'}
-                                        </span>
-                                        {!inlineChatOpen && unreadChatCount > 0 && (
-                                            <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black animate-pulse">
-                                                +{unreadChatCount} mới
-                                            </span>
-                                        )}
-                                    </div>
-                                    <span className="text-[11px] font-black text-blue-300 shrink-0">
-                                        {inlineChatOpen ? 'Thu gọn ▲' : 'Mở rộng ▼'}
-                                    </span>
+                                    🎭
+                                    {roomState?.myPrivateHint && (
+                                        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-900 animate-pulse" />
+                                    )}
                                 </button>
-
-                                {inlineChatOpen && (
-                                    <div className="border-t border-white/10">
-                                        {allowedChannels.length > 1 && (
-                                            <div className="flex gap-1.5 px-2.5 py-2 overflow-x-auto bg-gray-950/80 border-b border-gray-800">
-                                                {allowedChannels.map(ch => {
-                                                    const meta = CHAT_CHANNEL_META[ch] || { label: ch, activeCls: 'bg-blue-700 text-white border-blue-400' };
-                                                    return (
-                                                        <button
-                                                            key={ch}
-                                                            type="button"
-                                                            onClick={() => setActiveChatChannel(ch)}
-                                                            className={`px-2.5 py-1 rounded-xl text-[11px] font-black whitespace-nowrap border transition ${
-                                                                curCh === ch ? meta.activeCls : 'bg-gray-900 text-gray-400 border-gray-700'
-                                                            }`}
-                                                        >
-                                                            {meta.label}
-                                                        </button>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                        <div className="max-h-44 overflow-y-auto p-2.5 space-y-1.5 bg-slate-950/60">
-                                            {chMsgs.length === 0 ? (
-                                                <div className="text-center text-gray-500 text-xs py-4">
-                                                    Chưa có tin nhắn nào trong {CHAT_CHANNEL_META[curCh]?.label || 'kênh này'}.
-                                                </div>
-                                            ) : chMsgs.map((m, i) => {
-                                                const isMe = m.senderName === myName && !m.isHost;
-                                                return (
-                                                    <div key={m.id || i} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                                                        <div className="text-[10px] text-gray-400 px-1 mb-0.5">
-                                                            <span className={m.isHost ? 'text-amber-400 font-black' : 'font-bold text-gray-300'}>{m.senderName}</span>
-                                                            <span className="ml-1.5 opacity-60">{m.time}</span>
-                                                        </div>
-                                                        <div className={`max-w-[85%] px-3 py-1.5 rounded-2xl text-xs leading-snug break-words ${
-                                                            m.isHost
-                                                                ? 'bg-amber-900/50 border border-amber-500/60 text-amber-100'
-                                                                : isMe
-                                                                    ? 'bg-blue-600 text-white rounded-br-sm'
-                                                                    : 'bg-gray-800 text-gray-100 rounded-bl-sm'
-                                                        }`}>
-                                                            {m.text}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                            <div ref={inlineChatEndRef} />
-                                        </div>
-                                        <form
-                                            onSubmit={(e) => {
-                                                e.preventDefault();
-                                                const txt = inlineChatDraft.trim();
-                                                if (!txt || !canSendCur) return;
-                                                onSendChat(curCh, txt);
-                                                setInlineChatDraft('');
-                                            }}
-                                            className="p-2 bg-gray-900/90 border-t border-gray-800 flex gap-2"
-                                        >
-                                            <input
-                                                type="text"
-                                                value={inlineChatDraft}
-                                                onChange={(e) => setInlineChatDraft(e.target.value)}
-                                                disabled={!canSendCur}
-                                                placeholder={canSendCur ? `Nhắn vào ${CHAT_CHANNEL_META[curCh]?.label || 'phòng'}...` : (myPlayer && !myPlayer.isAlive && curCh !== 'dead' ? '💀 Bạn đã chết — hãy chuyển sang tab 👻 Phòng Ma để chat!' : 'Kênh chat đang tạm khóa ở pha này')}
-                                                className="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 disabled:opacity-50"
-                                            />
-                                            <button
-                                                type="submit"
-                                                disabled={!canSendCur || !inlineChatDraft.trim()}
-                                                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-gray-700 text-white text-xs font-black shrink-0"
-                                            >
-                                                Gửi
-                                            </button>
-                                        </form>
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })()}
-
-                    {/* BÀN CHƠI Ô VUÔNG (GRID) */}
-                    {publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS' && (
-                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
-                            {publicPlayers.map(p => {
-                                const selectableNight = phase === 'NIGHT' && isNightTargetSelectable(p);
-                                const selectableVote = isDayVoteSelectable(p);
-                                const effDayTarget = optimisticDayVote.active ? optimisticDayVote.targetId : roomState.myVoteTargetId;
-                                const serverDayTarget = roomState.myVoteTargetId;
-                                let displayVoteCount = p.voteCount || 0;
-                                if (phase === 'DAY' && dayStage === 'VOTE' && optimisticDayVote.active) {
-                                    if (serverDayTarget === p.id && effDayTarget !== p.id) displayVoteCount = Math.max(0, displayVoteCount - 1);
-                                    if (effDayTarget === p.id && serverDayTarget !== p.id) displayVoteCount += 1;
-                                }
-                                let displayHasVoted = !!p.hasVoted;
-                                let displayVotedSeat = p.votedSeat;
-                                if (phase === 'DAY' && dayStage === 'VOTE' && p.isSelf && optimisticDayVote.active) {
-                                    displayHasVoted = true;
-                                    displayVotedSeat = effDayTarget === null
-                                        ? 'ABSTAIN'
-                                        : (publicPlayers.find(x => x.id === effDayTarget)?.seatNumber || null);
-                                }
-                                const serverWolfTarget = activeTurn?.actionType === 'wolf_pack' ? (activeTurn?.mySubmission?.targetId ?? null) : null;
-                                const effWolfTarget = optimisticWolfVote.active ? optimisticWolfVote.targetId : serverWolfTarget;
-                                let displayWolfVoteCount = p.wolfVoteCount || 0;
-                                if (phase === 'NIGHT' && optimisticWolfVote.active) {
-                                    if (serverWolfTarget === p.id && effWolfTarget !== p.id) displayWolfVoteCount = Math.max(0, displayWolfVoteCount - 1);
-                                    if (effWolfTarget === p.id && serverWolfTarget !== p.id) displayWolfVoteCount += 1;
-                                }
-                                let displayWolfVotedSeat = p.wolfVotedSeat;
-                                if (phase === 'NIGHT' && p.isSelf && optimisticWolfVote.active) {
-                                    displayWolfVotedSeat = publicPlayers.find(x => x.id === effWolfTarget)?.seatNumber || null;
-                                }
-                                const effWitchPoisonId = activeTurn?.actionType === 'witch_potion'
-                                    ? (optWitchPoisonId !== undefined ? optWitchPoisonId : (activeTurn?.extraData?.witchPoisonId ?? null))
-                                    : null;
-                                const isPoisonTarget = phase === 'NIGHT' && effWitchPoisonId === p.id;
-                                const isFireTarget = phase === 'NIGHT' && activeTurn?.actionType === 'wolf_pack' && (
-                                    (optWolfSpecial?.mode === 'fire' && optWolfSpecial.targetId === p.id) ||
-                                    (!optWolfSpecial && activeTurn?.wolfAbilities?.fireTargetId === p.id)
-                                );
-                                const isServerNightPick = phase === 'NIGHT' && (
-                                    activeTurn?.mySubmission?.targetId === p.id ||
-                                    (Array.isArray(activeTurn?.mySubmission?.targetIds) && activeTurn.mySubmission.targetIds.includes(p.id))
-                                );
-                                const isSelected = (phase === 'NIGHT' && (selectedTargets.includes(p.id) || isPoisonTarget || isFireTarget || isServerNightPick || (activeTurn?.actionType === 'wolf_pack' && effWolfTarget === p.id))) ||
-                                                   (phase === 'DAY' && dayStage === 'VOTE' && effDayTarget === p.id);
-                                const clickable = selectableNight || selectableVote;
-
-                                return (
-                                    <button
-                                        key={p.id}
-                                        type="button"
-                                        disabled={!clickable}
-                                        onClick={() => handleTileClick(p)}
-                                        className={`flex flex-col items-center justify-center p-2.5 rounded-2xl border text-center relative transition aspect-square ${
-                                            !p.isAlive
-                                                ? 'bg-black/85 border-red-900/80 shadow-inner'
-                                                : isSelected
-                                                    ? 'bg-red-900/80 border-yellow-400 ring-2 ring-yellow-400 scale-[1.03] shadow-lg'
-                                                    : clickable
-                                                        ? 'bg-slate-900/90 hover:bg-slate-800 border-cyan-500/60 cursor-pointer active:scale-95'
-                                                        : p.isSelf
-                                                            ? 'bg-slate-900/90 border-amber-500/70'
-                                                            : 'bg-slate-950/85 border-white/15'
-                                        }`}
-                                    >
-                                        <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{p.seatNumber}</span>
-                                        <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${p.online ? 'bg-emerald-400' : 'bg-gray-600'}`} />
-
-                                        <div className="relative">
-                                            {!p.isAlive ? (
-                                                <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 rounded-2xl bg-gradient-to-b from-slate-800/90 to-black border-2 border-red-700/80 flex items-center justify-center shadow-[0_0_16px_rgba(220,38,38,0.35)]">
-                                                    <span className="text-4xl sm:text-5xl leading-none select-none">🪦</span>
-                                                </div>
-                                            ) : (
-                                                <img
-                                                    src={(p.role && (phase === 'GAME_OVER' || (p.isSelf && cardRevealed))) ? p.role.img : CARD_BACK_IMG}
-                                                    alt={p.name}
-                                                    className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 aspect-square rounded-full object-cover border-2 ${
-                                                        isSelected ? 'border-yellow-300' :
-                                                        p.isSelf ? 'border-amber-400' : 'border-gray-500'
-                                                    }`}
-                                                />
-                                            )}
-                                            {displayVoteCount > 0 && p.isAlive && (
-                                                <span className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow">
-                                                    🗳️ {displayVoteCount}
-                                                </span>
-                                            )}
-                                            {phase === 'NIGHT' && displayWolfVoteCount > 0 && p.isAlive && (
-                                                <span className="absolute -top-1.5 -left-2 bg-red-700 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-orange-300 shadow">
-                                                    🐺 {displayWolfVoteCount}
-                                                </span>
-                                            )}
-                                            {displayHasVoted && p.isAlive && (
-                                                <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-600 border border-white text-white text-[9px] font-black flex items-center justify-center">
-                                                    ✓
-                                                </span>
-                                            )}
-                                        </div>
-
-                                        <div className={`mt-1.5 text-xs font-black truncate max-w-full ${!p.isAlive ? 'line-through text-gray-500' : 'text-white'}`}>
-                                            {p.name}
-                                        </div>
-
-                                        {phase === 'GAME_OVER' && p.role ? (
-                                            <div className="text-[10px] text-amber-300 font-bold truncate max-w-full">{p.role.name}</div>
-                                        ) : p.knownTeamBadge ? (
-                                            <div className="text-[10px] text-red-300 font-black truncate max-w-full">{p.knownTeamBadge}</div>
-                                        ) : p.isSelf ? (
-                                            <div className="text-[10px] text-amber-300 font-bold">(Bạn)</div>
-                                        ) : null}
-
-                                        {phase === 'DAY' && dayStage === 'VOTE' && displayVotedSeat && (
-                                            <div className={`mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black ${
-                                                displayVotedSeat === 'ABSTAIN' ? 'bg-gray-700 text-gray-200' : 'bg-cyan-500/90 text-black'
-                                            }`}>
-                                                {displayVotedSeat === 'ABSTAIN' ? '🏳️ Trắng' : `➔ #${displayVotedSeat}`}
-                                            </div>
-                                        )}
-                                        {phase === 'NIGHT' && displayWolfVotedSeat && (
-                                            <div className="mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-red-600 text-white">
-                                                🐺 ➔ #{displayWolfVotedSeat}
-                                            </div>
-                                        )}
-                                        {isPoisonTarget && (
-                                            <div className="mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-purple-600 text-white">
-                                                ☠️ Độc
-                                            </div>
-                                        )}
-                                        {isFireTarget && (
-                                            <div className="mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-orange-500 text-black">
-                                                🔥 Thiêu
-                                            </div>
-                                        )}
-                                        <div className="flex gap-0.5 text-[10px] mt-0.5">
-                                            {p.isMayor && <span title="Trưởng Làng">👑</span>}
-                                            {p.isRaven && <span title="Quạ +2 phiếu">🐦</span>}
-                                            {p.isMutedDay && <span title="Cấm nói/vote">🤐</span>}
-                                            {p.sectGroup && <span className="px-1 rounded bg-white/10 text-[9px] font-bold">{p.sectGroup}</span>}
-                                        </div>
-                                    </button>
-                                );
-                            })}
+                                <input
+                                    type="text"
+                                    value={inlineChatDraft}
+                                    onChange={(e) => setInlineChatDraft(e.target.value)}
+                                    disabled={!canSendCur}
+                                    placeholder={
+                                        canSendCur
+                                            ? `Nhắn vào ${CHAT_CHANNEL_META[curCh]?.label || 'phòng'}...`
+                                            : (myPlayer && !myPlayer.isAlive && curCh !== 'dead'
+                                                ? '💀 Đã chết — chuyển sang 👻 Phòng Ma để chat'
+                                                : (phase === 'NIGHT' && curCh === 'all'
+                                                    ? '🌙 Ban đêm khóa chat tổng'
+                                                    : (phase === 'DAY' && curCh === 'wolves'
+                                                        ? '☀️ Kênh Sói chỉ mở chat ban đêm'
+                                                        : '🔒 Kênh chat đang khóa')))
+                                    }
+                                    className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-400 disabled:opacity-55"
+                                />
+                                <button
+                                    type="submit"
+                                    disabled={!canSendCur || !inlineChatDraft.trim()}
+                                    className="px-3.5 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-gray-500 text-white text-xs font-black shrink-0"
+                                >
+                                    Gửi
+                                </button>
+                            </form>
                         </div>
                     )}
 
