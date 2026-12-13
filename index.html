@@ -2238,7 +2238,7 @@
                         nightCount: roomState?.nightCount || 1,
                         report: phase === 'DAY' ? (roomState?.morningReport || null) : null
                     });
-                    const tid = setTimeout(() => setPhaseBannerPopup(null), phase === 'DAY' ? 3200 : 2500);
+                    const tid = setTimeout(() => setPhaseBannerPopup(null), phase === 'DAY' ? 4000 : 2500);
                     return () => clearTimeout(tid);
                 }
             }, [phase, roomState?.nightCount]);
@@ -2441,21 +2441,30 @@
                                     <h2 className="text-2xl font-black text-white uppercase">ĐÊM THỨ {phaseBannerPopup.nightCount}</h2>
                                     <p className="text-xs text-gray-300">Cả làng nhắm mắt — các chức năng ban đêm bắt đầu hành động!</p>
                                 </div>
-                            ) : (
-                                <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-amber-950/95 via-slate-950 to-black border-2 border-yellow-400/85 text-center space-y-2 shadow-[0_0_45px_rgba(250,204,21,0.4)]">
-                                    <div className="text-5xl">☀️</div>
-                                    <div className="text-xs font-black uppercase tracking-[0.2em] text-yellow-300">Trời đã sáng</div>
-                                    <h2 className="text-2xl font-black text-white uppercase">NGÀY THỨ {phaseBannerPopup.nightCount}</h2>
-                                    <p className="text-sm font-bold text-white pt-1">
-                                        {phaseBannerPopup.report?.deadNames?.length > 0
-                                            ? `💀 Đêm qua chết: ${phaseBannerPopup.report.deadNames.join(', ')}`
-                                            : '🌅 Đêm qua bình yên, không ai chết!'}
-                                    </p>
-                                    {phaseBannerPopup.report?.bearGrowl && (
-                                        <p className="text-xs font-black text-amber-300">🐻 Thần Gấu GẦM — có Sói bên cạnh!</p>
-                                    )}
-                                </div>
-                            )}
+                            ) : (() => {
+                                const liveRep = roomState?.morningReport || phaseBannerPopup.report;
+                                const deadList = liveRep?.deadNames || [];
+                                return (
+                                    <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-amber-950/95 via-slate-950 to-black border-2 border-yellow-400/85 text-center space-y-2.5 shadow-[0_0_45px_rgba(250,204,21,0.4)]">
+                                        <div className="text-5xl">☀️</div>
+                                        <div className="text-xs font-black uppercase tracking-[0.2em] text-yellow-300">Trời đã sáng</div>
+                                        <h2 className="text-2xl font-black text-white uppercase">NGÀY THỨ {phaseBannerPopup.nightCount}</h2>
+                                        {deadList.length > 0 ? (
+                                            <div className="p-3 rounded-2xl bg-red-950/85 border border-red-500/80 space-y-1">
+                                                <div className="text-xs font-bold text-red-200 uppercase">💀 Đêm qua đã phát hiện xác của:</div>
+                                                <div className="text-lg font-black text-red-300">{deadList.join(', ')}</div>
+                                            </div>
+                                        ) : (
+                                            <div className="p-3 rounded-2xl bg-emerald-950/80 border border-emerald-500/70 text-sm font-black text-emerald-300">
+                                                🌅 Đêm qua bình yên, không ai chết!
+                                            </div>
+                                        )}
+                                        {liveRep?.bearGrowl && (
+                                            <p className="text-xs font-black text-amber-300">🐻 Thần Gấu GẦM — có Sói bên cạnh!</p>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                         </div>
                     )}
 
@@ -3212,7 +3221,7 @@
                                         onClick={() => handleTileClick(p)}
                                         className={`flex flex-col items-center justify-center p-2.5 rounded-2xl border text-center relative transition aspect-square ${
                                             !p.isAlive
-                                                ? 'bg-gray-950/70 border-gray-800 opacity-50'
+                                                ? 'bg-black/85 border-red-900/80 shadow-inner'
                                                 : isSelected
                                                     ? 'bg-red-900/80 border-yellow-400 ring-2 ring-yellow-400 scale-[1.03] shadow-lg'
                                                     : clickable
@@ -3226,17 +3235,19 @@
                                         <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${p.online ? 'bg-emerald-400' : 'bg-gray-600'}`} />
 
                                         <div className="relative">
-                                            <img
-                                                src={(p.role && (phase === 'GAME_OVER' || (p.isSelf && cardRevealed))) ? p.role.img : CARD_BACK_IMG}
-                                                alt={p.name}
-                                                className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 aspect-square rounded-full object-cover border-2 ${
-                                                    !p.isAlive ? 'border-gray-700 grayscale' :
-                                                    isSelected ? 'border-yellow-300' :
-                                                    p.isSelf ? 'border-amber-400' : 'border-gray-500'
-                                                }`}
-                                            />
-                                            {!p.isAlive && (
-                                                <div className="absolute inset-0 flex items-center justify-center text-red-500 text-2xl font-black">✕</div>
+                                            {!p.isAlive ? (
+                                                <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 rounded-2xl bg-gradient-to-b from-slate-800/90 to-black border-2 border-red-700/80 flex items-center justify-center shadow-[0_0_16px_rgba(220,38,38,0.35)]">
+                                                    <span className="text-4xl sm:text-5xl leading-none select-none">🪦</span>
+                                                </div>
+                                            ) : (
+                                                <img
+                                                    src={(p.role && (phase === 'GAME_OVER' || (p.isSelf && cardRevealed))) ? p.role.img : CARD_BACK_IMG}
+                                                    alt={p.name}
+                                                    className={`w-12 h-12 sm:w-14 sm:h-14 shrink-0 aspect-square rounded-full object-cover border-2 ${
+                                                        isSelected ? 'border-yellow-300' :
+                                                        p.isSelf ? 'border-amber-400' : 'border-gray-500'
+                                                    }`}
+                                                />
                                             )}
                                             {displayVoteCount > 0 && p.isAlive && (
                                                 <span className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow">
@@ -3346,8 +3357,9 @@
             const [nightSubmissions, setNightSubmissions] = useState({});
             const [wolfBallots, setWolfBallots] = useState({});
             const [nightSubStage, setNightSubStage] = useState('MAIN'); // 'INIT' (Night 1A 20s) | 'MAIN' (60s)
-            const [nightSecConfig, setNightSecConfig] = useState(60);
-            const [nightLeft, setNightLeft] = useState(60);
+            const [nightSecConfig, setNightSecConfig] = useState(() => loadSavedTimers().nightSec || 60);
+            const [nightCustomInput, setNightCustomInput] = useState(() => String(loadSavedTimers().nightSec || 60));
+            const [nightLeft, setNightLeft] = useState(() => loadSavedTimers().nightSec || 60);
             const [autoPilot, setAutoPilot] = useState(true);
             const [copyFeedback, setCopyFeedback] = useState('');
 
@@ -4446,7 +4458,23 @@
                 }
             }, [appMode, phase, autoPilot, nightIntroPopup, nightLeft, nightSubStage]);
 
-            // V18: Ban Đêm luôn chạy hết đồng hồ về 00:00 mới tự chốt (KHÔNG tự rút xuống 3s để tránh lộ thông tin & cho phép đổi lựa chọn)
+            // V2.0.1: Riêng NHỊP 1A (Chọn phe / Cupid / Kẻ Trộm / Sói Lai) chọn xong hết là tự nhảy sang Đêm chính 1B sau 1.5 giây!
+            useEffect(() => {
+                if (appMode !== 'HOST' || phase !== 'NIGHT' || nightSubStage !== 'INIT' || !autoPilot || nightIntroPopup) return;
+                const activeTasks = getAllActiveSimultaneousTasks(
+                    players, gameState, nightData, nightCount, 'INIT', wolfBallots, nightSubmissions
+                );
+                if (activeTasks.length > 0 && activeTasks.every(({ task }) => !!task.mySubmission)) {
+                    const tid = setTimeout(() => {
+                        setNightSubStage('MAIN');
+                        setNightLeft(nightSecConfig);
+                        setTimerSyncNonce(n => n + 1);
+                    }, 1500);
+                    return () => clearTimeout(tid);
+                }
+            }, [appMode, phase, nightSubStage, autoPilot, nightIntroPopup, nightSubmissions, players, nightSecConfig]);
+
+            // Đêm chính (1B & Đêm 2+) luôn chạy đủ hết đồng hồ về 00:00 mới tự chốt sáng
             const eligibleVoters = useMemo(() => getEligibleVoters(players, gameState.mutedDayTargetId), [players, gameState.mutedDayTargetId]);
             const voteCounts = useMemo(() => tallyBallots(ballots, gameState.ravenTargetId, gameState.mayorId), [ballots, gameState.ravenTargetId, gameState.mayorId]);
             const voteSummary = useMemo(() => computeVoteLeader(players, voteCounts), [players, voteCounts]);
@@ -4480,8 +4508,8 @@
                 dayVoteResolvedRef.current = true;
                 setVoteRunning(false);
                 const tid = setTimeout(() => {
-                    if (voteSummary.leader && !voteSummary.isTie) {
-                        executeLynch(voteSummary.leader.id);
+                    if (voteSummary.winner && !voteSummary.isTie) {
+                        executeLynch(voteSummary.winner.id);
                     } else if (voteSummary.isTie) {
                         const sg = players.find(p => p.isAlive && p.role?.id === 'ke_the_than' && !p.skillStripped);
                         if (sg) {
@@ -6602,17 +6630,44 @@
                                         <span className="font-bold text-emerald-300">
                                             ✅ Tiến độ: {doneCount}/{activeTasks.length} vai đã chọn
                                         </span>
-                                        <div className="flex items-center gap-1">
+                                        <div className="flex flex-wrap items-center gap-1">
                                             {[30, 45, 60, 90].map(sec => (
                                                 <button
                                                     key={sec}
                                                     type="button"
-                                                    onClick={() => { setNightSecConfig(sec); if (nightSubStage === 'MAIN') setNightLeft(sec); }}
+                                                    onClick={() => {
+                                                        setNightSecConfig(sec);
+                                                        setNightCustomInput(String(sec));
+                                                        updateTimerConfig({ nightSec: sec });
+                                                        if (nightSubStage === 'MAIN') { setNightLeft(sec); setTimerSyncNonce(n => n + 1); }
+                                                    }}
                                                     className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border ${nightSecConfig === sec ? 'bg-indigo-600 border-indigo-300 text-white' : 'bg-gray-900 border-gray-700 text-gray-400'}`}
                                                 >
                                                     {sec}s
                                                 </button>
                                             ))}
+                                            <div className="flex items-center gap-1 ml-1 bg-gray-900 border border-gray-700 rounded-lg px-1.5 py-0.5">
+                                                <input
+                                                    type="number"
+                                                    min="10"
+                                                    max="600"
+                                                    value={nightCustomInput}
+                                                    onChange={(e) => setNightCustomInput(e.target.value)}
+                                                    onBlur={() => {
+                                                        const v = clampTimerSeconds(nightCustomInput, nightSecConfig);
+                                                        setNightSecConfig(v);
+                                                        setNightCustomInput(String(v));
+                                                        updateTimerConfig({ nightSec: v });
+                                                        if (nightSubStage === 'MAIN') { setNightLeft(v); setTimerSyncNonce(n => n + 1); }
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter') e.currentTarget.blur();
+                                                    }}
+                                                    className="w-11 bg-transparent text-[11px] font-mono font-bold text-amber-300 text-center focus:outline-none"
+                                                    title="Nhập số giây ban đêm tùy ý (10-600s)"
+                                                />
+                                                <span className="text-[10px] text-gray-400 font-bold">s</span>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -6669,11 +6724,16 @@
                                         const wCount = wolfStats.counts[p.id] || 0;
                                         const wTarget = wolfBallots[p.id];
                                         return (
-                                            <div key={p.id} className={`flex flex-col items-center p-2.5 rounded-2xl border relative ${!p.isAlive ? 'bg-gray-950/60 border-gray-800 opacity-50' : 'bg-slate-950/85 border-white/15'}`}>
+                                            <div key={p.id} className={`flex flex-col items-center p-2.5 rounded-2xl border relative ${!p.isAlive ? 'bg-black/85 border-red-900/80 shadow-inner' : 'bg-slate-950/85 border-white/15'}`}>
                                                 <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{i + 1}</span>
                                                 <div className="relative mt-1">
-                                                    <img src={p.role ? p.role.img : CARD_BACK_IMG} alt="" className={`w-12 h-12 rounded-full object-cover border-2 ${!p.isAlive ? 'grayscale border-gray-700' : isWolfFaction(p) ? 'border-red-500' : 'border-emerald-500'}`} />
-                                                    {!p.isAlive && <div className="absolute inset-0 flex items-center justify-center text-red-500 text-2xl font-black">✕</div>}
+                                                    {!p.isAlive ? (
+                                                        <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-slate-800/90 to-black border-2 border-red-700/80 flex items-center justify-center shadow-[0_0_16px_rgba(220,38,38,0.35)]">
+                                                            <span className="text-4xl leading-none select-none">🪦</span>
+                                                        </div>
+                                                    ) : (
+                                                        <img src={p.role ? p.role.img : CARD_BACK_IMG} alt="" className={`w-12 h-12 rounded-full object-cover border-2 ${isWolfFaction(p) ? 'border-red-500' : 'border-emerald-500'}`} />
+                                                    )}
                                                     {wCount > 0 && p.isAlive && (
                                                         <span className="absolute -top-1.5 -left-2 bg-red-700 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-orange-300">
                                                             🐺 {wCount}
@@ -7083,7 +7143,7 @@
                                                     onClick={() => canBeVoted && castBallot(p.id)}
                                                     className={`flex flex-col items-center p-2.5 rounded-2xl border backdrop-blur-sm transition-all relative ${
                                                         !p.isAlive
-                                                            ? 'bg-slate-950/55 border-gray-800 opacity-55'
+                                                            ? 'bg-black/85 border-red-900/80 shadow-inner'
                                                             : isCurrentVoter
                                                                 ? 'bg-cyan-950/90 border-cyan-300 ring-2 ring-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.65)] cursor-not-allowed'
                                                                 : isTopVoted
@@ -7100,16 +7160,20 @@
                                                     )}
 
                                                     <div className="relative mt-1">
-                                                        <img
-                                                            src={p.role ? p.role.img : CARD_BACK_IMG}
-                                                            alt={p.role ? p.role.name : ''}
-                                                            className={`w-14 h-14 shrink-0 aspect-square rounded-full border-2 object-cover ${
-                                                                !p.isAlive ? 'border-gray-700 grayscale opacity-45' :
-                                                                isCurrentVoter ? 'border-cyan-300' :
-                                                                isWolfFaction(p) ? 'border-red-500' : 'border-green-500'
-                                                            }`}
-                                                        />
-                                                        {!p.isAlive && <div className="absolute inset-0 flex items-center justify-center text-red-500 text-2xl font-black">✕</div>}
+                                                        {!p.isAlive ? (
+                                                            <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 rounded-2xl bg-gradient-to-b from-slate-800/90 to-black border-2 border-red-700/80 flex items-center justify-center shadow-[0_0_16px_rgba(220,38,38,0.35)]">
+                                                                <span className="text-4xl sm:text-5xl leading-none select-none">🪦</span>
+                                                            </div>
+                                                        ) : (
+                                                            <img
+                                                                src={p.role ? p.role.img : CARD_BACK_IMG}
+                                                                alt={p.role ? p.role.name : ''}
+                                                                className={`w-14 h-14 shrink-0 aspect-square rounded-full border-2 object-cover ${
+                                                                    isCurrentVoter ? 'border-cyan-300' :
+                                                                    isWolfFaction(p) ? 'border-red-500' : 'border-green-500'
+                                                                }`}
+                                                            />
+                                                        )}
                                                         {dayStage === 'VOTE' && p.isAlive && votes > 0 && (
                                                             <div className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow">
                                                                 🗳️ {votes}
