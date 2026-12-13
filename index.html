@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.1.3 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.1.4 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -2022,14 +2022,22 @@
             );
         };
 
-        const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting }) => {
+        const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting, createError, isCheckingRoom, onClearCreateError }) => {
             const [joinCode, setJoinCode] = useState(initialCode || '');
             const [playerName, setPlayerName] = useState(savedPlayerSession?.name || '');
             const [customRoomCode, setCustomRoomCode] = useState('');
+            const customRoomInputRef = useRef(null);
 
             useEffect(() => {
                 if (initialCode) setJoinCode(initialCode);
             }, [initialCode]);
+
+            useEffect(() => {
+                if (createError && customRoomInputRef.current) {
+                    customRoomInputRef.current.focus();
+                    try { customRoomInputRef.current.select(); } catch {}
+                }
+            }, [createError]);
 
             const handleJoinSubmit = (e) => {
                 e.preventDefault();
@@ -2112,21 +2120,30 @@
                         </div>
                         <div className="flex gap-2">
                             <input
+                                ref={customRoomInputRef}
                                 type="text"
                                 value={customRoomCode}
-                                onChange={(e) => setCustomRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16))}
+                                onChange={(e) => {
+                                    setCustomRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16));
+                                    if (createError && onClearCreateError) onClearCreateError();
+                                }}
                                 placeholder="Mã tự đặt (VD: 1234, BUBI)..."
-                                className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-black/50 border border-amber-500/40 font-mono text-xs font-black tracking-wider text-yellow-300 uppercase placeholder-amber-200/40 focus:border-amber-400 focus:outline-none"
+                                className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-black/50 border font-mono text-xs font-black tracking-wider text-yellow-300 uppercase placeholder-amber-200/40 focus:outline-none ${createError ? 'border-red-500 ring-1 ring-red-500/60' : 'border-amber-500/40 focus:border-amber-400'}`}
                             />
                             <button
                                 type="button"
                                 onClick={() => onCreateRoom(customRoomCode)}
-                                disabled={isConnecting}
-                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-red-600 hover:from-amber-500 hover:to-red-500 text-white text-xs font-black uppercase tracking-wide shrink-0 shadow-lg transition"
+                                disabled={isConnecting || isCheckingRoom}
+                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-red-600 hover:from-amber-500 hover:to-red-500 disabled:from-gray-700 disabled:to-gray-700 disabled:text-gray-300 text-white text-xs font-black uppercase tracking-wide shrink-0 shadow-lg transition"
                             >
-                                Tạo phòng ➔
+                                {isCheckingRoom ? '⏳ Đang kiểm tra...' : 'Tạo phòng ➔'}
                             </button>
                         </div>
+                        {createError && (
+                            <div className="p-2.5 rounded-xl bg-red-950/85 border border-red-600/80 text-red-200 text-xs font-semibold">
+                                ⚠️ {createError}
+                            </div>
+                        )}
                     </div>
 
                     {/* CHƠI OFFLINE 1 MÁY */}
@@ -3544,6 +3561,12 @@
             const playerRtcPcRef = useRef(null);
             const playerRtcDcRef = useRef(null);
             const [p2pConnected, setP2pConnected] = useState(false);
+            const hostPollIntervalRef = useRef(null);
+            const hostHeartbeatIntervalRef = useRef(null);
+            const hostPollFnRef = useRef(null);
+            const hostLastResumeRef = useRef(0);
+            const [createRoomError, setCreateRoomError] = useState('');
+            const [isCheckingRoom, setIsCheckingRoom] = useState(false);
 
             const postRelay = (topic, payload) => {
                 if (!topic) return Promise.resolve(false);
@@ -3568,6 +3591,15 @@
                     clearInterval(pingIntervalRef.current);
                     pingIntervalRef.current = null;
                 }
+                if (hostPollIntervalRef.current) {
+                    clearInterval(hostPollIntervalRef.current);
+                    hostPollIntervalRef.current = null;
+                }
+                if (hostHeartbeatIntervalRef.current) {
+                    clearInterval(hostHeartbeatIntervalRef.current);
+                    hostHeartbeatIntervalRef.current = null;
+                }
+                hostPollFnRef.current = null;
                 if (esRef.current) {
                     try { esRef.current.close(); } catch {}
                     esRef.current = null;
@@ -3684,32 +3716,61 @@
                     try { esRef.current.close(); } catch {}
                     esRef.current = null;
                 }
+                if (hostPollIntervalRef.current) {
+                    clearInterval(hostPollIntervalRef.current);
+                    hostPollIntervalRef.current = null;
+                }
+                if (hostHeartbeatIntervalRef.current) {
+                    clearInterval(hostHeartbeatIntervalRef.current);
+                    hostHeartbeatIntervalRef.current = null;
+                }
                 setHostConnStatus('connecting');
+
+                const handleHostEnvelope = (envelope) => {
+                    if (!envelope || envelope.event !== 'message' || !envelope.message) return;
+                    if (envelope.id) {
+                        if (seenMsgIdsRef.current.has(envelope.id)) return;
+                        seenMsgIdsRef.current.add(envelope.id);
+                        if (seenMsgIdsRef.current.size > 400) {
+                            const arr = Array.from(seenMsgIdsRef.current).slice(-200);
+                            seenMsgIdsRef.current = new Set(arr);
+                        }
+                    }
+                    try {
+                        const msg = typeof envelope.message === 'string' ? JSON.parse(envelope.message) : envelope.message;
+                        if (hostMessageHandlerRef.current) {
+                            hostMessageHandlerRef.current(msg);
+                        }
+                    } catch {}
+                };
+
+                // V2.1.4: HTTP Polling dự phòng cho Host để chống Safari/Chrome làm đơ ngầm luồng SSE khi chuyển app
+                const pollHostInbox = () => {
+                    if (!code) return;
+                    fetch(`${RELAY_BASE}/${getHostTopic(code)}/json?poll=1&since=35s`)
+                        .then(r => r.ok ? r.text() : '')
+                        .then(txt => {
+                            if (!txt) return;
+                            txt.trim().split('\n').forEach(line => {
+                                if (!line.trim()) return;
+                                try { handleHostEnvelope(JSON.parse(line)); } catch {}
+                            });
+                        })
+                        .catch(() => {});
+                };
+                hostPollFnRef.current = pollHostInbox;
+
                 const es = new EventSource(`${RELAY_BASE}/${getHostTopic(code)}/sse?since=30s`);
                 esRef.current = es;
 
                 es.addEventListener('open', () => {
                     setHostConnStatus('connected');
                     setBanner(prev => (prev && prev.type === 'warn' && prev.text.includes('kết nối')) ? null : prev);
+                    pollHostInbox();
                 });
 
                 es.onmessage = (ev) => {
-                    try {
-                        const envelope = JSON.parse(ev.data);
-                        if (!envelope || envelope.event !== 'message' || !envelope.message) return;
-                        if (envelope.id) {
-                            if (seenMsgIdsRef.current.has(envelope.id)) return;
-                            seenMsgIdsRef.current.add(envelope.id);
-                            if (seenMsgIdsRef.current.size > 400) {
-                                const arr = Array.from(seenMsgIdsRef.current).slice(-200);
-                                seenMsgIdsRef.current = new Set(arr);
-                            }
-                        }
-                        const msg = JSON.parse(envelope.message);
-                        if (hostMessageHandlerRef.current) {
-                            hostMessageHandlerRef.current(msg);
-                        }
-                    } catch {}
+                    try { handleHostEnvelope(JSON.parse(ev.data)); } catch {}
                 };
 
                 es.onerror = () => {
@@ -3718,7 +3779,33 @@
                     } else {
                         setHostConnStatus('connecting');
                     }
+                    pollHostInbox();
                 };
+
+                // Quét sớm 1 lần sau 400ms phòng SSE mở chậm
+                setTimeout(() => { pollHostInbox(); }, 400);
+
+                // Polling định kỳ: 2.5s ở phòng chờ, 5s khi đang trong ván
+                let pollTick = 0;
+                hostPollIntervalRef.current = setInterval(() => {
+                    pollTick += 1;
+                    const st = hostStateRef.current;
+                    const inLobby = st.phase === 'HOST_LOBBY' || st.phase === 'SETUP_DECK';
+                    if (inLobby || (pollTick % 2 === 0)) {
+                        pollHostInbox();
+                    }
+                }, 2500);
+
+                // Phát tín hiệu HOST_ALIVE để phát hiện trùng mã phòng
+                const sendHostHeartbeat = () => {
+                    postRelay(getHostTopic(code), {
+                        type: 'HOST_ALIVE',
+                        hostId: getOrCreateDeviceId(),
+                        ts: Date.now()
+                    });
+                };
+                sendHostHeartbeat();
+                hostHeartbeatIntervalRef.current = setInterval(sendHostHeartbeat, 25000);
 
                 if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
                 pingIntervalRef.current = setInterval(() => {
@@ -3737,12 +3824,121 @@
                 }, 10000);
             };
 
-            const createHostRoom = (customCode = '') => {
-                destroyRelay();
-                seenMsgIdsRef.current.clear();
+            // V2.1.4: Kiểm tra mã phòng tự đặt có đang bị Chủ phòng khác sử dụng không
+            const checkRoomCodeOccupied = (code) => new Promise((resolve) => {
+                const clean = String(code || '').trim().toUpperCase();
+                if (!clean) { resolve(false); return; }
+                const myHostId = getOrCreateDeviceId();
+                const probeId = `chk_${Math.random().toString(36).slice(2, 10)}`;
+                const probeTopic = getClientTopic(clean, probeId);
+                let done = false;
+                let es = null;
+                let t1 = null;
+                let t2 = null;
+                let tTimeout = null;
+
+                const finish = (occupied) => {
+                    if (done) return;
+                    done = true;
+                    if (t1) clearTimeout(t1);
+                    if (t2) clearTimeout(t2);
+                    if (tTimeout) clearTimeout(tTimeout);
+                    if (es) { try { es.close(); } catch {} es = null; }
+                    resolve(!!occupied);
+                };
+
+                const checkProbeMsg = (envelope) => {
+                    if (!envelope || envelope.event !== 'message' || !envelope.message) return;
+                    try {
+                        const m = typeof envelope.message === 'string' ? JSON.parse(envelope.message) : envelope.message;
+                        if (m && m.type === 'ROOM_OCCUPIED' && m.probeId === probeId && m.hostId !== myHostId) {
+                            finish(true);
+                        }
+                    } catch {}
+                };
+
+                try {
+                    es = new EventSource(`${RELAY_BASE}/${probeTopic}/sse?since=10s`);
+                    es.onmessage = (ev) => {
+                        try { checkProbeMsg(JSON.parse(ev.data)); } catch {}
+                    };
+                } catch {}
+
+                // 1) Gửi gói ROOM_CHECK trực tiếp lên topic phòng để Chủ phòng đang mở phản hồi ngay
+                postRelay(getHostTopic(clean), { type: 'ROOM_CHECK', probeId, hostId: myHostId });
+
+                // 2) Quét lịch sử hoạt động 45 giây gần nhất trên phòng (trường hợp Chủ phòng đang tạm ẩn tab)
+                fetch(`${RELAY_BASE}/${getHostTopic(clean)}/json?poll=1&since=45s`)
+                    .then(r => r.ok ? r.text() : '')
+                    .then(txt => {
+                        if (done || !txt) return;
+                        const nowSec = Math.floor(Date.now() / 1000);
+                        let lastOtherHostAlive = 0;
+                        let lastClosedTime = 0;
+                        let lastOtherPing = 0;
+                        txt.trim().split('\n').forEach(line => {
+                            if (!line.trim()) return;
+                            try {
+                                const env = JSON.parse(line);
+                                if (!env || env.event !== 'message' || !env.message) return;
+                                const envTime = Number(env.time || 0);
+                                const m = typeof env.message === 'string' ? JSON.parse(env.message) : env.message;
+                                if (!m || !m.type) return;
+                                if (m.type === 'HOST_CLOSED') {
+                                    if (envTime >= lastClosedTime) lastClosedTime = envTime;
+                                } else if (m.type === 'HOST_ALIVE' && m.hostId && m.hostId !== myHostId) {
+                                    if (envTime >= lastOtherHostAlive) lastOtherHostAlive = envTime;
+                                } else if (m.type === 'PING' && m.token && m.token !== myHostId) {
+                                    if (envTime >= lastOtherPing) lastOtherPing = envTime;
+                                }
+                            } catch {}
+                        });
+                        const activeHost = lastOtherHostAlive > lastClosedTime && (nowSec - lastOtherHostAlive) <= 45;
+                        const activePlayers = lastOtherPing > lastClosedTime && (nowSec - lastOtherPing) <= 20;
+                        if (activeHost || activePlayers) {
+                            finish(true);
+                        }
+                    })
+                    .catch(() => {});
+
+                // 3) Polling dự phòng cho gói ROOM_OCCUPIED
+                const pollProbe = () => {
+                    if (done) return;
+                    fetch(`${RELAY_BASE}/${probeTopic}/json?poll=1&since=15s`)
+                        .then(r => r.ok ? r.text() : '')
+                        .then(txt => {
+                            if (done || !txt) return;
+                            txt.trim().split('\n').forEach(line => {
+                                if (!line.trim()) return;
+                                try { checkProbeMsg(JSON.parse(line)); } catch {}
+                            });
+                        })
+                        .catch(() => {});
+                };
+
+                t1 = setTimeout(pollProbe, 600);
+                t2 = setTimeout(pollProbe, 1050);
+                tTimeout = setTimeout(() => finish(false), 1250);
+            });
+
+            const createHostRoom = async (customCode = '') => {
+                setCreateRoomError('');
                 const cleanCustom = typeof customCode === 'string'
                     ? customCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16)
                     : '';
+
+                if (cleanCustom) {
+                    setIsCheckingRoom(true);
+                    const occupied = await checkRoomCodeOccupied(cleanCustom);
+                    setIsCheckingRoom(false);
+                    if (occupied) {
+                        setCreateRoomError(`Mã phòng ${cleanCustom} đang có người dùng rồi! Vui lòng đổi mã khác.`);
+                        return;
+                    }
+                }
+
+                destroyRelay();
+                seenMsgIdsRef.current.clear();
                 const code = cleanCustom || generateRoomCode(5);
                 setRoomCode(code);
                 setLobbyMembers([]);
@@ -3910,7 +4106,7 @@
                     if (gotStateSync) { clearInterval(retryTimer); return; }
                     pollClientInbox();
                     joinRetryCount += 1;
-                    if (joinRetryCount <= 4) {
+                    if (joinRetryCount <= 7) {
                         sendJoinPacket();
                     } else {
                         clearInterval(retryTimer);
@@ -3943,13 +4139,13 @@
             useEffect(() => {
                 const handleResume = () => {
                     if (document.visibilityState === 'hidden') return;
+                    const now = Date.now();
+                    if (now - hostLastResumeRef.current < 1500) return;
+                    hostLastResumeRef.current = now;
                     if (appMode === 'HOST' && roomCode) {
-                        const es = esRef.current;
-                        if (!es || es.readyState !== EventSource.OPEN) {
-                            connectHostRelay(roomCode);
-                        } else {
-                            broadcastToClients({ forceHost: true, roomCode });
-                        }
+                        // Ép làm mới SSE + kéo ngay gói tin bị lỡ (không tin vào readyState OPEN giả của iOS Safari)
+                        connectHostRelay(roomCode);
+                        broadcastToClients({ forceHost: true, roomCode });
                     } else if (appMode === 'PLAYER' && myPlayerInfo) {
                         const es = esRef.current;
                         if (!es || es.readyState !== EventSource.OPEN) {
@@ -3961,9 +4157,13 @@
                 };
                 document.addEventListener('visibilitychange', handleResume);
                 window.addEventListener('online', handleResume);
+                window.addEventListener('focus', handleResume);
+                window.addEventListener('pageshow', handleResume);
                 return () => {
                     document.removeEventListener('visibilitychange', handleResume);
                     window.removeEventListener('online', handleResume);
+                    window.removeEventListener('focus', handleResume);
+                    window.removeEventListener('pageshow', handleResume);
                 };
             }, [appMode, roomCode, myPlayerInfo]);
 
@@ -3973,7 +4173,9 @@
             };
 
             const handleLeaveRoom = () => {
-                if (appMode === 'PLAYER' && myPlayerInfo) {
+                if (appMode === 'HOST' && roomCode) {
+                    postRelay(getHostTopic(roomCode), { type: 'HOST_CLOSED', hostId: getOrCreateDeviceId(), ts: Date.now() });
+                } else if (appMode === 'PLAYER' && myPlayerInfo) {
                     postRelay(getHostTopic(myPlayerInfo.roomCode), { type: 'LEAVE', token: myPlayerInfo.token });
                 }
                 destroyRelay();
@@ -4119,6 +4321,18 @@
             hostMessageHandlerRef.current = (msg) => {
                 if (!msg || !msg.type) return;
                 const st = hostStateRef.current;
+                if (msg.type === 'HOST_ALIVE' || msg.type === 'HOST_CLOSED') return;
+                if (msg.type === 'ROOM_CHECK' && msg.probeId) {
+                    const myHostId = getOrCreateDeviceId();
+                    if (msg.hostId !== myHostId && st.roomCode) {
+                        postRelay(getClientTopic(st.roomCode, msg.probeId), {
+                            type: 'ROOM_OCCUPIED',
+                            probeId: msg.probeId,
+                            hostId: myHostId
+                        });
+                    }
+                    return;
+                }
                 const senderToken = String(msg.token || '').slice(0, 48);
                 if (!senderToken) return;
 
@@ -5820,6 +6034,9 @@
                         }}
                         joinError={playerJoinError}
                         isConnecting={playerConnStatus === 'connecting'}
+                        createError={createRoomError}
+                        isCheckingRoom={isCheckingRoom}
+                        onClearCreateError={() => setCreateRoomError('')}
                     />
                 );
             }
