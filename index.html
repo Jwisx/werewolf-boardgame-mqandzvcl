@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.0 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.0.2 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -428,13 +428,27 @@
                 };
             }
 
-            if ((gameState.pendingAvengerIds && gameState.pendingAvengerIds.length > 0) ||
-                (gameState.pendingHunterIds && gameState.pendingHunterIds.length > 0)) {
+            const alive = players.filter(p => p.isAlive);
+            if (alive.length === 0) {
+                return {
+                    code: 'DRAW',
+                    winner: 'HÒA — LÀNG DIỆT VONG',
+                    emoji: '💀',
+                    color: 'gray',
+                    reason: 'Không còn bất kỳ người chơi nào sống sót trên bàn!'
+                };
+            }
+
+            const hasValidPendingHunter = (gameState.pendingHunterIds || []).some(hid => alive.some(p => p.id !== hid));
+            const hasValidPendingAvenger = (gameState.pendingAvengerIds || []).some(aid => {
+                const av = players.find(p => p.id === aid);
+                return av && alive.some(p => av.faction === 'Sói' ? !isWolfFaction(p) : isWolfFaction(p));
+            });
+            if (hasValidPendingHunter || hasValidPendingAvenger) {
                 return null;
             }
 
-            const alive = players.filter(p => p.isAlive);
-            if (alive.length === 0) {
+            if (false) {
                 return {
                     code: 'DRAW',
                     winner: 'HÒA — LÀNG DIỆT VONG',
@@ -3046,11 +3060,17 @@
 
                     {/* KẾT THÚC VÁN */}
                     {phase === 'GAME_OVER' && roomState?.winResult && (
-                        <div className="p-5 rounded-2xl bg-gray-900/95 border-2 border-amber-500 text-center mb-4 shadow-2xl space-y-1.5">
+                        <div className={`p-6 rounded-3xl border-2 text-center mb-4 shadow-2xl space-y-2 ${
+                            roomState.winResult.code === 'WOLF_WIN' ? 'bg-gradient-to-b from-red-950 via-slate-950 to-black border-red-500 shadow-[0_0_40px_rgba(239,68,68,0.45)]' :
+                            roomState.winResult.code === 'VILLAGE_WIN' ? 'bg-gradient-to-b from-emerald-950 via-slate-950 to-black border-emerald-400 shadow-[0_0_40px_rgba(16,185,129,0.45)]' :
+                            roomState.winResult.code === 'LOVERS_WIN' ? 'bg-gradient-to-b from-pink-950 via-slate-950 to-black border-pink-400 shadow-[0_0_40px_rgba(236,72,153,0.45)]' :
+                            'bg-gradient-to-b from-amber-950 via-slate-950 to-black border-amber-400 shadow-[0_0_40px_rgba(251,191,36,0.4)]'
+                        }`}>
+                            <div className="text-xs font-black uppercase tracking-[0.25em] text-amber-300">🏆 KẾT THÚC VÁN CHƠI</div>
                             <div className="text-5xl">{roomState.winResult.emoji}</div>
-                            <h2 className="text-2xl font-black text-white uppercase">{roomState.winResult.winner}</h2>
-                            <p className="text-sm text-gray-200">{roomState.winResult.reason}</p>
-                            <p className="text-xs text-gray-400 pt-1">Chờ Chủ phòng bắt đầu ván mới trong cùng phòng này...</p>
+                            <h2 className="text-2xl font-black text-white uppercase tracking-wide">{roomState.winResult.winner}</h2>
+                            <p className="text-sm text-gray-200 font-medium">{roomState.winResult.reason}</p>
+                            <p className="text-xs text-gray-400 pt-1">Toàn bộ lá bài đã lật mở bên dưới • Chờ Chủ phòng bắt đầu ván mới</p>
                         </div>
                     )}
 
@@ -4525,7 +4545,7 @@
                     }
                 }, 1200);
                 return () => clearTimeout(tid);
-            }, [appMode, phase, dayStage, autoPilot, voteLeft]);
+            }, [appMode, phase, dayStage, autoPilot, voteLeft, gameState.pendingHunterIds?.length, gameState.pendingAvengerIds?.length, gameState.pendingMayorSuccessor, gameState.pendingScapegoatCurse]);
 
             // 2. Bot AI tự nhắn thảo luận ban ngày
             useEffect(() => {
@@ -5115,6 +5135,128 @@
                 setBanner(null);
                 enterNight(updatedPlayers, nightCount + 1, gameState, bluffMode);
             };
+
+            // V2.0.2: Lưới an toàn kiểm tra điều kiện thắng thua liên tục — không bao giờ bỏ sót Sói thắng / Dân thắng
+            useEffect(() => {
+                if ((phase !== 'DAY' && phase !== 'NIGHT') || players.length === 0 || winResult) return;
+                const win = evaluateWinCondition(players, gameState);
+                if (win) {
+                    setNightRunning(false);
+                    setDiscussRunning(false);
+                    setVoteRunning(false);
+                    setWinResult(win);
+                    appendLogs([`${win.emoji} ${win.winner}: ${win.reason}`]);
+                    setBanner({ type: 'win', text: `${win.emoji} ${win.winner} — ${win.reason}` });
+                    setPhase('GAME_OVER');
+                }
+            }, [phase, players, gameState, winResult]);
+
+            // V2.0.2: Auto-Pilot tự động xử lý kỹ năng kéo theo (Bot Thợ Săn / Kẻ Báo Thù / Trưởng Làng / Kẻ Thế Thân) để game không bao giờ bị kẹt thắng thua
+            useEffect(() => {
+                if (appMode !== 'HOST' || phase !== 'DAY' || !autoPilot) return;
+                const aliveNow = players.filter(p => p.isAlive);
+
+                if (gameState.pendingHunterIds && gameState.pendingHunterIds.length > 0) {
+                    const hid = gameState.pendingHunterIds[0];
+                    const hunter = players.find(p => p.id === hid);
+                    const validTargets = aliveNow.filter(p => p.id !== hid);
+                    if (!hunter || validTargets.length === 0) {
+                        const nextGS = { ...gameState, pendingHunterIds: gameState.pendingHunterIds.slice(1) };
+                        finalizeDayAction(players, nextGS, [], { autoNight: lynchDoneCount >= maxLynchToday });
+                        return;
+                    }
+                    const isBot = isBotPlayer(hunter);
+                    const delay = isBot ? 1500 : 15000;
+                    const tid = setTimeout(() => {
+                        if (isBot) {
+                            const target = pickRandom(validTargets);
+                            if (!target) return;
+                            const res = applyDeathEvents(players, [{ id: target.id, cause: 'hunter' }], {
+                                nightCount,
+                                lovers: gameState.lovers,
+                                wildModelId: gameState.wildModelId,
+                                shadowTargetId: gameState.shadowTargetId,
+                                hypnotizedId: gameState.hypnotizedId,
+                                villagePowersDisabled: gameState.villagePowersDisabled,
+                                mayorId: gameState.mayorId
+                            });
+                            const nextGS = {
+                                ...gameState,
+                                pendingAvengerIds: [...(gameState.pendingAvengerIds || []), ...res.pendingAvengerIds],
+                                pendingHunterIds: [...gameState.pendingHunterIds.slice(1), ...res.pendingHunterIds],
+                                lastDeadNames: res.deadNames.length ? res.deadNames : gameState.lastDeadNames
+                            };
+                            finalizeDayAction(res.players, nextGS, [`🔫 Thợ Săn (${hunter.name}) bắn kéo theo ${target.name}!`, ...res.logs], { warn: true, autoNight: lynchDoneCount >= maxLynchToday });
+                        } else {
+                            const nextGS = { ...gameState, pendingHunterIds: gameState.pendingHunterIds.slice(1) };
+                            finalizeDayAction(players, nextGS, [`🔫 Hết giờ chọn — Thợ Săn (${hunter.name}) bỏ qua phát bắn kéo theo.`], { warn: true, autoNight: lynchDoneCount >= maxLynchToday });
+                        }
+                    }, delay);
+                    return () => clearTimeout(tid);
+                }
+
+                if (gameState.pendingAvengerIds && gameState.pendingAvengerIds.length > 0) {
+                    const aid = gameState.pendingAvengerIds[0];
+                    const avenger = players.find(p => p.id === aid);
+                    const validTargets = avenger ? aliveNow.filter(p => avenger.faction === 'Sói' ? !isWolfFaction(p) : isWolfFaction(p)) : [];
+                    if (!avenger || validTargets.length === 0) {
+                        const nextGS = { ...gameState, pendingAvengerIds: gameState.pendingAvengerIds.slice(1) };
+                        finalizeDayAction(players, nextGS, [], { autoNight: lynchDoneCount >= maxLynchToday });
+                        return;
+                    }
+                    const isBot = isBotPlayer(avenger);
+                    const delay = isBot ? 1500 : 15000;
+                    const tid = setTimeout(() => {
+                        if (isBot) {
+                            const target = pickRandom(validTargets);
+                            if (!target) return;
+                            const res = applyDeathEvents(players, [{ id: target.id, cause: 'avenger' }], {
+                                nightCount,
+                                lovers: gameState.lovers,
+                                wildModelId: gameState.wildModelId,
+                                shadowTargetId: gameState.shadowTargetId,
+                                hypnotizedId: gameState.hypnotizedId,
+                                villagePowersDisabled: gameState.villagePowersDisabled,
+                                mayorId: gameState.mayorId
+                            });
+                            const nextGS = {
+                                ...gameState,
+                                pendingAvengerIds: [...gameState.pendingAvengerIds.slice(1), ...res.pendingAvengerIds],
+                                pendingHunterIds: [...(gameState.pendingHunterIds || []), ...res.pendingHunterIds],
+                                lastDeadNames: res.deadNames.length ? res.deadNames : gameState.lastDeadNames
+                            };
+                            finalizeDayAction(res.players, nextGS, [`⚡ Kẻ Báo Thù (${avenger.name}) kéo theo ${target.name}!`, ...res.logs], { warn: true, autoNight: lynchDoneCount >= maxLynchToday });
+                        } else {
+                            const nextGS = { ...gameState, pendingAvengerIds: gameState.pendingAvengerIds.slice(1) };
+                            finalizeDayAction(players, nextGS, [`⚡ Hết giờ chọn — Kẻ Báo Thù (${avenger.name}) bỏ qua kéo theo.`], { warn: true, autoNight: lynchDoneCount >= maxLynchToday });
+                        }
+                    }, delay);
+                    return () => clearTimeout(tid);
+                }
+
+                if (gameState.pendingMayorSuccessor) {
+                    const oldMayor = players.find(p => p.id === gameState.mayorId);
+                    const delay = (!oldMayor || isBotPlayer(oldMayor)) ? 1500 : 12000;
+                    const tid = setTimeout(() => {
+                        const successor = pickRandom(aliveNow);
+                        const nextGS = { ...gameState, pendingMayorSuccessor: false, mayorId: successor ? successor.id : null };
+                        const msg = successor ? `👑 Huy hiệu Trưởng Làng được chuyển giao cho ${successor.name}!` : '👑 Không còn ai nhận huy hiệu Trưởng Làng.';
+                        finalizeDayAction(players, nextGS, [msg], { autoNight: lynchDoneCount >= maxLynchToday });
+                    }, delay);
+                    return () => clearTimeout(tid);
+                }
+
+                if (gameState.pendingScapegoatCurse) {
+                    const delay = 1500;
+                    const tid = setTimeout(() => {
+                        const chosen = pickRandom(aliveNow);
+                        const nextGS = { ...gameState, pendingScapegoatCurse: false, scapegoatCursedId: chosen ? chosen.id : null };
+                        const msg = chosen ? `🐐 Kẻ Thế Thân chỉ định ${chosen.name} giữ quyền vote ngày mai.` : '🐐 Kẻ Thế Thân bỏ qua quyền chỉ định.';
+                        finalizeDayAction(players, nextGS, [msg], { autoNight: lynchDoneCount >= maxLynchToday });
+                    }, delay);
+                    return () => clearTimeout(tid);
+                }
+            }, [appMode, phase, autoPilot, gameState.pendingHunterIds, gameState.pendingAvengerIds, gameState.pendingMayorSuccessor, gameState.pendingScapegoatCurse, players, lynchDoneCount, maxLynchToday]);
 
             // ================== RENDER UI ĐÊM ==================
             const renderActionUI = () => {
