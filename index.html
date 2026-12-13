@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.1.2 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.1.3 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -1306,7 +1306,8 @@
 
             const publicPlayers = players.map((p, idx) => {
                 const isSelf = viewerId !== null && p.id === viewerId;
-                const revealRole = isSelf || isGameOver;
+                const isPartnerLover = !isSelf && viewerIsLover && (gameState.lovers || []).includes(p.id);
+                const revealRole = isSelf || isGameOver || isPartnerLover;
                 let knownTeamBadge = null;
                 if (!isSelf && !isGameOver && viewerPlayer) {
                     if (viewerIsWolf && isActiveWolfPackMember(p, players)) {
@@ -1314,8 +1315,9 @@
                     } else if (viewerIsWolfBro && (p.role?.id === 'soi_anh' || p.role?.id === 'soi_em')) {
                         knownTeamBadge = '🐺 Huynh Đệ';
                     }
-                    if (viewerIsLover && (gameState.lovers || []).includes(p.id)) {
-                        knownTeamBadge = knownTeamBadge ? `${knownTeamBadge} • 💘` : '💘 Cặp Đôi';
+                    if (isPartnerLover) {
+                        const partnerRoleName = p.role?.name ? ` ${p.role.name}` : ' Cặp Đôi';
+                        knownTeamBadge = knownTeamBadge ? `${knownTeamBadge} • 💘${partnerRoleName}` : `💘${partnerRoleName}`;
                     }
                     if (viewerIsThreeBro && p.role?.id === 'ba_anh_em') {
                         knownTeamBadge = '🤝 3 Anh Em';
@@ -1329,6 +1331,7 @@
                     online: (p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_')) ? onlineSet.has(p.peerToken) : true
                 };
                 if (isSelf) item.isSelf = true;
+                if (isPartnerLover) item.isPartnerLover = true;
                 if (!p.canVote) item.canVote = false;
                 if (gameState.mayorId === p.id) item.isMayor = true;
                 if (gameState.ravenTargetId === p.id) item.isRaven = true;
@@ -2158,7 +2161,7 @@
             myName,
             p2pConnected = false
         }) => {
-            const [cardRevealed, setCardRevealed] = useState(false);
+
             const [selectedTargets, setSelectedTargets] = useState([]);
             const [apothMode, setApothMode] = useState('sleep'); // 'sleep' | 'cure'
             const [wolfSkillMode, setWolfSkillMode] = useState('bite'); // 'bite' | 'fire' | 'boss' | 'white'
@@ -2174,9 +2177,10 @@
             const [optApothTarget, setOptApothTarget] = useState(null); // { mode, targetId }
             const [optWolfSpecial, setOptWolfSpecial] = useState(null); // { mode, targetId }
             const [optOneShotPick, setOptOneShotPick] = useState(null); // string label
-            // V2.1: Giao diện Online kiểu Wolvesville + Popup lá bài 5s -> Popup Đêm 1 + Modal Mặt Nạ 🎭
-            const [inlineChatOpen, setInlineChatOpen] = useState(true);
+            // V2.1.3: Giao diện Online kiểu Wolvesville + Tiên Tri lật bài 4s ngay trong ô + Cặp Đôi thấy vai nhau
             const [inlineChatDraft, setInlineChatDraft] = useState('');
+            const [seerTileReveal, setSeerTileReveal] = useState(null); // { targetId, roleId, roleName, isWolf, fading }
+            const lastSeerTsRef = useRef(0);
             const inlineChatEndRef = useRef(null);
             const [deathFlashActive, setDeathFlashActive] = useState(false);
             const [phaseBannerPopup, setPhaseBannerPopup] = useState(null); // { kind: 'NIGHT' | 'DAY', nightCount, report }
@@ -2255,7 +2259,6 @@
                 if (wasAlive === true && myPlayer.isAlive === false) {
                     setDeathFlashActive(true);
                     setActiveChatChannel('dead');
-                    setInlineChatOpen(true);
                     const tid = setTimeout(() => setDeathFlashActive(false), 4500);
                     return () => clearTimeout(tid);
                 }
@@ -2326,10 +2329,10 @@
             }, [phase, dayStage, myPlayer?.isAlive, allowedChannels.join(',')]);
 
             useEffect(() => {
-                if (inlineChatOpen && inlineChatEndRef.current) {
+                if (inlineChatEndRef.current) {
                     inlineChatEndRef.current.scrollIntoView({ behavior: 'smooth' });
                 }
-            }, [inlineChatOpen, roomState?.chatMessages?.length, activeChatChannel]);
+            }, [roomState?.chatMessages?.length, activeChatChannel]);
 
             // Xóa trạng thái lạc quan ngay khi Host xác nhận trùng khớp hoặc sang pha mới
             useEffect(() => {
@@ -2478,10 +2481,20 @@
                 }
             };
 
-            const openChannel = (ch) => {
-                setActiveChatChannel(ch);
-                setInlineChatOpen(true);
-            };
+            // V2.1.3: Khi Tiên Tri soi -> lật ảnh lá bài + tên chức năng ngay trong chính ô player đó 4 giây rồi mờ dần
+            useEffect(() => {
+                const rev = roomState?.lastSeerReveal;
+                if (!rev || !rev.ts || rev.ts === lastSeerTsRef.current) return;
+                lastSeerTsRef.current = rev.ts;
+                setSeerTileReveal({ ...rev, fading: false });
+                const fadeTid = setTimeout(() => {
+                    setSeerTileReveal(prev => (prev && prev.ts === rev.ts ? { ...prev, fading: true } : prev));
+                }, 3200);
+                const clearTid = setTimeout(() => {
+                    setSeerTileReveal(prev => (prev && prev.ts === rev.ts ? null : prev));
+                }, 4000);
+                return () => { clearTimeout(fadeTid); clearTimeout(clearTid); };
+            }, [roomState?.lastSeerReveal?.ts]);
 
             const inActiveMatch = publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS';
             const closeRoleIntroNow = () => {
@@ -2918,10 +2931,11 @@
                                                     </div>
                                                 ) : (
                                                     <img
-                                                        src={(p.role && phase === 'GAME_OVER') ? p.role.img : CARD_BACK_IMG}
+                                                        src={(p.role && (phase === 'GAME_OVER' || p.isPartnerLover)) ? p.role.img : CARD_BACK_IMG}
                                                         alt={p.name}
                                                         className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border-2 ${
                                                             isSelected ? 'border-yellow-300' :
+                                                            p.isPartnerLover ? 'border-pink-400 shadow-[0_0_10px_rgba(244,114,182,0.5)]' :
                                                             p.isSelf ? 'border-amber-400' : 'border-slate-500'
                                                         }`}
                                                     />
@@ -2965,6 +2979,31 @@
                                                     <span className="px-1 rounded text-[8px] font-black bg-orange-500 text-black">🔥Thiêu</span>
                                                 ) : null}
                                             </div>
+
+                                            {/* V2.1.3: HIỆN KẾT QUẢ TIÊN TRI SOI NGAY TRONG Ô PLAYER (4 GIÂY RỒI MỜ DẦN) */}
+                                            {seerTileReveal && seerTileReveal.targetId === p.id && (() => {
+                                                const rObj = getRoleById(seerTileReveal.roleId);
+                                                return (
+                                                    <div className={`absolute inset-0 z-20 rounded-xl p-1 flex flex-col items-center justify-center border-2 transition-opacity duration-700 pointer-events-none ${
+                                                        seerTileReveal.fading ? 'opacity-0' : 'opacity-100'
+                                                    } ${
+                                                        seerTileReveal.isWolf
+                                                            ? 'bg-red-950/95 border-red-400 shadow-[0_0_18px_rgba(239,68,68,0.75)]'
+                                                            : 'bg-emerald-950/95 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.7)]'
+                                                    }`}>
+                                                        <img
+                                                            src={rObj ? rObj.img : CARD_BACK_IMG}
+                                                            alt={seerTileReveal.roleName}
+                                                            className="w-11 h-11 sm:w-12 sm:h-12 rounded-lg object-cover border border-white/60 shadow"
+                                                        />
+                                                        <div className={`mt-1 text-[9px] font-black leading-tight truncate max-w-full ${
+                                                            seerTileReveal.isWolf ? 'text-red-200' : 'text-emerald-200'
+                                                        }`}>
+                                                            {seerTileReveal.roleName}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })()}
                                         </button>
                                     );
                                 })}
@@ -3230,17 +3269,7 @@
                         </div>
                     )}
 
-                    <ChatDrawer
-                        isOpen={chatOpen}
-                        onClose={() => setChatOpen(false)}
-                        channels={allowedChannels}
-                        sendPermissions={roomState?.sendPermissions || {}}
-                        messages={roomState?.chatMessages || []}
-                        onSend={onSendChat}
-                        activeChannel={activeChatChannel}
-                        setActiveChannel={setActiveChatChannel}
-                        myName={myName}
-                    />
+
                 </div>
             );
         };
@@ -3822,6 +3851,9 @@
                             if (!chatOpenRef.current && nextCount > prevCount) {
                                 setUnreadChatCount(c => c + (nextCount - prevCount));
                             }
+                            if (prev?.lastSeerReveal && (Date.now() - prev.lastSeerReveal.ts) < 5000) {
+                                hydrated.lastSeerReveal = prev.lastSeerReveal;
+                            }
                             return hydrated;
                         });
                     } else if (msg && msg.type === 'PRIVATE_RESULT' && msg.hint) {
@@ -3836,7 +3868,8 @@
                                 ...prev,
                                 myPrivateHint: msg.hint,
                                 myPrivateHistory: nextHist,
-                                activeNightTurn: nextTurn
+                                activeNightTurn: nextTurn,
+                                lastSeerReveal: msg.reveal || prev.lastSeerReveal || null
                             };
                         });
                     } else if (msg && msg.type === 'KICKED') {
@@ -4284,10 +4317,17 @@
                         else if (step.effect === 'see') {
                             const isHiddenSoiEm = target.role?.id === 'soi_em' && hasAliveSoiAnh(st.players);
                             const isDetectedWolf = isWolfFaction(target) && !isHiddenSoiEm;
+                            const shownRoleId = isHiddenSoiEm ? 'dan_lang' : (target.role?.id || null);
                             const shownRole = isHiddenSoiEm ? 'Dân Làng' : (target.role?.name || 'Không rõ');
                             const resTxt = `Đêm ${st.nightCount} • ${target.name}: ${shownRole} — ${isDetectedWolf ? 'LÀ PHE SÓI 🐺' : 'PHE DÂN / PHE 3 🏡'}`;
                             if (st.roomCode && !isBotToken(senderToken)) {
-                                publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, targetId: tid, hint: resTxt });
+                                publishToClient(st.roomCode, senderToken, {
+                                    type: 'PRIVATE_RESULT',
+                                    stepKey,
+                                    targetId: tid,
+                                    hint: resTxt,
+                                    reveal: { targetId: tid, roleId: shownRoleId, roleName: shownRole, isWolf: isDetectedWolf, ts: Date.now() }
+                                });
                             }
                             setScanResult(resTxt);
                             setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
