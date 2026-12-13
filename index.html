@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.2 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.2.1 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -2202,9 +2202,27 @@
             const [optOneShotPick, setOptOneShotPick] = useState(null); // string label
             // V2.1.3: Giao diện Online kiểu Wolvesville + Tiên Tri lật bài 4s ngay trong ô + Cặp Đôi thấy vai nhau
             const [inlineChatDraft, setInlineChatDraft] = useState('');
+            const chatInputRef = useRef(null);
+            const [vpBox, setVpBox] = useState(null);
             const [seerTileReveal, setSeerTileReveal] = useState(null); // { targetId, roleId, roleName, isWolf, fading }
             const lastSeerTsRef = useRef(0);
             const inlineChatEndRef = useRef(null);
+
+            // V2.2.1: Khóa khung màn hình bám sát visualViewport trên Safari iPhone để bàn phím ảo không đẩy lệch trang
+            useEffect(() => {
+                if (typeof window === 'undefined' || !window.visualViewport) return;
+                const vv = window.visualViewport;
+                const syncVp = () => {
+                    setVpBox({ height: Math.round(vv.height), top: Math.round(vv.offsetTop) });
+                };
+                syncVp();
+                vv.addEventListener('resize', syncVp);
+                vv.addEventListener('scroll', syncVp);
+                return () => {
+                    vv.removeEventListener('resize', syncVp);
+                    vv.removeEventListener('scroll', syncVp);
+                };
+            }, []);
             const [deathFlashActive, setDeathFlashActive] = useState(false);
             const [phaseBannerPopup, setPhaseBannerPopup] = useState(null); // { kind: 'NIGHT' | 'DAY', nightCount, report }
             const [roleIntroPopup, setRoleIntroPopup] = useState(false);
@@ -2537,10 +2555,13 @@
                 });
 
             return (
-                <div className={inActiveMatch
-                    ? "max-w-xl mx-auto h-[100dvh] overflow-hidden flex flex-col font-sans relative bg-slate-950"
-                    : "max-w-xl mx-auto px-3 sm:px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative pb-10"
-                }>
+                <div
+                    style={inActiveMatch && vpBox ? { height: `${vpBox.height}px`, top: `${vpBox.top}px` } : undefined}
+                    className={inActiveMatch
+                        ? "fixed inset-x-0 top-0 max-w-xl mx-auto h-[100dvh] overflow-hidden flex flex-col font-sans"
+                        : "max-w-xl mx-auto px-3 sm:px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative pb-10"
+                    }
+                >
                     <div className={`bg-theme-layer ${bgThemeClass}`} />
 
                     {/* V2.0: NHÁY VIỀN ĐỎ KỊCH TÍNH CHỈ TRÊN MÁY NGƯỜI VỪA CHẾT */}
@@ -2927,16 +2948,16 @@
                                             type="button"
                                             disabled={!clickable}
                                             onClick={() => handleTileClick(p)}
-                                            className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative transition min-h-[86px] sm:min-h-[96px] ${
+                                            className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative transition min-h-[86px] sm:min-h-[96px] backdrop-blur-sm ${
                                                 !p.isAlive
-                                                    ? 'bg-black/85 border-red-900/80 shadow-inner'
+                                                    ? 'bg-black/75 border-red-900/80 shadow-inner'
                                                     : isSelected
                                                         ? 'bg-red-900/80 border-yellow-400 ring-2 ring-yellow-400 scale-[1.02] shadow-lg'
                                                         : clickable
-                                                            ? 'bg-slate-800/90 hover:bg-slate-700/90 border-cyan-400/60 cursor-pointer active:scale-95'
+                                                            ? 'bg-slate-900/70 hover:bg-slate-800/80 border-cyan-400/70 cursor-pointer active:scale-95'
                                                             : p.isSelf
-                                                                ? 'bg-slate-900/95 border-amber-400/80'
-                                                                : 'bg-slate-900/85 border-white/15'
+                                                                ? 'bg-slate-950/75 border-amber-400/90 shadow-[0_0_12px_rgba(251,191,36,0.25)]'
+                                                                : 'bg-slate-950/60 border-white/20'
                                             }`}
                                         >
                                             {/* HÀNG TRÊN: SỐ GHẾ + TÊN (Y NHƯ MẪU WOLVESVILLE) */}
@@ -2954,7 +2975,7 @@
                                                     </div>
                                                 ) : (
                                                     <img
-                                                        src={(p.role && (phase === 'GAME_OVER' || p.isPartnerLover)) ? p.role.img : CARD_BACK_IMG}
+                                                        src={(p.role && (p.isSelf || phase === 'GAME_OVER' || p.isPartnerLover)) ? p.role.img : CARD_BACK_IMG}
                                                         alt={p.name}
                                                         className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border-2 ${
                                                             isSelected ? 'border-yellow-300' :
@@ -3000,6 +3021,8 @@
                                                     <span className="px-1 rounded text-[8px] font-black bg-purple-600 text-white">☠️Độc</span>
                                                 ) : isFireTarget ? (
                                                     <span className="px-1 rounded text-[8px] font-black bg-orange-500 text-black">🔥Thiêu</span>
+                                                ) : p.isSelf && p.role ? (
+                                                    <span className="text-[9px] text-amber-300 font-black truncate max-w-full">{p.role.name}</span>
                                                 ) : null}
                                             </div>
 
@@ -3189,9 +3212,9 @@
 
                     {/* NỬA DƯỚI: KHUNG CHAT CỐ ĐỊNH KIỂU WOLVESVILLE */}
                     {inActiveMatch && (
-                        <div className="flex-1 min-h-0 flex flex-col bg-slate-950/95 border-t border-white/15">
+                        <div className="flex-1 min-h-0 flex flex-col bg-slate-950/60 backdrop-blur-md border-t border-white/20">
                             {allowedChannels.length > 1 && (
-                                <div className="flex items-center gap-1 px-2 py-1 bg-slate-900/90 border-b border-white/10 overflow-x-auto shrink-0">
+                                <div className="flex items-center gap-1 px-2 py-1 bg-slate-950/55 border-b border-white/15 overflow-x-auto shrink-0">
                                     {allowedChannels.map(ch => {
                                         const meta = CHAT_CHANNEL_META[ch] || { label: ch, activeCls: 'bg-blue-700 text-white border-blue-400' };
                                         return (
@@ -3241,7 +3264,7 @@
                                 <div ref={inlineChatEndRef} />
                             </div>
 
-                            {/* THANH NHẬP CHAT + ICON MẶT NẠ 🎭 GÓC DƯỚI BÊN TRÁI (Y NHƯ MẪU WOLVESVILLE) */}
+                            {/* THANH NHẬP CHAT + NÚT LÁ BÀI VẼ SVG GÓC DƯỚI BÊN TRÁI */}
                             <form
                                 onSubmit={(e) => {
                                     e.preventDefault();
@@ -3249,24 +3272,32 @@
                                     if (!txt || !canSendCur) return;
                                     onSendChat(curCh, txt);
                                     setInlineChatDraft('');
+                                    if (chatInputRef.current) chatInputRef.current.blur();
+                                    setTimeout(() => { try { window.scrollTo(0, 0); } catch {} }, 60);
                                 }}
-                                className="px-2 py-1.5 bg-slate-900 border-t border-white/10 flex items-center gap-1.5 shrink-0"
+                                className="px-2 py-1.5 bg-slate-950/85 backdrop-blur-md border-t border-white/15 flex items-center gap-1.5 shrink-0"
                             >
                                 <button
                                     type="button"
                                     onClick={() => { setMaskTab('role'); setMaskModalOpen(true); }}
                                     title="Xem lá bài, chức năng & danh sách các lá trong ván"
-                                    className="relative w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-lg flex items-center justify-center shrink-0 active:scale-95 transition"
+                                    className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-slate-800 to-slate-950 hover:from-slate-700 hover:to-slate-900 border border-amber-400/70 flex items-center justify-center shrink-0 active:scale-95 transition shadow-[0_0_10px_rgba(251,191,36,0.2)]"
                                 >
-                                    🎭
+                                    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+                                        <rect x="3.5" y="4.5" width="11" height="15" rx="2" transform="rotate(-11 9 12)" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.4" opacity="0.75" />
+                                        <rect x="9" y="3.5" width="11.5" height="16" rx="2.2" transform="rotate(6 14.75 11.5)" fill="#0f172a" stroke="#fbbf24" strokeWidth="1.6" />
+                                        <path d="M14.8 8.3L16.3 11.5L14.8 14.7L13.3 11.5Z" fill="#fbbf24" />
+                                    </svg>
                                     {roomState?.myPrivateHint && (
                                         <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-900 animate-pulse" />
                                     )}
                                 </button>
                                 <input
+                                    ref={chatInputRef}
                                     type="text"
                                     value={inlineChatDraft}
                                     onChange={(e) => setInlineChatDraft(e.target.value)}
+                                    onBlur={() => { setTimeout(() => { try { window.scrollTo(0, 0); } catch {} }, 60); }}
                                     disabled={!canSendCur}
                                     placeholder={
                                         canSendCur
@@ -3279,7 +3310,7 @@
                                                         ? '☀️ Kênh Sói chỉ mở chat ban đêm'
                                                         : '🔒 Kênh chat đang khóa')))
                                     }
-                                    className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-400 disabled:opacity-55"
+                                    className="flex-1 min-w-0 bg-slate-950/90 border border-slate-600/80 rounded-xl px-3 py-1.5 text-[16px] leading-tight text-white placeholder-gray-400 focus:outline-none focus:border-blue-400 disabled:opacity-55"
                                 />
                                 <button
                                     type="submit"
@@ -4345,7 +4376,9 @@
                 });
                 // V2.0: Không gọi persistPlayerNames ở chế độ Online để giữ nguyên danh sách tên Offline!
                 setPlayers(seatedPlayers);
+                setChatMessages([]);
                 setPrivateHints({});
+                setPrivateHistory({});
                 setNightSubmissions({});
                 setBanner(null);
                 enterNight(seatedPlayers, 1, INITIAL_GAME_STATE, bluffMode);
