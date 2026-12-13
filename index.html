@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V18 - Ma Sói Online Siêu Tốc (P2P Trực Tiếp + Đêm Đồng Thời)</title>
+    <title>WolfMaster V2.0 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -61,6 +61,13 @@
         @keyframes shrinkBar5s { from { width: 100%; } to { width: 0%; } }
         .animate-shrink-5s { animation: shrinkBar5s 5s linear forwards; }
         .animate-shrink-25s { animation: shrinkBar5s 2.5s linear forwards; }
+        @keyframes deathBorderFlash {
+            0%, 100% { box-shadow: inset 0 0 0 0 rgba(239, 68, 68, 0); }
+            50% { box-shadow: inset 0 0 46px 14px rgba(239, 68, 68, 0.92); }
+        }
+        .death-flash-overlay {
+            animation: deathBorderFlash 0.65s ease-in-out infinite;
+        }
     </style>
 </head>
 <body>
@@ -2132,10 +2139,14 @@
             const [optApothTarget, setOptApothTarget] = useState(null); // { mode, targetId }
             const [optWolfSpecial, setOptWolfSpecial] = useState(null); // { mode, targetId }
             const [optOneShotPick, setOptOneShotPick] = useState(null); // string label
-            // V18: Khung Chat to ngay phía trên lưới ô người chơi — tự mở khi Thảo luận, tự đóng khi Vote/Đêm
+            // V2.0: Khung Chat to ngay trên lưới ô + Nháy viền đỏ khi vừa chết + Popup chuyển Ngày/Đêm trên máy Player
             const [inlineChatOpen, setInlineChatOpen] = useState(false);
             const [inlineChatDraft, setInlineChatDraft] = useState('');
             const inlineChatEndRef = useRef(null);
+            const [deathFlashActive, setDeathFlashActive] = useState(false);
+            const [phaseBannerPopup, setPhaseBannerPopup] = useState(null); // { kind: 'NIGHT' | 'DAY', nightCount, report }
+            const prevAliveRef = useRef(null);
+            const prevPhaseKeyRef = useRef(null);
             const [localNightLeft, setLocalNightLeft] = useState(roomState?.nightLeft || 0);
             const [localDiscussLeft, setLocalDiscussLeft] = useState(roomState?.discussLeft || 0);
             const [localVoteLeft, setLocalVoteLeft] = useState(roomState?.voteLeft || 0);
@@ -2143,6 +2154,10 @@
             const phase = roomState?.phase || 'SETUP_DECK';
             const dayStage = roomState?.dayStage || 'DISCUSS';
             const activeTurn = roomState?.activeNightTurn || null;
+            const myPlayer = roomState?.myPlayer || null;
+            const publicPlayers = roomState?.publicPlayers || [];
+            const lobbyMembers = roomState?.lobbyMembers || [];
+            const allowedChannels = roomState?.allowedChannels || ['all'];
 
             // Đồng bộ đồng hồ từ Host khi có sự kiện mới, còn lại tự đếm mượt tại chỗ (không spam mạng mỗi giây)
             useEffect(() => {
@@ -2188,10 +2203,54 @@
                 setOptOneShotPick(null);
             }, [activeTurn?.stepKey, roomState?.nightCount, roomState?.nightSubStage]);
 
+            // V2.0: Phát hiện khoảnh khắc BẠN vừa bị chết -> nháy viền đỏ chỉ trên máy bạn + tự chuyển thẳng sang 👻 Phòng Ma!
+            useEffect(() => {
+                if (!myPlayer) {
+                    prevAliveRef.current = null;
+                    return;
+                }
+                const wasAlive = prevAliveRef.current;
+                prevAliveRef.current = myPlayer.isAlive;
+                if (wasAlive === true && myPlayer.isAlive === false) {
+                    setDeathFlashActive(true);
+                    setActiveChatChannel('dead');
+                    setInlineChatOpen(true);
+                    const tid = setTimeout(() => setDeathFlashActive(false), 4500);
+                    return () => clearTimeout(tid);
+                }
+                if (myPlayer.isAlive === false && activeChatChannel === 'all' && allowedChannels.includes('dead')) {
+                    setActiveChatChannel('dead');
+                }
+            }, [myPlayer?.isAlive]);
+
+            // V2.0: Popup chuyển cảnh Ngày / Đêm trên máy Player
+            useEffect(() => {
+                if (phase !== 'NIGHT' && phase !== 'DAY') {
+                    prevPhaseKeyRef.current = null;
+                    setPhaseBannerPopup(null);
+                    return;
+                }
+                const key = `${phase}_${roomState?.nightCount || 1}`;
+                if (prevPhaseKeyRef.current !== key) {
+                    prevPhaseKeyRef.current = key;
+                    setPhaseBannerPopup({
+                        kind: phase,
+                        nightCount: roomState?.nightCount || 1,
+                        report: phase === 'DAY' ? (roomState?.morningReport || null) : null
+                    });
+                    const tid = setTimeout(() => setPhaseBannerPopup(null), phase === 'DAY' ? 3200 : 2500);
+                    return () => clearTimeout(tid);
+                }
+            }, [phase, roomState?.nightCount]);
+
             // Tự động mở khung Chat to khi vào pha Thảo luận (DISCUSS) và tự đóng khi sang Vote / Ban đêm
             useEffect(() => {
                 if (phase === 'DAY' && dayStage === 'DISCUSS') {
-                    setActiveChatChannel('all');
+                    if (myPlayer && !myPlayer.isAlive && allowedChannels.includes('dead')) {
+                        setActiveChatChannel('dead');
+                    } else {
+                        setActiveChatChannel('all');
+                    }
                     setInlineChatOpen(true);
                 } else if ((phase === 'DAY' && dayStage === 'VOTE') || phase === 'NIGHT') {
                     setInlineChatOpen(false);
@@ -2229,10 +2288,7 @@
                 phase === 'DAY' ? (dayStage === 'VOTE' ? 'bg-day-vote' : 'bg-day-discuss') :
                 'bg-setup';
 
-            const myPlayer = roomState?.myPlayer || null;
-            const publicPlayers = roomState?.publicPlayers || [];
-            const lobbyMembers = roomState?.lobbyMembers || [];
-            const allowedChannels = roomState?.allowedChannels || ['all'];
+            // (myPlayer, publicPlayers, lobbyMembers, allowedChannels đã được khai báo phía trên)
 
             const isNightTargetSelectable = (p) => {
                 if (!activeTurn || activeTurn.strippedNotice || activeTurn.disabledByElder || !p.isAlive) return false;
@@ -2362,6 +2418,46 @@
             return (
                 <div className="max-w-xl mx-auto px-3 sm:px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative pb-10">
                     <div className={`bg-theme-layer ${bgThemeClass}`} />
+
+                    {/* V2.0: NHÁY VIỀN ĐỎ KỊCH TÍNH CHỈ TRÊN MÁY NGƯỜI VỪA CHẾT */}
+                    {deathFlashActive && (
+                        <div className="fixed inset-0 pointer-events-none z-50 death-flash-overlay border-4 border-red-500/90 flex items-start justify-center pt-16">
+                            <div className="px-5 py-2.5 rounded-2xl bg-red-950/95 border-2 border-red-400 text-red-100 text-sm font-black uppercase tracking-wider shadow-2xl animate-bounce">
+                                💀 BẠN ĐÃ CHẾT — ĐÃ CHUYỂN SANG 👻 PHÒNG MA
+                            </div>
+                        </div>
+                    )}
+
+                    {/* V2.0: POPUP CHUYỂN CẢNH NGÀY / ĐÊM TRÊN MÁY PLAYER */}
+                    {phaseBannerPopup && (
+                        <div
+                            onClick={() => setPhaseBannerPopup(null)}
+                            className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
+                        >
+                            {phaseBannerPopup.kind === 'NIGHT' ? (
+                                <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-indigo-950 via-slate-950 to-black border-2 border-indigo-400/80 text-center space-y-2 shadow-[0_0_45px_rgba(99,102,241,0.5)]">
+                                    <div className="text-5xl">🌙</div>
+                                    <div className="text-xs font-black uppercase tracking-[0.2em] text-indigo-300">Màn đêm buông xuống</div>
+                                    <h2 className="text-2xl font-black text-white uppercase">ĐÊM THỨ {phaseBannerPopup.nightCount}</h2>
+                                    <p className="text-xs text-gray-300">Cả làng nhắm mắt — các chức năng ban đêm bắt đầu hành động!</p>
+                                </div>
+                            ) : (
+                                <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-amber-950/95 via-slate-950 to-black border-2 border-yellow-400/85 text-center space-y-2 shadow-[0_0_45px_rgba(250,204,21,0.4)]">
+                                    <div className="text-5xl">☀️</div>
+                                    <div className="text-xs font-black uppercase tracking-[0.2em] text-yellow-300">Trời đã sáng</div>
+                                    <h2 className="text-2xl font-black text-white uppercase">NGÀY THỨ {phaseBannerPopup.nightCount}</h2>
+                                    <p className="text-sm font-bold text-white pt-1">
+                                        {phaseBannerPopup.report?.deadNames?.length > 0
+                                            ? `💀 Đêm qua chết: ${phaseBannerPopup.report.deadNames.join(', ')}`
+                                            : '🌅 Đêm qua bình yên, không ai chết!'}
+                                    </p>
+                                    {phaseBannerPopup.report?.bearGrowl && (
+                                        <p className="text-xs font-black text-amber-300">🐻 Thần Gấu GẦM — có Sói bên cạnh!</p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* TOP BAR */}
                     <div className="flex items-center justify-between gap-2 mb-3 bg-black/50 backdrop-blur-md border border-white/10 rounded-2xl px-3 py-2">
@@ -2891,14 +2987,10 @@
                                     </div>
                                 </div>
 
-                                {dayStage === 'DISCUSS' && (
-                                    <button
-                                        type="button"
-                                        onClick={() => openChannel('all')}
-                                        className="w-full py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-xs font-black uppercase"
-                                    >
-                                        💬 Mở Chat Kín Để Thảo Luận
-                                    </button>
+                                {dayStage === 'DISCUSS' && myPlayer && !myPlayer.isAlive && (
+                                    <div className="px-3 py-2 rounded-xl bg-purple-950/80 border border-purple-500/70 text-purple-200 text-xs font-bold text-center">
+                                        💀 Bạn đã chết — đang mở sẵn 👻 Phòng Ma bên dưới để chat với người chết!
+                                    </div>
                                 )}
 
                                 {dayStage === 'VOTE' && (
@@ -3047,7 +3139,7 @@
                                                 value={inlineChatDraft}
                                                 onChange={(e) => setInlineChatDraft(e.target.value)}
                                                 disabled={!canSendCur}
-                                                placeholder={canSendCur ? `Nhắn vào ${CHAT_CHANNEL_META[curCh]?.label || 'phòng'}...` : 'Kênh chat đang tạm khóa ở pha này'}
+                                                placeholder={canSendCur ? `Nhắn vào ${CHAT_CHANNEL_META[curCh]?.label || 'phòng'}...` : (myPlayer && !myPlayer.isAlive && curCh !== 'dead' ? '💀 Bạn đã chết — hãy chuyển sang tab 👻 Phòng Ma để chat!' : 'Kênh chat đang tạm khóa ở pha này')}
                                                 className="flex-1 bg-gray-950 border border-gray-700 rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 disabled:opacity-50"
                                             />
                                             <button
@@ -3338,6 +3430,8 @@
 
             // ================== TỰ ĐỘNG LƯU VÀO LOCALSTORAGE ==================
             useEffect(() => {
+                // V2.0: Chỉ lưu phiên chơi Offline — tuyệt đối không ghi đè dữ liệu Offline khi đang chơi Online / test Bot!
+                if (appMode !== 'OFFLINE') return;
                 try {
                     const payload = {
                         phase,
@@ -3371,7 +3465,7 @@
                     };
                     localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(payload));
                 } catch {}
-            }, [phase, deck, players, nightCount, nightSteps, currentStepIdx, nightData, gameState, winResult, logs, bluffMode, lynchDoneCount, maxLynchToday, discussLeft, voteLeft, dayStage, ballots, morningReport]);
+            }, [appMode, phase, deck, players, nightCount, nightSteps, currentStepIdx, nightData, gameState, winResult, logs, bluffMode, lynchDoneCount, maxLynchToday, discussLeft, voteLeft, dayStage, ballots, morningReport]);
 
             // Tự tắt popup thông báo kết quả đêm sau đúng 5 giây
             useEffect(() => {
@@ -3412,7 +3506,7 @@
                 setVoteLeft(cfg.voteSec);
             };
 
-            // Chạy đếm ngược cho đồng hồ Thảo luận & Vote khi đang ở màn hình DAY
+            // V2.0: Chạy đếm ngược Thảo luận & Vote theo mốc giờ thực Date.now() (chống trôi giờ trên iPhone khi chuyển tab)
             useEffect(() => {
                 if (phase !== 'DAY') {
                     if (discussRunning) setDiscussRunning(false);
@@ -3421,36 +3515,49 @@
                 }
                 if (!discussRunning && !voteRunning) return;
 
+                const discussEndsAt = discussRunning ? Date.now() + discussLeft * 1000 : null;
+                const voteEndsAt = voteRunning ? Date.now() + voteLeft * 1000 : null;
+
                 const timerId = setInterval(() => {
-                    if (discussRunning) {
-                        setDiscussLeft(prev => {
-                            if (prev <= 1) {
-                                setDiscussRunning(false);
-                                playTimerBeep();
-                                // Hết giờ thảo luận -> tự động chuyển sang giai đoạn Vote!
-                                setDayStage('VOTE');
-                                return 0;
-                            }
-                            return prev - 1;
-                        });
+                    const now = Date.now();
+                    if (discussEndsAt !== null) {
+                        const rem = Math.max(0, Math.ceil((discussEndsAt - now) / 1000));
+                        setDiscussLeft(rem);
+                        if (rem <= 0) {
+                            setDiscussRunning(false);
+                            playTimerBeep();
+                        }
                     }
-                    if (voteRunning) {
-                        setVoteLeft(prev => {
-                            if (prev <= 1) {
-                                setVoteRunning(false);
-                                playTimerBeep();
-                                return 0;
-                            }
-                            return prev - 1;
-                        });
+                    if (voteEndsAt !== null) {
+                        const rem = Math.max(0, Math.ceil((voteEndsAt - now) / 1000));
+                        setVoteLeft(rem);
+                        if (rem <= 0) {
+                            setVoteRunning(false);
+                            playTimerBeep();
+                        }
                     }
-                }, 1000);
+                }, 500);
 
                 return () => clearInterval(timerId);
             }, [phase, discussRunning, voteRunning]);
 
-            // Lưu riêng danh sách tên người chơi mỗi khi cập nhật tên
+            // V2.0: Hết giờ Thảo luận (discussLeft === 0) -> tự động chuyển 100% sang Vote và bật đồng hồ Vote ngay!
+            useEffect(() => {
+                if (phase !== 'DAY' || dayStage !== 'DISCUSS') return;
+                if (discussLeft > 0) return;
+                if (appMode === 'HOST' && !autoPilot) return;
+                setDiscussRunning(false);
+                setDayStage('VOTE');
+                setVoteLeft(timerConfig.voteSec);
+                if (appMode === 'HOST' && autoPilot) {
+                    setVoteRunning(true);
+                }
+                setTimerSyncNonce(n => n + 1);
+            }, [phase, dayStage, discussLeft, appMode, autoPilot]);
+
+            // Lưu riêng danh sách tên người chơi CHỈ ở chế độ Offline (không để tên Bot / Online đè lên tên Offline!)
             const persistPlayerNames = (playerList) => {
+                if (appMode !== 'OFFLINE') return;
                 const names = playerList.map(p => p.name);
                 if (names.length === 0) return;
                 setSavedNames(names);
@@ -3997,7 +4104,7 @@
                         canVote: true
                     };
                 });
-                persistPlayerNames(seatedPlayers);
+                // V2.0: Không gọi persistPlayerNames ở chế độ Online để giữ nguyên danh sách tên Offline!
                 setPlayers(seatedPlayers);
                 setPrivateHints({});
                 setNightSubmissions({});
@@ -4478,8 +4585,10 @@
             };
 
             const replaySameDeck = () => {
-                const currentNames = players.length > 0 ? players.map(p => p.name) : savedNames;
-                if (currentNames.length > 0) {
+                const currentNames = appMode === 'OFFLINE'
+                    ? (players.length > 0 ? players.map(p => p.name) : savedNames)
+                    : [];
+                if (appMode === 'OFFLINE' && currentNames.length > 0) {
                     setSavedNames(currentNames);
                     try { localStorage.setItem(STORAGE_NAMES_KEY, JSON.stringify(currentNames)); } catch {}
                 }
@@ -5574,7 +5683,30 @@
                         onCreateRoom={createHostRoom}
                         onJoinRoom={(code, name) => joinRoomAsPlayer(code, name)}
                         onReconnectSaved={() => savedPlayerRoom && joinRoomAsPlayer(savedPlayerRoom.roomCode, savedPlayerRoom.name, savedPlayerRoom.token)}
-                        onStartOffline={() => setAppMode('OFFLINE')}
+                        onStartOffline={() => {
+                            const freshNames = loadSavedNames();
+                            setSavedNames(freshNames);
+                            const off = loadSavedSession();
+                            if (off && off.phase && off.phase !== 'HOST_LOBBY') {
+                                setPhase(off.phase);
+                                setDeck(off.deck || []);
+                                setPlayers(off.players || []);
+                                setNightCount(off.nightCount || 1);
+                                setNightSteps(off.nightSteps || []);
+                                setCurrentStepIdx(off.currentStepIdx || 0);
+                                setNightData(off.nightData || EMPTY_NIGHT_DATA);
+                                setGameState(off.gameState || INITIAL_GAME_STATE);
+                                setWinResult(off.winResult || null);
+                                setLogs(off.logs || []);
+                                setDayStage(off.dayStage || 'DISCUSS');
+                                setBallots(off.ballots || []);
+                                setMorningReport(off.morningReport || null);
+                            } else {
+                                setPhase('SETUP_DECK');
+                                setPlayers([]);
+                            }
+                            setAppMode('OFFLINE');
+                        }}
                         joinError={playerJoinError}
                         isConnecting={playerConnStatus === 'connecting'}
                     />
@@ -6835,7 +6967,7 @@
                                             />
                                         </div>
                                     )}
-                                    {nightCount === 1 && gameState.mayorId === null && !gameState.pendingMayorSuccessor && (
+                                    {nightCount === 1 && gameState.mayorId === null && !gameState.pendingMayorSuccessor && players.some(p => p.role?.id === 'truong_lang') && (
                                         <div className="p-2.5 rounded-xl bg-amber-950/50 border border-amber-700/70 flex items-center justify-between gap-2">
                                             <span className="text-xs font-bold text-amber-200">👑 Bầu Trưởng Làng Ngày 1 (phiếu x2):</span>
                                             <select
