@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.2.3 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.3 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -1632,54 +1632,322 @@
             'Bot Long', 'Bot Thảo', 'Bot Bảo', 'Bot Quỳnh', 'Bot Sơn', 'Bot Ánh'
         ];
 
+        const GEMINI_KEY_STORAGE = 'wolfmaster_gemini_api_key';
+
+        const createInitialBotBrain = () => ({
+            suspicion: {},            // { [playerId]: number }
+            seerFindings: {},         // { [seerBotId]: { [targetId]: { isWolf, roleName } } }
+            claimedSeers: [],         // [playerId]
+            wolfConfirmedBySeer: {},  // { [targetId]: seerId }
+            cleanConfirmedBySeer: {}, // { [targetId]: seerId }
+            accusedCount: {},         // { [targetId]: number }
+            lastHumanReplyAt: 0
+        });
+
         const BOT_DAY_LINES = [
-            'Đêm qua im ắng quá, có ai soi ra gì không?',
-            'Mình dân thường thôi nhé, đừng treo nhầm!',
-            'Thấy {target} im re từ nãy giờ, hơi nghi nha...',
-            'Tập trung tìm Sói đi mọi người, mình nghi {target}.',
-            'Ai có thông tin gì thì lên tiếng đi nào!',
-            'Khoan vội vote, nghe {target} giải thích thử xem.'
+            'Đêm qua tình hình căng quá, có Tiên Tri hay ai cầm thông tin thì lên tiếng đi nào.',
+            'Mình thấy {target} phản ứng hơi lạ từ đầu ván, mọi người để ý thử xem.',
+            'Đừng chia phiếu lẻ tẻ nữa, tập trung kiểm tra {target} trước đi.',
+            'Khoan vội kết luận, nghe {target} giải thích rõ xem vai trò thế nào đã.',
+            'Lối chơi của {target} nãy giờ giống đang đánh lạc hướng lắm nha.',
+            'Mình phe Dân sạch, ai có manh mối gì thì chốt 1 mục tiêu để treo luôn cho gọn.',
+            'Cẩn thận bị Sói dắt mũi, mình vẫn thấy {target} đáng nghi nhất bàn này.',
+            'Ai giữ chức năng thì giữ mình cẩn thận, đừng để Sói cắn hớ đêm nay.'
+        ];
+
+        const BOT_DEFEND_LINES = [
+            'Khoan đã {accuser}, mình Dân sạch mà! Treo nhầm mình là Sói cười tươi luôn đấy.',
+            'Sao {accuser} lại nhắm vào mình? Nghe hơi giống Sói đang cố lái phiếu sang hướng khác nha.',
+            'Bình tĩnh mọi người ơi, đừng nghe {accuser} dắt mũi. Mình thấy {alt} mới là người cần soi kỹ!',
+            'Mình không phải Sói đâu, nếu {accuser} có bằng chứng thật thì đưa ra đi, đừng đoán mò.'
+        ];
+
+        const BOT_AGREE_LINES = [
+            'Đồng ý với {caller}, mình cũng thấy {target} rất đáng nghi — chốt dồn phiếu {target}!',
+            'Hợp lý đấy {caller}, để mình theo phiếu treo {target} luôn cho dứt khoát.',
+            'Nghe {caller} phân tích có lý, sáng nay test thử {target} xem sao.'
+        ];
+
+        const BOT_WOLF_DEFLECT_LINES = [
+            'Khoan đã mọi người, đừng tin vội! Nhỡ {caller} là Sói giả dạng để kéo treo Dân thì sao?',
+            'Mình thấy treo {target} hơi vội, ngược lại {alt} nãy giờ im lặng đáng nghi hơn nhiều.',
+            'Coi chừng bẫy của Sói đấy, mình nghi {alt} đang nấp kỹ lắm.'
         ];
 
         const BOT_WOLF_LINES = [
-            'Đêm nay cắn {target} nhé cả đàn!',
-            'Mình thấy xử {target} trước là hợp lý nhất.',
-            'Ban ngày giả vờ bình tĩnh nha, đêm nay nhắm {target}.'
+            'Đêm nay dồn cắn {target} nhé cả đàn, xử sớm cho gọn!',
+            'Mình thấy {target} nguy hiểm nhất bàn, cắn {target} đi.',
+            'Ban ngày nhớ chia hướng nói chuyện tự nhiên nha, đêm nay nhắm {target}.'
         ];
 
         const pickRandom = (arr) => arr.length > 0 ? arr[Math.floor(Math.random() * arr.length)] : null;
 
-        const computeBotNightAction = (step, botPlayer, players, gameState, nightData) => {
+        const parseChatForBotBrain = (brain, senderPlayer, text, players) => {
+            if (!brain || !text || !players) return { mentionedIds: [], intent: 'chat' };
+            const lower = String(text).toLowerCase();
+            const mentionedIds = [];
+            players.forEach((p, idx) => {
+                if (!p.isAlive || (senderPlayer && p.id === senderPlayer.id)) return;
+                const fullLower = (p.name || '').toLowerCase();
+                const shortName = fullLower.replace(/^bot\s+/, '').trim();
+                const seatNum = idx + 1;
+                const hitSeat = new RegExp(`(?:#|số\s*|ghế\s*)${seatNum}(?!\d)`).test(lower);
+                const hitName = (fullLower.length >= 2 && lower.includes(fullLower)) ||
+                    (shortName.length >= 2 && new RegExp(`(?:^|[\s,.;:!?])${shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[\s,.;:!?])`).test(lower));
+                if (hitSeat || hitName) mentionedIds.push(p.id);
+            });
+
+            const mentionsSeer = /tiên tri|tien tri|mình soi|tôi soi|t soi|đêm qua soi|soi ra/.test(lower);
+            const mentionsWolf = /là sói|la soi|phe sói|sói chắc|soi chac|chắc chắn sói/.test(lower);
+            const mentionsClean = /là dân|la dan|dân sạch|dan sach|phe dân|người tốt|sạch/.test(lower);
+            const mentionsAccuse = /vote|treo|nghi|bắn|xử|sói|chém|đấm|giết/.test(lower);
+            const mentionsDefend = /đừng treo|dung treo|không phải sói|ko phải sói|tin |bênh /.test(lower);
+
+            let intent = 'chat';
+            if (mentionsSeer && senderPlayer) {
+                if (!brain.claimedSeers.includes(senderPlayer.id)) brain.claimedSeers.push(senderPlayer.id);
+                if (mentionsWolf && mentionedIds.length > 0) {
+                    intent = 'seer_wolf';
+                    mentionedIds.forEach(tid => {
+                        brain.suspicion[tid] = (brain.suspicion[tid] || 0) + 65;
+                        brain.wolfConfirmedBySeer[tid] = senderPlayer.id;
+                    });
+                } else if (mentionsClean && mentionedIds.length > 0) {
+                    intent = 'seer_clean';
+                    mentionedIds.forEach(tid => {
+                        brain.suspicion[tid] = (brain.suspicion[tid] || 0) - 35;
+                        brain.cleanConfirmedBySeer[tid] = senderPlayer.id;
+                    });
+                }
+            } else if (mentionsDefend && mentionedIds.length > 0) {
+                intent = 'defend';
+                mentionedIds.forEach(tid => {
+                    brain.suspicion[tid] = (brain.suspicion[tid] || 0) - 12;
+                });
+            } else if (mentionsAccuse && mentionedIds.length > 0) {
+                intent = 'accuse';
+                const weight = (senderPlayer && !isBotPlayer(senderPlayer)) ? 28 : 18;
+                mentionedIds.forEach(tid => {
+                    brain.suspicion[tid] = (brain.suspicion[tid] || 0) + weight;
+                    brain.accusedCount[tid] = (brain.accusedCount[tid] || 0) + 1;
+                });
+            }
+            return { mentionedIds, intent };
+        };
+
+        const pickHighestSuspicion = (pool, brain, fallbackRandom = true) => {
+            if (!pool || pool.length === 0) return null;
+            const susp = brain?.suspicion || {};
+            const scored = pool.map(p => ({ p, score: (susp[p.id] || 0) + (Math.random() * 8) }));
+            scored.sort((a, b) => b.score - a.score);
+            if (!fallbackRandom || scored[0].score > 10) return scored[0].p;
+            return pickRandom(pool);
+        };
+
+        const pickLowestSuspicion = (pool, brain) => {
+            if (!pool || pool.length === 0) return null;
+            const susp = brain?.suspicion || {};
+            const scored = pool.map(p => ({ p, score: (susp[p.id] || 0) + (Math.random() * 6) }));
+            scored.sort((a, b) => a.score - b.score);
+            return scored[0].p;
+        };
+
+        const generateLocalBotDayLine = (bot, players, gameState, brain, nightCount, recentEvent = null) => {
+            const alive = (players || []).filter(p => p.isAlive);
+            const others = alive.filter(p => p.id !== bot.id);
+            if (others.length === 0) return null;
+            const seatOf = (pid) => {
+                const idx = players.findIndex(x => x.id === pid);
+                return idx >= 0 ? `#${idx + 1}` : '';
+            };
+            const botIsWolf = isWolfFaction(bot);
+            const nonWolves = others.filter(p => !isWolfFaction(p));
+
+            // 1. Nếu Bot là Tiên Tri và đã soi trúng Sói còn sống -> lập tức lộ vai tố cáo!
+            if (bot.role?.id === 'tien_tri' && !bot.skillStripped) {
+                const myFindings = brain?.seerFindings?.[bot.id] || {};
+                const foundWolf = others.find(p => myFindings[p.id]?.isWolf);
+                if (foundWolf) {
+                    if (!brain.claimedSeers.includes(bot.id)) brain.claimedSeers.push(bot.id);
+                    brain.suspicion[foundWolf.id] = Math.max(brain.suspicion[foundWolf.id] || 0, 80);
+                    brain.wolfConfirmedBySeer[foundWolf.id] = bot.id;
+                    return `Mình là Tiên Tri! Đêm qua mình soi ${seatOf(foundWolf.id)} ${foundWolf.name} là PHE SÓI — mọi người dồn phiếu treo ${foundWolf.name} ngay!`;
+                }
+                const foundClean = others.find(p => myFindings[p.id] && !myFindings[p.id].isWolf);
+                if (foundClean && Math.random() < 0.45) {
+                    return `Mình có thông tin ${seatOf(foundClean.id)} ${foundClean.name} khá sạch, khoan treo ${foundClean.name} mà tập trung soi người khác đi.`;
+                }
+            }
+
+            // 2. Phản ứng trực tiếp khi người chơi vừa chat gọi tên / tố cáo
+            if (recentEvent && recentEvent.sender) {
+                const { sender, mentionedIds = [], intent } = recentEvent;
+                const altTarget = pickHighestSuspicion(botIsWolf && nonWolves.length ? nonWolves : others.filter(p => p.id !== sender.id), brain) || others[0];
+                if (mentionedIds.includes(bot.id) && (intent === 'accuse' || intent === 'seer_wolf')) {
+                    const tpl = pickRandom(BOT_DEFEND_LINES);
+                    return tpl.replace('{accuser}', sender.name).replace('{alt}', `${seatOf(altTarget.id)} ${altTarget.name}`);
+                }
+                if ((intent === 'accuse' || intent === 'seer_wolf') && mentionedIds.length > 0) {
+                    const targetObj = alive.find(p => p.id === mentionedIds[0]);
+                    if (targetObj) {
+                        if (botIsWolf && isWolfFaction(targetObj)) {
+                            const tpl = pickRandom(BOT_WOLF_DEFLECT_LINES);
+                            return tpl.replace('{caller}', sender.name).replace('{target}', targetObj.name).replace('{alt}', `${seatOf(altTarget.id)} ${altTarget.name}`);
+                        }
+                        if (!botIsWolf && (intent === 'seer_wolf' || Math.random() < 0.72)) {
+                            const tpl = pickRandom(BOT_AGREE_LINES);
+                            return tpl.replace('{caller}', sender.name).replace('{target}', `${seatOf(targetObj.id)} ${targetObj.name}`);
+                        }
+                    }
+                }
+            }
+
+            // 3. Nếu là Sói: chọn 1 dân làm bia đỡ đạn hoặc counter-claim khi đồng đội bị tố
+            if (botIsWolf) {
+                const exposedMate = others.find(p => isWolfFaction(p) && (brain?.suspicion?.[p.id] || 0) >= 60);
+                const scapegoat = pickHighestSuspicion(nonWolves.length ? nonWolves : others, brain);
+                if (exposedMate && scapegoat && Math.random() < 0.55) {
+                    return `Khoan đã, đừng vội tin lời tố ${exposedMate.name}! Mình thấy ${seatOf(scapegoat.id)} ${scapegoat.name} mới có dấu hiệu dẫn dắt phe Sói.`;
+                }
+                const t = scapegoat || pickRandom(others);
+                return pickRandom(BOT_DAY_LINES).replace('{target}', `${seatOf(t.id)} ${t.name}`);
+            }
+
+            // 4. Phe Dân: bám theo mục tiêu nghi ngờ cao nhất
+            const topSus = pickHighestSuspicion(others, brain);
+            if (topSus && (brain?.suspicion?.[topSus.id] || 0) >= 40) {
+                return `Tình hình này ${seatOf(topSus.id)} ${topSus.name} đang nhiều nghi vấn nhất, sáng nay mình ủng hộ dồn phiếu ${topSus.name}!`;
+            }
+            const t = topSus || pickRandom(others);
+            return pickRandom(BOT_DAY_LINES).replace('{target}', `${seatOf(t.id)} ${t.name}`);
+        };
+
+        const callGeminiBotBrain = async (apiKey, mode, ctx) => {
+            const cleanKey = String(apiKey || '').trim();
+            if (!cleanKey) return null;
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const tid = ctrl ? setTimeout(() => ctrl.abort(), 7500) : null;
+            try {
+                const { players, gameState, nightCount, dayStage, chatMessages, botBrain, targetBots, recentHumanText } = ctx;
+                const aliveSummary = players.map((p, idx) => ({
+                    id: p.id,
+                    seat: idx + 1,
+                    name: p.name,
+                    alive: p.isAlive,
+                    isBot: isBotPlayer(p),
+                    isMayor: gameState?.mayorId === p.id
+                }));
+                const botsBrief = (targetBots || []).map(b => {
+                    const isW = isWolfFaction(b);
+                    const info = {
+                        botId: b.id,
+                        name: b.name,
+                        role: b.role?.name,
+                        faction: b.faction
+                    };
+                    if (isW) {
+                        info.wolfTeammates = players.filter(p => p.isAlive && isWolfFaction(p) && p.id !== b.id).map(p => `${p.name}(id:${p.id})`);
+                    }
+                    if (b.role?.id === 'tien_tri' && botBrain?.seerFindings?.[b.id]) {
+                        info.seerFindings = botBrain.seerFindings[b.id];
+                    }
+                    return info;
+                });
+                const recentChat = (chatMessages || [])
+                    .filter(m => m.channel === 'all')
+                    .slice(-12)
+                    .map(m => `${m.senderName}: ${m.text}`);
+
+                let instruction = '';
+                if (mode === 'DISCUSS') {
+                    instruction = `Bạn điều khiển các Bot trong game Ma Sói tiếng Việt (Ngày ${nightCount}). Hãy tạo 2-3 câu chat tự nhiên, thông minh, ngắn gọn (1-2 câu/bot) như người chơi thật cho các bot trong botsBrief. QUY TẮC CẤM GIAN LẬN: Bot chỉ được dùng thông tin của chính vai mình (Tiên Tri có seerFindings thì có thể lộ vai tố Sói; Sói phải giả làm Dân, bảo vệ đồng đội hoặc lái hướng, tuyệt đối không tự khai). Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
+                } else if (mode === 'REPLY') {
+                    instruction = `Người chơi thật vừa nhắn trong chat chung: "${recentHumanText}". Hãy chọn 1-2 bot phù hợp nhất từ botsBrief để phản hồi trực tiếp, tranh luận sắc bén, tự nhiên bằng tiếng Việt (1-2 câu/bot, không gian lận vai người khác). Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
+                } else if (mode === 'VOTE') {
+                    instruction = `Đang là pha BỎ PHIẾU treo cổ Ngày ${nightCount}. Dựa vào toàn bộ chat và vai trò từng bot trong botsBrief, hãy quyết định mỗi bot vote ai (targetId phải là id người còn sống khác botId, hoặc null để phiếu trắng). Sói tránh vote đồng đội trừ khi cần giả vờ; Dân dồn phiếu vào người đáng nghi nhất. Trả về JSON đúng mẫu: {"votes":[{"botId":1,"targetId":2}]}`;
+                }
+
+                const userPrompt = JSON.stringify({
+                    day: nightCount,
+                    stage: dayStage,
+                    players: aliveSummary,
+                    botsBrief,
+                    recentChat,
+                    instruction
+                });
+
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(cleanKey)}`;
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    signal: ctrl ? ctrl.signal : undefined,
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: userPrompt }] }],
+                        generationConfig: {
+                            temperature: mode === 'VOTE' ? 0.35 : 0.85,
+                            responseMimeType: 'application/json'
+                        }
+                    })
+                });
+                if (!res.ok) return null;
+                const data = await res.json();
+                const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (!rawText) return null;
+                return JSON.parse(rawText);
+            } catch {
+                return null;
+            } finally {
+                if (tid) clearTimeout(tid);
+            }
+        };
+
+        const computeBotNightAction = (step, botPlayer, players, gameState, nightData, botBrain = null) => {
             if (!step || !botPlayer) return { actionType: 'skip' };
             const alive = (players || []).filter(p => p.isAlive);
             const others = alive.filter(p => p.id !== botPlayer.id);
             const nonWolves = alive.filter(p => !isWolfFaction(p) && p.id !== botPlayer.id);
+            const claimedSeers = (botBrain?.claimedSeers || []).filter(id => alive.some(p => p.id === id));
 
             if (step.actionType === 'info' || step.actionType === 'lovers_info' || step.actionType === 'medium_info') {
                 return { actionType: 'ack' };
             }
             if (step.actionType === 'wolf_pack') {
-                const target = pickRandom(nonWolves.length ? nonWolves : others);
+                // Phối hợp cắn chung mục tiêu nếu đồng đội đã chọn; ưu tiên Tiên Tri đã lộ vai!
+                if (nightData?.wolfKillId !== null && nightData?.wolfKillId !== undefined) {
+                    const existing = nonWolves.find(p => p.id === nightData.wolfKillId);
+                    if (existing && Math.random() < 0.85) {
+                        return { actionType: 'wolf_pack', targetId: existing.id };
+                    }
+                }
+                const seerTarget = nonWolves.find(p => claimedSeers.includes(p.id));
+                const target = seerTarget || pickRandom(nonWolves.length ? nonWolves : others);
                 return target ? { actionType: 'wolf_pack', targetId: target.id } : { actionType: 'skip' };
             }
             if (step.actionType === 'witch_potion') {
                 const bitten = nightData?.wolfKillId;
-                const heal = (gameState?.witchHeal || 0) > 0 && bitten !== null && bitten !== undefined;
+                const canHeal = (gameState?.witchHeal || 0) > 0 && bitten !== null && bitten !== undefined;
+                const heal = canHeal && (bitten === botPlayer.id || claimedSeers.includes(bitten) || Math.random() < 0.7);
                 let poisonId = null;
-                if (!heal && (gameState?.witchPoison || 0) > 0 && others.length > 0 && Math.random() < 0.45) {
-                    poisonId = pickRandom(others).id;
+                if (!heal && (gameState?.witchPoison || 0) > 0 && others.length > 0) {
+                    const topSus = pickHighestSuspicion(others, botBrain, false);
+                    if (topSus && (botBrain?.suspicion?.[topSus.id] || 0) >= 40) {
+                        poisonId = topSus.id;
+                    }
                 }
                 return { actionType: 'witch_potion', heal, poisonId };
             }
             if (step.actionType === 'apothecary') {
-                if ((gameState?.apothecarySleep || 0) > 0 && others.length > 0 && Math.random() < 0.6) {
-                    return { actionType: 'apothecary', apothMode: 'sleep', targetId: pickRandom(others).id };
+                if ((gameState?.apothecarySleep || 0) > 0 && others.length > 0) {
+                    const topSus = pickHighestSuspicion(others, botBrain, true);
+                    if (topSus && ((botBrain?.suspicion?.[topSus.id] || 0) >= 25 || Math.random() < 0.45)) {
+                        return { actionType: 'apothecary', apothMode: 'sleep', targetId: topSus.id };
+                    }
                 }
                 return { actionType: 'skip' };
             }
             if (step.actionType === 'devil_convert') {
                 const canConv = !gameState?.usedInfect && nightData?.wolfKillId !== null && nightData?.wolfKillId !== undefined;
-                return { actionType: 'devil_convert', convert: canConv && Math.random() < 0.5 };
+                return { actionType: 'devil_convert', convert: canConv && (claimedSeers.includes(nightData.wolfKillId) || Math.random() < 0.45) };
             }
             if (step.actionType === 'faction_pick' || step.actionType === 'avenger_pick') {
                 return { actionType: step.actionType, faction: Math.random() < 0.5 ? 'Sói' : 'Dân' };
@@ -1696,6 +1964,11 @@
                 return idx > -1 ? { actionType: 'actor_pick', poolIdx: idx, roleId: pool[idx].roleId } : { actionType: 'skip' };
             }
             if (step.actionType === 'choose_2') {
+                if (step.effect === 'charm') {
+                    const uncharmed = others.filter(p => !(gameState?.charmedIds || []).includes(p.id));
+                    const picked = shuffleArray(uncharmed).slice(0, Math.min(2, uncharmed.length)).map(p => p.id);
+                    return picked.length > 0 ? { actionType: 'choose_2', targetIds: picked } : { actionType: 'skip' };
+                }
                 const shuffled = shuffleArray(alive);
                 if (shuffled.length >= 2) {
                     return { actionType: 'choose_2', targetIds: [shuffled[0].id, shuffled[1].id] };
@@ -1706,16 +1979,31 @@
                 let pool = alive;
                 if (step.effect === 'protect') {
                     pool = alive.filter(p => p.id !== gameState?.lastProtectedId && p.role?.id !== 'co_be');
+                    const priority = pool.find(p => claimedSeers.includes(p.id)) || pool.find(p => p.id === botPlayer.id);
+                    if (priority && Math.random() < 0.75) return { actionType: 'choose_1', targetId: priority.id };
+                } else if (step.effect === 'see') {
+                    const scanned = botBrain?.seerFindings?.[botPlayer.id] || {};
+                    const unScanned = others.filter(p => !scanned[p.id]);
+                    pool = unScanned.length ? unScanned : others;
+                    const susTarget = pickHighestSuspicion(pool, botBrain, true);
+                    if (susTarget) return { actionType: 'choose_1', targetId: susTarget.id };
+                } else if (step.effect === 'hunter_pin') {
+                    const susTarget = pickHighestSuspicion(others, botBrain, true);
+                    if (susTarget) return { actionType: 'choose_1', targetId: susTarget.id };
                 } else if (step.effect === 'mute') {
                     pool = others.filter(p => p.id !== gameState?.lastMutedId);
                 } else if (step.effect === 'hypnotize') {
                     pool = others.filter(p => p.id !== gameState?.lastHypnotizedId);
                 } else if (step.effect === 'raven_mark') {
                     pool = others.filter(p => p.id !== gameState?.lastRavenId);
+                    const susTarget = pickHighestSuspicion(pool, botBrain, true);
+                    if (susTarget) return { actionType: 'choose_1', targetId: susTarget.id };
                 } else if (step.effect === 'white_wolf_kill') {
                     pool = others.filter(p => isWolfFaction(p));
                 } else if (step.effect === 'boss_extra_kill' || step.effect === 'strip_skill' || step.effect === 'little_wolf_kill') {
                     pool = nonWolves.length ? nonWolves : others;
+                    const seerT = pool.find(p => claimedSeers.includes(p.id));
+                    if (seerT) return { actionType: 'choose_1', targetId: seerT.id };
                 } else {
                     pool = others;
                 }
@@ -1725,23 +2013,44 @@
             return { actionType: 'skip' };
         };
 
-        const computeBotVoteTarget = (botPlayer, players, gameState) => {
+        const computeBotVoteTarget = (botPlayer, players, gameState, botBrain = null) => {
             if (!botPlayer || !botPlayer.isAlive) return null;
             const candidates = (players || []).filter(p => p.isAlive && p.id !== botPlayer.id);
             if (candidates.length === 0) return null;
             const lovers = gameState?.lovers || [];
             const isBotLover = lovers.includes(botPlayer.id);
             let pool = candidates;
-            if (isWolfFaction(botPlayer)) {
-                const nonWolves = candidates.filter(p => !isWolfFaction(p));
-                if (nonWolves.length > 0) pool = nonWolves;
-            }
             if (isBotLover) {
                 const nonPartner = pool.filter(p => !lovers.includes(p.id));
                 if (nonPartner.length > 0) pool = nonPartner;
             }
-            if (Math.random() < 0.08) return null; // 8% phiếu trắng
-            return pickRandom(pool).id;
+
+            // Nếu là Tiên Tri đã soi ra Sói -> vote thẳng mặt Sói đó!
+            if (botPlayer.role?.id === 'tien_tri' && botBrain?.seerFindings?.[botPlayer.id]) {
+                const findings = botBrain.seerFindings[botPlayer.id];
+                const knownWolf = pool.find(p => findings[p.id]?.isWolf);
+                if (knownWolf) return knownWolf.id;
+                const nonClean = pool.filter(p => !(findings[p.id] && !findings[p.id].isWolf));
+                if (nonClean.length > 0) pool = nonClean;
+            }
+
+            if (isWolfFaction(botPlayer)) {
+                // Sói tránh vote đồng đội (trừ khi đồng đội đã bị lộ quá nặng >= 75 điểm -> 40% giả vờ hùa theo)
+                const nonWolves = pool.filter(p => !isWolfFaction(p));
+                const doomedMate = pool.find(p => isWolfFaction(p) && (botBrain?.suspicion?.[p.id] || 0) >= 75);
+                if (doomedMate && Math.random() < 0.4) return doomedMate.id;
+                if (nonWolves.length > 0) pool = nonWolves;
+                const topThreat = pickHighestSuspicion(pool, botBrain, true);
+                return topThreat ? topThreat.id : pickRandom(pool).id;
+            }
+
+            // Phe Dân: dồn phiếu theo điểm nghi ngờ (loại bớt người đã được xác nhận sạch nếu có lựa chọn khác)
+            const nonClean = pool.filter(p => !(botBrain?.cleanConfirmedBySeer?.[p.id]));
+            if (nonClean.length > 0) pool = nonClean;
+            const topSus = pickHighestSuspicion(pool, botBrain, true);
+            if (topSus && (botBrain?.suspicion?.[topSus.id] || 0) >= 20) return topSus.id;
+            if (Math.random() < 0.05) return null; // 5% phiếu trắng khi chưa có manh mối
+            return (topSus || pickRandom(pool)).id;
         };
         // === ENGINE_END ===
 
@@ -4633,12 +4942,27 @@
                 }
                 const mayorHolder = seatedPlayers.find(p => p.role?.id === 'truong_lang');
                 if (mayorHolder) initGS.mayorId = mayorHolder.id;
+                botBrainRef.current = createInitialBotBrain();
                 setBanner(null);
                 enterNight(seatedPlayers, 1, initGS, bluffMode);
             };
 
             const lockedStepActionsRef = useRef(new Set());
             const [timerSyncNonce, setTimerSyncNonce] = useState(0);
+            const botBrainRef = useRef(createInitialBotBrain());
+            const [geminiApiKey, setGeminiApiKey] = useState(() => {
+                try { return localStorage.getItem(GEMINI_KEY_STORAGE) || ''; } catch { return ''; }
+            });
+            const [geminiStatus, setGeminiStatus] = useState('idle'); // 'idle' | 'ok' | 'fallback'
+            const handleUpdateGeminiKey = (val) => {
+                const clean = String(val || '').trim();
+                setGeminiApiKey(clean);
+                setGeminiStatus('idle');
+                try {
+                    if (clean) localStorage.setItem(GEMINI_KEY_STORAGE, clean);
+                    else localStorage.removeItem(GEMINI_KEY_STORAGE);
+                } catch {}
+            };
 
             useEffect(() => {
                 lockedStepActionsRef.current.clear();
@@ -4764,15 +5088,65 @@
                     const now = new Date();
                     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
                     const senderName = senderPlayer ? senderPlayer.name : (senderMember ? senderMember.name : 'Người chơi');
-                    setChatMessages(prev => [...prev.slice(-119), {
+                    const newChatItem = {
                         id: `${Date.now()}_${Math.random()}`,
                         channel,
                         senderName,
                         isHost: false,
                         text,
                         time
-                    }]);
+                    };
+                    setChatMessages(prev => [...prev.slice(-119), newChatItem]);
                     if (!chatOpenRef.current) setUnreadChatCount(c => c + 1);
+
+                    // V2.3: Bot đọc & phản hồi trực tiếp khi Người thật nhắn vào chat chung Ban Ngày!
+                    if (channel === 'all' && senderPlayer && !isBotPlayer(senderPlayer) && st.phase === 'DAY') {
+                        const parsed = parseChatForBotBrain(botBrainRef.current, senderPlayer, text, st.players);
+                        const nowMs = Date.now();
+                        if (nowMs - (botBrainRef.current.lastHumanReplyAt || 0) >= 4800) {
+                            botBrainRef.current.lastHumanReplyAt = nowMs;
+                            const aliveBots = st.players.filter(p => p.isAlive && isBotPlayer(p) && st.gameState.mutedDayTargetId !== p.id);
+                            if (aliveBots.length > 0) {
+                                // Ưu tiên bot bị gọi tên lên tiếng trước
+                                const mentionedBots = aliveBots.filter(b => parsed.mentionedIds.includes(b.id));
+                                const otherBots = shuffleArray(aliveBots.filter(b => !parsed.mentionedIds.includes(b.id)));
+                                const responders = [...mentionedBots, ...otherBots].slice(0, Math.min(2, aliveBots.length));
+                                (async () => {
+                                    let geminiMsgs = null;
+                                    if (geminiApiKey) {
+                                        const res = await callGeminiBotBrain(geminiApiKey, 'REPLY', {
+                                            players: st.players,
+                                            gameState: st.gameState,
+                                            nightCount: st.nightCount,
+                                            dayStage: st.dayStage,
+                                            chatMessages: [...(st.chatMessages || []), newChatItem],
+                                            botBrain: botBrainRef.current,
+                                            targetBots: responders,
+                                            recentHumanText: `${senderName}: ${text}`
+                                        });
+                                        if (res && Array.isArray(res.messages) && res.messages.length > 0) {
+                                            geminiMsgs = res.messages;
+                                            setGeminiStatus('ok');
+                                        } else {
+                                            setGeminiStatus('fallback');
+                                        }
+                                    }
+                                    responders.forEach((bot, idx) => {
+                                        setTimeout(() => {
+                                            const cur = hostStateRef.current;
+                                            if (cur.phase !== 'DAY') return;
+                                            const gMsg = geminiMsgs ? geminiMsgs.find(x => Number(x.botId) === bot.id) : null;
+                                            const replyTxt = (gMsg && String(gMsg.text || '').trim())
+                                                || generateLocalBotDayLine(bot, cur.players, cur.gameState, botBrainRef.current, cur.nightCount, { sender: senderPlayer, ...parsed });
+                                            if (replyTxt && hostMessageHandlerRef.current) {
+                                                hostMessageHandlerRef.current({ type: 'CHAT', token: bot.peerToken, channel: 'all', text: replyTxt });
+                                            }
+                                        }, 1100 + idx * 1400);
+                                    });
+                                })();
+                            }
+                        }
+                    }
                     return;
                 }
 
@@ -5075,6 +5449,10 @@
                                     reveal: { targetId: tid, roleId: shownRoleId, roleName: shownRole, isWolf: isDetectedWolf, ts: Date.now() }
                                 });
                             }
+                            if (isBotPlayer(senderPlayer)) {
+                                if (!botBrainRef.current.seerFindings[senderPlayer.id]) botBrainRef.current.seerFindings[senderPlayer.id] = {};
+                                botBrainRef.current.seerFindings[senderPlayer.id][tid] = { isWolf: isDetectedWolf, roleName: shownRole };
+                            }
                             setScanResult(resTxt);
                             setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
                             setPrivateHistory(prev => ({ ...prev, [senderPlayer.id]: [...(prev[senderPlayer.id] || []), resTxt] }));
@@ -5113,7 +5491,7 @@
                 const timers = pendingBotTasks.map(({ player: bot, task }, idx) => setTimeout(() => {
                     const st = hostStateRef.current;
                     if (st.phase !== 'NIGHT' || st.nightSubStage !== nightSubStage) return;
-                    const action = computeBotNightAction(task, bot, st.players, st.gameState, st.nightData);
+                    const action = computeBotNightAction(task, bot, st.players, st.gameState, st.nightData, botBrainRef.current);
                     if (hostMessageHandlerRef.current) {
                         hostMessageHandlerRef.current({
                             type: 'NIGHT_ACTION',
@@ -5240,31 +5618,80 @@
                 return () => clearTimeout(tid);
             }, [appMode, phase, dayStage, autoPilot, voteLeft, gameState.pendingHunterIds?.length, gameState.pendingAvengerIds?.length, gameState.pendingMayorSuccessor, gameState.pendingScapegoatCurse]);
 
-            // 2. Bot AI tự nhắn thảo luận ban ngày
+            // 2. Bot AI tự nhắn thảo luận ban ngày (Hybrid Gemini 2.5 Flash + Smart Local AI + Bot Kỵ Sĩ)
             useEffect(() => {
                 if (appMode !== 'HOST' || phase !== 'DAY' || dayStage !== 'DISCUSS') return;
                 const livingBots = players.filter(p => p.isAlive && isBotPlayer(p) && gameState.mutedDayTargetId !== p.id);
                 if (livingBots.length === 0) return;
-                const speakers = shuffleArray(livingBots).slice(0, Math.min(3, livingBots.length));
-                const timers = speakers.map((bot, idx) => setTimeout(() => {
-                    const st = hostStateRef.current;
-                    if (st.phase !== 'DAY' || st.dayStage !== 'DISCUSS') return;
-                    const others = st.players.filter(p => p.isAlive && p.id !== bot.id);
-                    const t = pickRandom(others);
-                    const tpl = pickRandom(BOT_DAY_LINES);
-                    if (t && tpl && hostMessageHandlerRef.current) {
-                        hostMessageHandlerRef.current({
-                            type: 'CHAT',
-                            token: bot.peerToken,
-                            channel: 'all',
-                            text: tpl.replace('{target}', t.name)
+
+                // Ưu tiên Bot Tiên Tri (nếu soi ra Sói) được phát biểu đầu tiên!
+                const seerBots = livingBots.filter(b => b.role?.id === 'tien_tri');
+                const restBots = shuffleArray(livingBots.filter(b => b.role?.id !== 'tien_tri'));
+                const speakers = [...seerBots, ...restBots].slice(0, Math.min(4, livingBots.length));
+                let cancelled = false;
+                const timers = [];
+
+                (async () => {
+                    let geminiMsgs = null;
+                    if (geminiApiKey) {
+                        const stNow = hostStateRef.current;
+                        const res = await callGeminiBotBrain(geminiApiKey, 'DISCUSS', {
+                            players: stNow.players,
+                            gameState: stNow.gameState,
+                            nightCount: stNow.nightCount,
+                            dayStage: stNow.dayStage,
+                            chatMessages: stNow.chatMessages,
+                            botBrain: botBrainRef.current,
+                            targetBots: speakers
                         });
+                        if (cancelled) return;
+                        if (res && Array.isArray(res.messages) && res.messages.length > 0) {
+                            geminiMsgs = res.messages;
+                            setGeminiStatus('ok');
+                        } else {
+                            setGeminiStatus('fallback');
+                        }
                     }
-                }, 1400 + idx * 1800));
-                return () => timers.forEach(clearTimeout);
+                    speakers.forEach((bot, idx) => {
+                        const t = setTimeout(() => {
+                            if (cancelled) return;
+                            const st = hostStateRef.current;
+                            if (st.phase !== 'DAY' || st.dayStage !== 'DISCUSS') return;
+                            const gMsg = geminiMsgs ? geminiMsgs.find(x => Number(x.botId) === bot.id) : null;
+                            const line = (gMsg && String(gMsg.text || '').trim())
+                                || generateLocalBotDayLine(bot, st.players, st.gameState, botBrainRef.current, st.nightCount);
+                            if (line && hostMessageHandlerRef.current) {
+                                parseChatForBotBrain(botBrainRef.current, bot, line, st.players);
+                                hostMessageHandlerRef.current({ type: 'CHAT', token: bot.peerToken, channel: 'all', text: line });
+                            }
+                        }, 1200 + idx * 1700);
+                        timers.push(t);
+                    });
+
+                    // Bot Kỵ Sĩ thông minh: nếu có mục tiêu bị nghi ngờ rất cao (>= 65 điểm, vd Tiên Tri tố Sói) thì tự thách đấu!
+                    const botKnight = livingBots.find(b => b.role?.id === 'ki_si' && !b.skillStripped);
+                    if (botKnight && !gameState.usedKnight && !gameState.villagePowersDisabled) {
+                        const kt = setTimeout(() => {
+                            if (cancelled) return;
+                            const st = hostStateRef.current;
+                            if (st.phase !== 'DAY' || st.gameState.usedKnight) return;
+                            const others = st.players.filter(p => p.isAlive && p.id !== botKnight.id);
+                            const topSus = pickHighestSuspicion(others, botBrainRef.current, false);
+                            if (topSus && (botBrainRef.current.suspicion[topSus.id] || 0) >= 65 && hostMessageHandlerRef.current) {
+                                hostMessageHandlerRef.current({ type: 'DAY_ACTION', token: botKnight.peerToken, kind: 'knight_challenge', targetId: topSus.id });
+                            }
+                        }, 7500);
+                        timers.push(kt);
+                    }
+                })();
+
+                return () => {
+                    cancelled = true;
+                    timers.forEach(clearTimeout);
+                };
             }, [appMode, phase, dayStage, nightCount]);
 
-            // 3. Bot AI tự bỏ phiếu treo cổ khi sang pha VOTE
+            // 3. Bot AI tự bỏ phiếu treo cổ khi sang pha VOTE (Hybrid Gemini + Smart Local AI)
             useEffect(() => {
                 if (appMode !== 'HOST' || phase !== 'DAY' || dayStage !== 'VOTE') return;
                 const votedIds = new Set(ballots.map(b => b.voterId));
@@ -5273,17 +5700,56 @@
                     gameState.mutedDayTargetId !== p.id && !votedIds.has(p.id)
                 );
                 if (pendingBots.length === 0) return;
+                let cancelled = false;
+                const timers = [];
 
-                const timers = pendingBots.map((bot, idx) => setTimeout(() => {
-                    const st = hostStateRef.current;
-                    if (st.phase !== 'DAY' || st.dayStage !== 'VOTE') return;
-                    const targetId = computeBotVoteTarget(bot, st.players, st.gameState);
-                    if (hostMessageHandlerRef.current) {
-                        hostMessageHandlerRef.current({ type: 'CAST_VOTE', token: bot.peerToken, targetId });
+                (async () => {
+                    let geminiVotesMap = null;
+                    if (geminiApiKey) {
+                        const stNow = hostStateRef.current;
+                        const res = await callGeminiBotBrain(geminiApiKey, 'VOTE', {
+                            players: stNow.players,
+                            gameState: stNow.gameState,
+                            nightCount: stNow.nightCount,
+                            dayStage: stNow.dayStage,
+                            chatMessages: stNow.chatMessages,
+                            botBrain: botBrainRef.current,
+                            targetBots: pendingBots
+                        });
+                        if (cancelled) return;
+                        if (res && Array.isArray(res.votes) && res.votes.length > 0) {
+                            geminiVotesMap = {};
+                            res.votes.forEach(v => { geminiVotesMap[Number(v.botId)] = v.targetId === null ? null : Number(v.targetId); });
+                            setGeminiStatus('ok');
+                        } else {
+                            setGeminiStatus('fallback');
+                        }
                     }
-                }, 600 + idx * 350));
+                    pendingBots.forEach((bot, idx) => {
+                        const t = setTimeout(() => {
+                            if (cancelled) return;
+                            const st = hostStateRef.current;
+                            if (st.phase !== 'DAY' || st.dayStage !== 'VOTE') return;
+                            let targetId;
+                            if (geminiVotesMap && Object.prototype.hasOwnProperty.call(geminiVotesMap, bot.id)) {
+                                const gTid = geminiVotesMap[bot.id];
+                                const valid = gTid === null || st.players.some(p => p.id === gTid && p.isAlive && p.id !== bot.id);
+                                targetId = valid ? gTid : computeBotVoteTarget(bot, st.players, st.gameState, botBrainRef.current);
+                            } else {
+                                targetId = computeBotVoteTarget(bot, st.players, st.gameState, botBrainRef.current);
+                            }
+                            if (hostMessageHandlerRef.current) {
+                                hostMessageHandlerRef.current({ type: 'CAST_VOTE', token: bot.peerToken, targetId });
+                            }
+                        }, 550 + idx * 320);
+                        timers.push(t);
+                    });
+                })();
 
-                return () => timers.forEach(clearTimeout);
+                return () => {
+                    cancelled = true;
+                    timers.forEach(clearTimeout);
+                };
             }, [appMode, phase, dayStage, nightCount]);
 
             const enterNight = (targetPlayers, targetNightCount, targetGameState, targetBluffMode = bluffMode) => {
@@ -5862,7 +6328,7 @@
                     const delay = isBot ? 1500 : 15000;
                     const tid = setTimeout(() => {
                         if (isBot) {
-                            const target = pickRandom(validTargets);
+                            const target = pickHighestSuspicion(validTargets, botBrainRef.current, true);
                             if (!target) return;
                             const res = applyDeathEvents(players, [{ id: target.id, cause: 'hunter' }], {
                                 nightCount,
@@ -5901,7 +6367,7 @@
                     const delay = isBot ? 1500 : 15000;
                     const tid = setTimeout(() => {
                         if (isBot) {
-                            const target = pickRandom(validTargets);
+                            const target = pickHighestSuspicion(validTargets, botBrainRef.current, true);
                             if (!target) return;
                             const res = applyDeathEvents(players, [{ id: target.id, cause: 'avenger' }], {
                                 nightCount,
@@ -5931,7 +6397,7 @@
                     const oldMayor = players.find(p => p.id === gameState.mayorId);
                     const delay = (!oldMayor || isBotPlayer(oldMayor)) ? 1500 : 12000;
                     const tid = setTimeout(() => {
-                        const successor = pickRandom(aliveNow);
+                        const successor = pickLowestSuspicion(aliveNow, botBrainRef.current);
                         const nextGS = { ...gameState, pendingMayorSuccessor: false, mayorId: successor ? successor.id : null };
                         const msg = successor ? `👑 Huy hiệu Trưởng Làng được chuyển giao cho ${successor.name}!` : '👑 Không còn ai nhận huy hiệu Trưởng Làng.';
                         finalizeDayAction(players, nextGS, [msg], { autoNight: lynchDoneCount >= maxLynchToday });
@@ -7272,6 +7738,52 @@
                                                 </div>
                                             );
                                         })}
+                                    </div>
+                                </div>
+
+                                {/* V2.3: CẤU HÌNH TRÍ TUỆ BOT AI (SMART LOCAL MIỄN PHÍ HOẶC GẮN GEMINI API KEY) */}
+                                <div className="bg-slate-900/85 border border-indigo-500/40 rounded-2xl p-3 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <svg viewBox="0 0 24 24" className="w-4 h-4 text-indigo-300 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+                                                <path d="M19 3l.7 1.8L21.5 5.5l-1.8.7L19 8l-.7-1.8-1.8-.7 1.8-.7L19 3z" />
+                                            </svg>
+                                            <span className="text-xs font-black text-indigo-200 uppercase tracking-wide truncate">Trí tuệ Bot AI</span>
+                                        </div>
+                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${
+                                            geminiApiKey
+                                                ? geminiStatus === 'fallback'
+                                                    ? 'bg-amber-950/80 border-amber-500/70 text-amber-200'
+                                                    : 'bg-emerald-950/80 border-emerald-400/70 text-emerald-200'
+                                                : 'bg-slate-800 border-slate-600 text-slate-300'
+                                        }`}>
+                                            {geminiApiKey ? (geminiStatus === 'fallback' ? 'Local Smart (Dự phòng)' : 'Gemini 2.5 Flash') : 'Local Smart (Free)'}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <input
+                                            type="password"
+                                            value={geminiApiKey}
+                                            onChange={(e) => handleUpdateGeminiKey(e.target.value)}
+                                            placeholder="Dán Gemini API Key (tùy chọn — bỏ trống chạy Local Smart)..."
+                                            className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-indigo-400 outline-none text-xs text-white placeholder-slate-500"
+                                        />
+                                        {geminiApiKey && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleUpdateGeminiKey('')}
+                                                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-black shrink-0"
+                                            >
+                                                Xóa
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                                        <span>Chỉ lưu cục bộ trên máy Host, hết quota tự lùi về Local Smart.</span>
+                                        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" className="text-indigo-300 hover:text-indigo-200 underline font-bold shrink-0 ml-2">
+                                            Lấy Key Free
+                                        </a>
                                     </div>
                                 </div>
 
