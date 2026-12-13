@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.1 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.1.1 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -2022,6 +2022,7 @@
         const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting }) => {
             const [joinCode, setJoinCode] = useState(initialCode || '');
             const [playerName, setPlayerName] = useState(savedPlayerSession?.name || '');
+            const [customRoomCode, setCustomRoomCode] = useState('');
 
             useEffect(() => {
                 if (initialCode) setJoinCode(initialCode);
@@ -2074,7 +2075,7 @@
                             <input
                                 type="text"
                                 value={joinCode}
-                                onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
+                                onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16))}
                                 placeholder="MÃ PHÒNG"
                                 className="col-span-2 p-3 rounded-xl bg-gray-800 border border-gray-600 text-center font-mono font-black tracking-widest text-yellow-300 uppercase focus:border-red-500 focus:outline-none"
                             />
@@ -2100,19 +2101,30 @@
                         </button>
                     </form>
 
-                    {/* TẠO PHÒNG HOST */}
-                    <button
-                        type="button"
-                        onClick={onCreateRoom}
-                        disabled={isConnecting}
-                        className="w-full p-4 rounded-2xl bg-gradient-to-r from-amber-700 to-red-700 hover:from-amber-600 hover:to-red-600 border border-amber-400/50 text-white font-black text-left flex items-center justify-between shadow-xl mb-3 transition"
-                    >
+                    {/* TẠO PHÒNG HOST (CHO PHÉP TỰ ĐẶT MÃ PHÒNG CHỮ/SỐ TÙY Ý) */}
+                    <div className="w-full p-3.5 rounded-2xl bg-gradient-to-br from-amber-950/90 via-red-950/85 to-slate-950 border border-amber-500/50 shadow-xl mb-3 space-y-2.5">
                         <div>
-                            <div className="text-base uppercase tracking-wide">🏠 Tạo Phòng Online (Chủ Phòng)</div>
-                            <div className="text-[11px] font-medium text-amber-100/90 mt-0.5">Tạo mã phòng, chọn lá bài, chia ngẫu nhiên & chat kín</div>
+                            <div className="text-sm font-black text-amber-200 uppercase tracking-wide">🏠 Tạo Phòng Online (Chủ Phòng)</div>
+                            <div className="text-[11px] font-medium text-amber-100/80 mt-0.5">Tự đặt mã phòng chữ/số tùy ý (bỏ trống sẽ tự tạo ngẫu nhiên)</div>
                         </div>
-                        <span className="text-2xl">➔</span>
-                    </button>
+                        <div className="flex gap-2">
+                            <input
+                                type="text"
+                                value={customRoomCode}
+                                onChange={(e) => setCustomRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16))}
+                                placeholder="Mã tự đặt (VD: 1234, BUBI)..."
+                                className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-black/50 border border-amber-500/40 font-mono text-xs font-black tracking-wider text-yellow-300 uppercase placeholder-amber-200/40 focus:border-amber-400 focus:outline-none"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => onCreateRoom(customRoomCode)}
+                                disabled={isConnecting}
+                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-red-600 hover:from-amber-500 hover:to-red-500 text-white text-xs font-black uppercase tracking-wide shrink-0 shadow-lg transition"
+                            >
+                                Tạo phòng ➔
+                            </button>
+                        </div>
+                    </div>
 
                     {/* CHƠI OFFLINE 1 MÁY */}
                     <button
@@ -3454,7 +3466,7 @@
                 try {
                     const params = new URLSearchParams(window.location.search);
                     const r = params.get('room');
-                    return r ? r.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) : '';
+                    return r ? r.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16) : '';
                 } catch { return ''; }
             }, []);
             const savedPlayerRoom = useMemo(() => {
@@ -3911,10 +3923,13 @@
                 }, 10000);
             };
 
-            const createHostRoom = () => {
+            const createHostRoom = (customCode = '') => {
                 destroyRelay();
                 seenMsgIdsRef.current.clear();
-                const code = generateRoomCode(5);
+                const cleanCustom = typeof customCode === 'string'
+                    ? customCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16)
+                    : '';
+                const code = cleanCustom || generateRoomCode(5);
                 setRoomCode(code);
                 setLobbyMembers([]);
                 setChatMessages([]);
