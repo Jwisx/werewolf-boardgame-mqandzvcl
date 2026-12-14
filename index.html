@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.3 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.3.1 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -2625,6 +2625,7 @@
             const [optWolfSpecial, setOptWolfSpecial] = useState(null); // { mode, targetId }
             const [optOneShotPick, setOptOneShotPick] = useState(null); // string label
             const [armedDaySkill, setArmedDaySkill] = useState(null); // 'knight_challenge' | 'assassin_kill' | null
+            const [gameOverPopupDismissed, setGameOverPopupDismissed] = useState(false);
             // V2.1.3: Giao diện Online kiểu Wolvesville + Tiên Tri lật bài 4s ngay trong ô + Cặp Đôi thấy vai nhau
             const [inlineChatDraft, setInlineChatDraft] = useState('');
             const chatInputRef = useRef(null);
@@ -2855,6 +2856,7 @@
 
             useEffect(() => {
                 if (phase !== 'DAY') setArmedDaySkill(null);
+                if (phase !== 'GAME_OVER') setGameOverPopupDismissed(false);
             }, [phase, roomState?.nightCount]);
 
             const isPendingTargetSelectable = (p) => {
@@ -3339,6 +3341,60 @@
                     })()}
 
 
+                    {/* V2.3.1: POPUP KẾT THÚC VÁN GIỮA MÀN HÌNH — KHÔNG TỰ TẮT, CHỈ ĐÓNG KHI BẤM CHƠI TIẾP HOẶC THOÁT RA */}
+                    {phase === 'GAME_OVER' && roomState?.winResult && !gameOverPopupDismissed && (() => {
+                        const wr = roomState.winResult;
+                        const isWolfWin = wr.code === 'WOLF_WIN';
+                        const isVillWin = wr.code === 'VILLAGE_WIN';
+                        const isLoverWin = wr.code === 'LOVERS_WIN';
+                        const boxCls = isWolfWin
+                            ? 'from-red-950 via-slate-950 to-black border-red-500 shadow-[0_0_40px_rgba(239,68,68,0.45)]'
+                            : isVillWin
+                                ? 'from-emerald-950 via-slate-950 to-black border-emerald-400 shadow-[0_0_40px_rgba(16,185,129,0.45)]'
+                                : isLoverWin
+                                    ? 'from-pink-950 via-slate-950 to-black border-pink-400 shadow-[0_0_40px_rgba(244,114,182,0.45)]'
+                                    : 'from-amber-950 via-slate-950 to-black border-amber-400 shadow-[0_0_40px_rgba(245,158,11,0.45)]';
+                        const accentText = isWolfWin ? 'text-red-300' : isVillWin ? 'text-emerald-300' : isLoverWin ? 'text-pink-300' : 'text-amber-300';
+                        return (
+                            <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5">
+                                <div className={`w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b border-2 text-center space-y-4 ${boxCls}`}>
+                                    <div className="mx-auto w-14 h-14 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
+                                        <svg viewBox="0 0 24 24" className={`w-8 h-8 ${accentText}`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M8 21h8" />
+                                            <path d="M12 17v4" />
+                                            <path d="M7 4h10v5a5 5 0 0 1-10 0V4z" />
+                                            <path d="M7 6H4a2 2 0 0 0 0 4h3" />
+                                            <path d="M17 6h3a2 2 0 0 1 0 4h-3" />
+                                        </svg>
+                                    </div>
+                                    <div className="space-y-1">
+                                        <div className={`text-[11px] font-black uppercase tracking-[0.2em] ${accentText}`}>Kết thúc ván đấu</div>
+                                        <h2 className="text-2xl font-black text-white uppercase tracking-wide leading-tight">{wr.winner}</h2>
+                                    </div>
+                                    <p className="text-xs text-gray-200 leading-relaxed bg-white/5 border border-white/10 rounded-xl p-3">
+                                        {wr.reason}
+                                    </p>
+                                    <div className="grid grid-cols-2 gap-2.5 pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setGameOverPopupDismissed(true)}
+                                            className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-black text-sm shadow-lg transition"
+                                        >
+                                            Chơi tiếp
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={onLeaveRoom}
+                                            className="py-3 rounded-xl bg-slate-800 hover:bg-red-700 active:scale-95 text-gray-200 hover:text-white font-black text-sm border border-white/15 transition"
+                                        >
+                                            Thoát ra
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+
                     {/* KẾT THÚC VÁN (GỌN NỔI BẬT TRÊN LƯỚI) */}
                     {phase === 'GAME_OVER' && roomState?.winResult && (
                         <div className={`mx-2 mt-2 p-3 rounded-2xl border-2 text-center shadow-xl shrink-0 ${
@@ -3413,7 +3469,7 @@
                                             type="button"
                                             disabled={!clickable}
                                             onClick={() => handleTileClick(p)}
-                                            className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative transition min-h-[86px] sm:min-h-[96px] backdrop-blur-sm ${
+                                            className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative transition min-h-[86px] sm:min-h-[96px] ${
                                                 !p.isAlive
                                                     ? 'bg-black/75 border-red-900/80 shadow-inner'
                                                     : isSelected
@@ -3923,6 +3979,10 @@
 
             const mqttClientRef = useRef(null);
             const mqttPendingQueueRef = useRef([]);
+            const joinRetryTimerRef = useRef(null);
+            const broadcastTimerRef = useRef(null);
+            const lastSentSnapRef = useRef(new Map()); // token -> serialized STATE_SYNC string
+            const tabHiddenAtRef = useRef(0);
             const seenMsgIdsRef = useRef(new Set());
             const lastSeenRef = useRef(new Map()); // token -> timestamp ms
             const pingIntervalRef = useRef(null);
@@ -4203,9 +4263,9 @@
                     const opts = {
                         clientId,
                         clean: true,
-                        keepalive: 25,
-                        connectTimeout: 4500,
-                        reconnectPeriod: 2000
+                        keepalive: 20,
+                        connectTimeout: 7000,
+                        reconnectPeriod: 1800
                     };
                     if (will) opts.will = will;
 
@@ -4223,31 +4283,65 @@
                     }
                     activeClient = c;
 
+                    const scheduleMidGameFailover = () => {
+                        clearFailover();
+                        failoverTimer = setTimeout(() => {
+                            if (closed || activeClient !== c || c.connected) return;
+                            try { c.end(true); } catch {}
+                            const nextIdx = (brokerIdx + 1) % MQTT_BROKERS.length;
+                            connectAt(nextIdx);
+                        }, 7000);
+                    };
+
                     clearFailover();
                     failoverTimer = setTimeout(() => {
                         if (!closed && !hasConnectedOnce && activeClient === c) {
                             try { c.end(true); } catch {}
                             connectAt(idx + 1);
                         }
-                    }, 4500);
+                    }, 6500);
 
                     c.on('connect', () => {
                         if (closed || activeClient !== c) return;
                         hasConnectedOnce = true;
                         clearFailover();
                         if (onStatus) onStatus('connected');
-                        subscribeTopics.forEach(t => {
-                            if (t) { try { c.subscribe(t, { qos: 0 }); } catch {} }
-                        });
-                        if (onConnect) onConnect(c, brokerUrl);
+                        const validTopics = (subscribeTopics || []).filter(Boolean);
+                        let fired = false;
+                        const fireOnConnect = () => {
+                            if (fired || closed || activeClient !== c) return;
+                            fired = true;
+                            if (onConnect) onConnect(c, brokerUrl);
+                        };
+                        if (validTopics.length === 0) {
+                            fireOnConnect();
+                        } else {
+                            // V2.3.1: Đợi SUBACK từ broker (tối đa 1.5s) rồi mới gửi JOIN để không bao giờ rớt STATE_SYNC khi mạng lag!
+                            const subFallback = setTimeout(fireOnConnect, 1500);
+                            try {
+                                c.subscribe(validTopics, { qos: 0 }, () => {
+                                    clearTimeout(subFallback);
+                                    fireOnConnect();
+                                });
+                            } catch {
+                                clearTimeout(subFallback);
+                                fireOnConnect();
+                            }
+                        }
                     });
 
                     c.on('reconnect', () => {
-                        if (!closed && activeClient === c && onStatus) onStatus('connecting');
+                        if (!closed && activeClient === c) {
+                            if (onStatus) onStatus('connecting');
+                            scheduleMidGameFailover();
+                        }
                     });
 
                     c.on('offline', () => {
-                        if (!closed && activeClient === c && onStatus) onStatus('connecting');
+                        if (!closed && activeClient === c) {
+                            if (onStatus) onStatus('connecting');
+                            scheduleMidGameFailover();
+                        }
                     });
 
                     c.on('error', () => {
@@ -4303,6 +4397,15 @@
                     clearInterval(hostHeartbeatIntervalRef.current);
                     hostHeartbeatIntervalRef.current = null;
                 }
+                if (joinRetryTimerRef.current) {
+                    clearInterval(joinRetryTimerRef.current);
+                    joinRetryTimerRef.current = null;
+                }
+                if (broadcastTimerRef.current) {
+                    clearTimeout(broadcastTimerRef.current);
+                    broadcastTimerRef.current = null;
+                }
+                lastSentSnapRef.current.clear();
                 mqttPendingQueueRef.current = [];
                 if (mqttClientRef.current) {
                     try {
@@ -4347,8 +4450,10 @@
             const getActiveOnlineTokens = () => {
                 const now = Date.now();
                 const active = [];
+                const st = hostStateRef.current;
+                const graceMs = (st && (st.phase === 'NIGHT' || st.phase === 'DAY' || st.phase === 'GAME_OVER')) ? 180000 : 90000;
                 lastSeenRef.current.forEach((ts, tk) => {
-                    if (now - ts < 35000) active.push(tk);
+                    if (now - ts < graceMs) active.push(tk);
                 });
                 return active;
             };
@@ -4399,25 +4504,58 @@
                 maidTakeover: !!st.maidTakeover
             });
 
-            const broadcastToClients = (override = {}) => {
+            const broadcastToClientsNow = (override = {}) => {
                 if (appMode !== 'HOST' && !override.forceHost) return;
                 const st = { ...hostStateRef.current, ...override };
                 if (!st.roomCode) return;
                 const activeOnline = getActiveOnlineTokens();
+                const inMatch = st.phase === 'NIGHT' || st.phase === 'DAY' || st.phase === 'GAME_OVER';
+                const realPlayersCount = inMatch
+                    ? (st.players || []).filter(p => p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_')).length
+                    : (st.lobbyMembers || []).filter(m => !m.isManual && !m.isBot).length;
+                const allowP2p = realPlayersCount <= 6;
+                // Phòng đông (> 6 máy thật): đóng bớt WebRTC P2P để Host chạy thuần 1 đường MQTT siêu nhẹ!
+                if (!allowP2p && hostRtcPeersRef.current.size > 0) {
+                    hostRtcDcsRef.current.forEach(dc => { try { dc.close(); } catch {} });
+                    hostRtcPeersRef.current.forEach(pc => { try { pc.close(); } catch {} });
+                    hostRtcDcsRef.current.clear();
+                    hostRtcPeersRef.current.clear();
+                }
                 if (override.onlyToken) {
                     const snap = buildSnapshotForToken(st, activeOnline, override.onlyToken);
+                    snap.allowP2p = allowP2p;
+                    const serialized = JSON.stringify(snap);
+                    lastSentSnapRef.current.set(override.onlyToken, serialized);
                     publishToClient(st.roomCode, override.onlyToken, { type: 'STATE_SYNC', state: snap });
                     return;
                 }
                 const onlineSet = new Set(activeOnline);
                 const targetTokens = new Set([
                     ...(st.lobbyMembers || []).filter(m => !m.isManual && !m.isBot && onlineSet.has(m.token)).map(m => m.token),
-                    ...(st.players || []).filter(p => p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_') && onlineSet.has(p.peerToken)).map(p => p.peerToken)
+                    // Trong trận: luôn gửi cho mọi người chơi thật kể cả khi họ vừa out tab tạm thời!
+                    ...(st.players || []).filter(p => p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_') && (inMatch || onlineSet.has(p.peerToken))).map(p => p.peerToken)
                 ]);
                 targetTokens.forEach(token => {
                     const snapshot = buildSnapshotForToken(st, activeOnline, token);
+                    snapshot.allowP2p = allowP2p;
+                    const serialized = JSON.stringify(snapshot);
+                    if (!override.forceResend && lastSentSnapRef.current.get(token) === serialized) return;
+                    lastSentSnapRef.current.set(token, serialized);
                     publishToClient(st.roomCode, token, { type: 'STATE_SYNC', state: snapshot });
                 });
+            };
+
+            // V2.3.1: Gom nhịp broadcast (150ms) để phòng 12-20 người chat/vote cùng lúc không bị bão gói tin!
+            const broadcastToClients = (override = {}) => {
+                if (override.onlyToken || override.forceHost) {
+                    broadcastToClientsNow(override);
+                    return;
+                }
+                if (broadcastTimerRef.current) return;
+                broadcastTimerRef.current = setTimeout(() => {
+                    broadcastTimerRef.current = null;
+                    broadcastToClientsNow();
+                }, 150);
             };
 
             const connectHostRelay = (code) => {
@@ -4506,7 +4644,7 @@
                         setLobbyMembers(prev => prev.filter(m => {
                             if (m.isBot || m.isManual) return true;
                             const last = lastSeenRef.current.get(m.token) || 0;
-                            return (now - last) < 45000;
+                            return (now - last) < 120000;
                         }));
                     }
                 }, 10000);
@@ -4631,7 +4769,6 @@
                 let gotStateSync = false;
                 let mqttConnected = false;
                 let joinRetryCount = 0;
-                let retryTimer = null;
 
                 const startPlayerWebRTC = async () => {
                     if (typeof RTCPeerConnection === 'undefined') return;
@@ -4670,10 +4807,19 @@
                     }
                     if (msg.type === 'STATE_SYNC' && msg.state) {
                         gotStateSync = true;
-                        if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+                        if (joinRetryTimerRef.current) { clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
                         setPlayerConnStatus('connected');
+                        setPlayerJoinError('');
                         setAppMode('PLAYER');
-                        if (!playerRtcPcRef.current) startPlayerWebRTC();
+                        if (msg.state.allowP2p !== false && !playerRtcPcRef.current) {
+                            startPlayerWebRTC();
+                        } else if (msg.state.allowP2p === false && playerRtcPcRef.current) {
+                            try { playerRtcDcRef.current?.close(); } catch {}
+                            try { playerRtcPcRef.current?.close(); } catch {}
+                            playerRtcDcRef.current = null;
+                            playerRtcPcRef.current = null;
+                            setP2pConnected(false);
+                        }
                         const hydrated = hydratePlayerViewState(msg.state);
                         setPlayerRoomState(prev => {
                             const prevCount = prev?.chatMessages?.length || 0;
@@ -4703,7 +4849,7 @@
                             };
                         });
                     } else if (msg && msg.type === 'KICKED') {
-                        if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+                        if (joinRetryTimerRef.current) { clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
                         destroyRelay();
                         setAppMode('HOME');
                         setPlayerRoomState(null);
@@ -4740,7 +4886,7 @@
                         try { handleIncomingPlayerMsg(JSON.parse(raw)); } catch {}
                     },
                     onAllFailed: (errMsg) => {
-                        if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+                        if (joinRetryTimerRef.current) { clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
                         setPlayerConnStatus('disconnected');
                         setPlayerJoinError(errMsg);
                     }
@@ -4755,19 +4901,23 @@
                     }
                 };
 
-                retryTimer = setInterval(() => {
-                    if (gotStateSync) { clearInterval(retryTimer); retryTimer = null; return; }
+                joinRetryTimerRef.current = setInterval(() => {
+                    if (gotStateSync) {
+                        clearInterval(joinRetryTimerRef.current);
+                        joinRetryTimerRef.current = null;
+                        return;
+                    }
                     joinRetryCount += 1;
-                    if (joinRetryCount <= 6) {
+                    if (joinRetryCount <= 10) {
                         if (mqttConnected) sendJoinPacket();
                     } else {
-                        clearInterval(retryTimer);
-                        retryTimer = null;
+                        clearInterval(joinRetryTimerRef.current);
+                        joinRetryTimerRef.current = null;
                         setPlayerConnStatus('disconnected');
                         if (!mqttConnected) {
-                            setPlayerJoinError('Không kết nối được máy chủ WebSocket. Hãy thử chuyển Wi-Fi/4G hoặc mở bằng Safari/Chrome ngoài.');
+                            setPlayerJoinError('Mạng đang chậm hoặc không nối được máy chủ. Bấm "Vào lại" để thử tiếp.');
                         } else {
-                            setPlayerJoinError(`Chưa thấy phản hồi từ phòng ${cleanCode}. Hãy kiểm tra lại mã phòng hoặc đảm bảo máy Chủ phòng đang mở.`);
+                            setPlayerJoinError(`Chưa thấy phản hồi từ phòng ${cleanCode}. Đảm bảo máy Chủ phòng đang mở rồi bấm "Vào lại".`);
                         }
                     }
                 }, 2000);
@@ -4785,23 +4935,31 @@
                 }, 15000);
             };
 
-            // Tự nối lại ngay khi chuyển từ Zalo/Messenger quay lại Safari trên iPhone!
+            // V2.3.1: Chống socket "xác sống" khi chuyển tab sang Zalo/Messenger/Gemini rồi quay lại Safari trên iPhone!
             useEffect(() => {
                 const handleResume = () => {
-                    if (document.visibilityState === 'hidden') return;
+                    if (document.visibilityState === 'hidden') {
+                        tabHiddenAtRef.current = Date.now();
+                        return;
+                    }
                     const now = Date.now();
                     if (now - hostLastResumeRef.current < 1500) return;
                     hostLastResumeRef.current = now;
+                    const awayMs = tabHiddenAtRef.current > 0 ? (now - tabHiddenAtRef.current) : 0;
+                    tabHiddenAtRef.current = 0;
+                    const likelyFrozen = awayMs >= 4000;
+
                     if (appMode === 'HOST' && roomCode) {
                         const c = mqttClientRef.current;
-                        if (!c || !c.connected) {
+                        if (!c || !c.connected || likelyFrozen) {
+                            lastSentSnapRef.current.clear();
                             connectHostRelay(roomCode);
                         } else {
-                            broadcastToClients({ forceHost: true, roomCode });
+                            broadcastToClients({ forceHost: true, forceResend: true, roomCode });
                         }
                     } else if (appMode === 'PLAYER' && myPlayerInfo) {
                         const c = mqttClientRef.current;
-                        if (!c || !c.connected) {
+                        if (!c || !c.connected || likelyFrozen) {
                             joinRoomAsPlayer(myPlayerInfo.roomCode, myPlayerInfo.name, myPlayerInfo.token);
                         } else {
                             postRelay(getHostTopic(myPlayerInfo.roomCode), { type: 'JOIN', token: myPlayerInfo.token, name: myPlayerInfo.name });
@@ -5018,6 +5176,11 @@
                 if (!senderToken) return;
 
                 if (msg.type === 'RTC_OFFER' && msg.sdp && typeof RTCPeerConnection !== 'undefined') {
+                    const realCnt = Math.max(
+                        (st.lobbyMembers || []).filter(m => !m.isManual && !m.isBot).length,
+                        (st.players || []).filter(p => p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_')).length
+                    );
+                    if (realCnt > 6) return;
                     (async () => {
                         try {
                             const oldPc = hostRtcPeersRef.current.get(senderToken);
