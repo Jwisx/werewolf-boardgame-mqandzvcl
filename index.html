@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.4 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.4.1 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.4';
+        const APP_VERSION = '2.4.1';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -3133,6 +3133,7 @@
             const lastSeerTsRef = useRef(0);
             const inlineChatEndRef = useRef(null);
             const prevPublicAliveRef = useRef({});
+            const flashDeadTimersRef = useRef({});
             const [flashingDeadIds, setFlashingDeadIds] = useState([]);
 
             // V2.2.1: Khóa khung màn hình bám sát visualViewport trên Safari iPhone để bàn phím ảo không đẩy lệch trang
@@ -3245,10 +3246,19 @@
                 }
             }, [myPlayer?.isAlive]);
 
-            // V2.3.2: Phát hiện bất kỳ ai vừa chết -> nháy đỏ ô vuông 1.8s cho cả phòng thấy rồi mới hiện bia mộ!
+            // V2.3.2 + V2.4.1: Phát hiện bất kỳ ai vừa chết -> nháy đỏ ô vuông 1.8s cho cả phòng thấy rồi mới hiện bia mộ!
+            // Lưu timer từng người trong ref riêng để không bị hủy khi có gói STATE_SYNC mới trong lúc đang nháy đỏ.
+            useEffect(() => {
+                return () => {
+                    Object.values(flashDeadTimersRef.current).forEach(clearTimeout);
+                    flashDeadTimersRef.current = {};
+                };
+            }, []);
             useEffect(() => {
                 if (phase !== 'NIGHT' && phase !== 'DAY' && phase !== 'GAME_OVER') {
                     prevPublicAliveRef.current = {};
+                    Object.values(flashDeadTimersRef.current).forEach(clearTimeout);
+                    flashDeadTimersRef.current = {};
                     setFlashingDeadIds([]);
                     return;
                 }
@@ -3263,10 +3273,15 @@
                 prevPublicAliveRef.current = nextMap;
                 if (newlyDead.length > 0) {
                     setFlashingDeadIds(prev => Array.from(new Set([...prev, ...newlyDead])));
-                    const tid = setTimeout(() => {
-                        setFlashingDeadIds(prev => prev.filter(id => !newlyDead.includes(id)));
-                    }, 1800);
-                    return () => clearTimeout(tid);
+                    newlyDead.forEach(deadId => {
+                        if (flashDeadTimersRef.current[deadId]) {
+                            clearTimeout(flashDeadTimersRef.current[deadId]);
+                        }
+                        flashDeadTimersRef.current[deadId] = setTimeout(() => {
+                            delete flashDeadTimersRef.current[deadId];
+                            setFlashingDeadIds(prev => prev.filter(id => id !== deadId));
+                        }, 1800);
+                    });
                 }
             }, [phase, publicPlayers]);
 
