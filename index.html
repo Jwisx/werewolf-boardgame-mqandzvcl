@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.3.3 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.3.4 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -75,6 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
+        const APP_VERSION = '2.3.4';
         const { useState, useEffect, useMemo, useRef } = React;
 
         // === ENGINE_START ===
@@ -2578,6 +2579,7 @@
             const [joinCode, setJoinCode] = useState(initialCode || '');
             const [playerName, setPlayerName] = useState(savedPlayerSession?.name || '');
             const [customRoomCode, setCustomRoomCode] = useState('');
+            const [createModalOpen, setCreateModalOpen] = useState(false);
             const customRoomInputRef = useRef(null);
 
             useEffect(() => {
@@ -2585,11 +2587,21 @@
             }, [initialCode]);
 
             useEffect(() => {
-                if (createError && customRoomInputRef.current) {
-                    customRoomInputRef.current.focus();
-                    try { customRoomInputRef.current.select(); } catch {}
+                if (createError) setCreateModalOpen(true);
+                if ((createModalOpen || createError) && customRoomInputRef.current) {
+                    setTimeout(() => {
+                        if (!customRoomInputRef.current) return;
+                        customRoomInputRef.current.focus();
+                        if (createError) { try { customRoomInputRef.current.select(); } catch {} }
+                    }, 60);
                 }
-            }, [createError]);
+            }, [createModalOpen, createError]);
+
+            const handleCreateSubmit = (e) => {
+                e.preventDefault();
+                if (isConnecting || isCheckingRoom) return;
+                onCreateRoom(customRoomCode);
+            };
 
             const handleJoinSubmit = (e) => {
                 e.preventDefault();
@@ -2608,7 +2620,7 @@
                         <h1 className="text-3xl font-black text-red-500 tracking-[0.15em] drop-shadow-[0_2px_10px_rgba(239,68,68,0.4)]">
                             WOLF MASTER
                         </h1>
-                        <p className="text-xs text-gray-400 mt-1">Ma Sói chuẩn BGV.VN • Chơi kín trên điện thoại</p>
+                        <p className="text-xs text-gray-400 mt-1">by mqandzvcl • Version {APP_VERSION}</p>
                     </div>
 
                     {savedPlayerSession && (
@@ -2664,39 +2676,106 @@
                         </button>
                     </form>
 
-                    {/* TẠO PHÒNG HOST (CHO PHÉP TỰ ĐẶT MÃ PHÒNG CHỮ/SỐ TÙY Ý) */}
-                    <div className="w-full p-3.5 rounded-2xl bg-gradient-to-br from-amber-950/90 via-red-950/85 to-slate-950 border border-amber-500/50 shadow-xl mb-3 space-y-2.5">
-                        <div>
-                            <div className="text-sm font-black text-amber-200 uppercase tracking-wide">🏠 Tạo Phòng Online (Chủ Phòng)</div>
-                            <div className="text-[11px] font-medium text-amber-100/80 mt-0.5">Tự đặt mã phòng chữ/số tùy ý (bỏ trống sẽ tự tạo ngẫu nhiên)</div>
-                        </div>
-                        <div className="flex gap-2">
-                            <input
-                                ref={customRoomInputRef}
-                                type="text"
-                                value={customRoomCode}
-                                onChange={(e) => {
-                                    setCustomRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16));
-                                    if (createError && onClearCreateError) onClearCreateError();
-                                }}
-                                placeholder="Mã tự đặt (VD: 1234, BUBI)..."
-                                className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-black/50 border font-mono text-xs font-black tracking-wider text-yellow-300 uppercase placeholder-amber-200/40 focus:outline-none ${createError ? 'border-red-500 ring-1 ring-red-500/60' : 'border-amber-500/40 focus:border-amber-400'}`}
-                            />
-                            <button
-                                type="button"
-                                onClick={() => onCreateRoom(customRoomCode)}
-                                disabled={isConnecting || isCheckingRoom}
-                                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-red-600 hover:from-amber-500 hover:to-red-500 disabled:from-gray-700 disabled:to-gray-700 disabled:text-gray-300 text-white text-xs font-black uppercase tracking-wide shrink-0 shadow-lg transition"
-                            >
-                                {isCheckingRoom ? '⏳ Đang kiểm tra...' : 'Tạo phòng ➔'}
-                            </button>
-                        </div>
-                        {createError && (
-                            <div className="p-2.5 rounded-xl bg-red-950/85 border border-red-600/80 text-red-200 text-xs font-semibold">
-                                ⚠️ {createError}
+                    {/* V2.3.4: TẠO PHÒNG 2 BƯỚC — BẤM TẠO PHÒNG -> NHẬP MÃ PHÒNG -> TẠO */}
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (createError && onClearCreateError) onClearCreateError();
+                            setCreateModalOpen(true);
+                        }}
+                        disabled={isConnecting}
+                        className="w-full p-3.5 rounded-2xl bg-gradient-to-br from-amber-950/90 via-red-950/85 to-slate-950 hover:from-amber-900/90 hover:via-red-900/85 border border-amber-500/60 shadow-xl mb-3 text-left flex items-center justify-between gap-3 transition active:scale-[0.99]"
+                    >
+                        <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/50 text-amber-300 flex items-center justify-center shrink-0">
+                                <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M12 5v14" />
+                                    <path d="M5 12h14" />
+                                </svg>
+                            </span>
+                            <div className="min-w-0">
+                                <div className="text-sm font-black text-amber-200 uppercase tracking-wide">Tạo Phòng Online (Chủ Phòng)</div>
+                                <div className="text-[11px] font-medium text-amber-100/75 mt-0.5">Mở phòng mới, tự đặt mã và mời bạn bè vào chơi</div>
                             </div>
-                        )}
-                    </div>
+                        </div>
+                        <svg viewBox="0 0 24 24" className="w-5 h-5 text-amber-300 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M9 18l6-6-6-6" />
+                        </svg>
+                    </button>
+
+                    {createModalOpen && (
+                        <div
+                            onClick={() => { if (!isCheckingRoom) setCreateModalOpen(false); }}
+                            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+                        >
+                            <form
+                                onSubmit={handleCreateSubmit}
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-full max-w-sm p-5 rounded-3xl bg-gradient-to-b from-slate-900 via-slate-950 to-black border-2 border-amber-500/70 shadow-[0_0_40px_rgba(245,158,11,0.28)] space-y-4"
+                            >
+                                <div className="flex items-center justify-between gap-2">
+                                    <div>
+                                        <div className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400">Chủ phòng</div>
+                                        <h3 className="text-lg font-black text-white uppercase tracking-wide">Nhập Mã Phòng</h3>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={isCheckingRoom}
+                                        onClick={() => setCreateModalOpen(false)}
+                                        className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-gray-300 flex items-center justify-center transition"
+                                        aria-label="Đóng"
+                                    >
+                                        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                            <line x1="18" y1="6" x2="6" y2="18" />
+                                            <line x1="6" y1="6" x2="18" y2="18" />
+                                        </svg>
+                                    </button>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <input
+                                        ref={customRoomInputRef}
+                                        type="text"
+                                        value={customRoomCode}
+                                        onChange={(e) => {
+                                            setCustomRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16));
+                                            if (createError && onClearCreateError) onClearCreateError();
+                                        }}
+                                        placeholder="VD: 1234, BUBI (hoặc để trống)"
+                                        className={`w-full px-3.5 py-3 rounded-xl bg-black/60 border font-mono text-sm font-black tracking-widest text-yellow-300 uppercase text-center placeholder-gray-500 focus:outline-none ${createError ? 'border-red-500 ring-1 ring-red-500/60' : 'border-amber-500/50 focus:border-amber-400'}`}
+                                    />
+                                    <p className="text-[11px] text-gray-400 text-center">Tự đặt mã chữ/số tùy ý — bỏ trống sẽ tự tạo ngẫu nhiên</p>
+                                </div>
+
+                                {createError && (
+                                    <div className="p-2.5 rounded-xl bg-red-950/85 border border-red-600/80 text-red-200 text-xs font-semibold">
+                                        {createError}
+                                    </div>
+                                )}
+
+                                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                                    <button
+                                        type="button"
+                                        disabled={isCheckingRoom}
+                                        onClick={() => {
+                                            if (createError && onClearCreateError) onClearCreateError();
+                                            setCreateModalOpen(false);
+                                        }}
+                                        className="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-gray-200 font-black text-xs uppercase tracking-wider border border-white/10 transition"
+                                    >
+                                        Hủy
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={isConnecting || isCheckingRoom}
+                                        className="py-3 rounded-xl bg-gradient-to-r from-amber-600 to-red-600 hover:from-amber-500 hover:to-red-500 disabled:from-gray-700 disabled:to-gray-700 disabled:text-gray-300 text-white font-black text-xs uppercase tracking-wider shadow-lg transition"
+                                    >
+                                        {isCheckingRoom ? 'Đang kiểm tra...' : 'Tạo'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    )}
 
                     {/* CHƠI OFFLINE 1 MÁY */}
                     <button
