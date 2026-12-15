@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.3.1 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.3.2 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -944,6 +944,7 @@
         const getHostTopic = (code) => `wolfmaster/v22/${String(code || '').trim().toUpperCase()}/host`;
         const getClientTopic = (code, token) => `wolfmaster/v22/${String(code || '').trim().toUpperCase()}/c/${String(token || '').replace(/[^a-zA-Z0-9_-]/g, '')}`;
         const getPresenceTopic = (code) => `wolfmaster/v22/${String(code || '').trim().toUpperCase()}/presence`;
+        const getChatTopic = (code) => `wolfmaster/v22/${String(code || '').trim().toUpperCase()}/chat`;
 
         // V18: WebRTC Direct P2P DataChannel (100% Free Google STUN — 2~35ms ping VN/LAN, tự fallback ntfy HTTPS 443)
         const RTC_CONFIG = {
@@ -1067,6 +1068,18 @@
             'ba_anh_em', 'soi_anh', 'soi_em', 'hoang_da', 'anh_tu'
         ]);
 
+        const isNight1RolePending = (player, gameState) => {
+            if (!player || !player.isAlive || !player.role) return false;
+            const rid = player.role.id;
+            if (rid === 'cupid') return (gameState?.lovers || []).length < 2;
+            if (rid === 'hoang_da') return gameState?.wildModelId === null || gameState?.wildModelId === undefined;
+            if (rid === 'anh_tu') return gameState?.shadowTargetId === null || gameState?.shadowTargetId === undefined;
+            if (rid === 'soi_lai') return player.faction === 'Sói/Dân';
+            if (rid === 'ke_bao_thu') return player.faction === 'Phe 3';
+            if (rid === 'ke_trom') return true;
+            return false;
+        };
+
         const hasPriorityInitRoles = (players, nightCount) => {
             if (nightCount !== 1) return false;
             return (players || []).some(p => p.isAlive && p.role && NIGHT_INIT_ROLE_IDS.has(p.role.id));
@@ -1183,6 +1196,29 @@
                         whiteWolfKillId: nightData?.whiteWolfKillId ?? null
                     },
                     extraData: {}
+                };
+            }
+
+            // V2.3.2: Nếu vai Đêm 1 bị lag chưa kịp bấm ở Đêm 1 -> sang Đêm 2+ vẫn gọi dậy dùng tiếp đến khi xong!
+            if (roleObj.onlyNight1 && nightCount >= 2 && isNight1RolePending(player, gameState) && rid !== 'bo_lao') {
+                const retryStepKey = `${nightCount}_MAIN_${rid}`;
+                return {
+                    stepKey: retryStepKey,
+                    stepId: rid,
+                    stepName: roleObj.name,
+                    stepImg: roleObj.img,
+                    actionType: roleObj.actionType,
+                    effect: roleObj.effect || '',
+                    prompt: roleObj.prompt,
+                    maxSelect: roleObj.actionType === 'choose_2' ? 2 : 1,
+                    disabledIds: [],
+                    mySubmission: (nightSubmissions?.[retryStepKey] || {})[player.id] || null,
+                    extraData: {
+                        thiefPool: rid === 'ke_trom' ? (gameState?.thiefPool || []).map(x => {
+                            const r = getRoleById(x);
+                            return { id: x, name: r ? r.name : x, type: r ? r.type : '', img: r ? r.img : CARD_BACK_IMG };
+                        }) : []
+                    }
                 };
             }
 
@@ -1470,7 +1506,7 @@
             const isLittleGirlPeeking = viewerPlayer?.role?.id === 'co_be' && viewerPlayer.isAlive && !viewerPlayer.skillStripped && !gameState?.villagePowersDisabled && phase === 'NIGHT' && nightCount >= 2;
             const filteredChat = (chatMessages || [])
                 .filter(m => allowedSet.has(m.channel))
-                .slice(-15)
+                .slice(-120)
                 .map(m => (isLittleGirlPeeking && m.channel === 'wolves' && !m.isHost) ? { ...m, senderName: 'Tiếng thì thầm Sói' } : m);
 
             const myBallot = viewerId !== null ? (ballots.find(b => b.voterId === viewerId) || null) : null;
@@ -1591,6 +1627,7 @@
                 nightLeft,
                 nightRunning,
                 morningReport,
+                lastLynchNotice: gameState?.lastLynchNotice || null,
                 winResult: isGameOver ? winResult : null,
                 discussLeft,
                 discussRunning,
@@ -2594,6 +2631,7 @@
             roomState,
             connStatus,
             onReconnect,
+            onRequestSync,
             onLeaveRoom,
             onSendNightAction,
             onSendVote,
@@ -2628,11 +2666,16 @@
             const [gameOverPopupDismissed, setGameOverPopupDismissed] = useState(false);
             // V2.1.3: Giao diện Online kiểu Wolvesville + Tiên Tri lật bài 4s ngay trong ô + Cặp Đôi thấy vai nhau
             const [inlineChatDraft, setInlineChatDraft] = useState('');
+            const [optimisticChats, setOptimisticChats] = useState([]);
             const chatInputRef = useRef(null);
+            const chatScrollRef = useRef(null);
+            const isNearBottomRef = useRef(true);
             const [vpBox, setVpBox] = useState(null);
             const [seerTileReveal, setSeerTileReveal] = useState(null); // { targetId, roleId, roleName, isWolf, fading }
             const lastSeerTsRef = useRef(0);
             const inlineChatEndRef = useRef(null);
+            const prevPublicAliveRef = useRef({});
+            const [flashingDeadIds, setFlashingDeadIds] = useState([]);
 
             // V2.2.1: Khóa khung màn hình bám sát visualViewport trên Safari iPhone để bàn phím ảo không đẩy lệch trang
             useEffect(() => {
@@ -2700,6 +2743,16 @@
                 return () => clearInterval(iv);
             }, [phase, dayStage, roomState?.voteRunning]);
 
+            // V2.3.2: Nếu đồng hồ Player về 0s quá 3 giây mà chưa thấy chuyển cảnh -> tự xin đồng bộ lại từ Host
+            useEffect(() => {
+                const isAtZero = (phase === 'NIGHT' && localNightLeft === 0) || (phase === 'DAY' && dayStage === 'VOTE' && localVoteLeft === 0);
+                if (!isAtZero) return;
+                const tid = setTimeout(() => {
+                    onRequestSync && onRequestSync();
+                }, 3000);
+                return () => clearTimeout(tid);
+            }, [phase, dayStage, localNightLeft, localVoteLeft]);
+
             // Reset local selection whenever active night step changes
             useEffect(() => {
                 setSelectedTargets([]);
@@ -2734,7 +2787,32 @@
                 }
             }, [myPlayer?.isAlive]);
 
-            // V2.1: Khi bắt đầu ván (Đêm 1) hiện Popup lá bài 5 giây -> hết 5 giây tự hiện Popup ĐÊM THỨ 1
+            // V2.3.2: Phát hiện bất kỳ ai vừa chết -> nháy đỏ ô vuông 1.8s cho cả phòng thấy rồi mới hiện bia mộ!
+            useEffect(() => {
+                if (phase !== 'NIGHT' && phase !== 'DAY' && phase !== 'GAME_OVER') {
+                    prevPublicAliveRef.current = {};
+                    setFlashingDeadIds([]);
+                    return;
+                }
+                const newlyDead = [];
+                const nextMap = {};
+                (publicPlayers || []).forEach(p => {
+                    nextMap[p.id] = !!p.isAlive;
+                    if (prevPublicAliveRef.current[p.id] === true && p.isAlive === false) {
+                        newlyDead.push(p.id);
+                    }
+                });
+                prevPublicAliveRef.current = nextMap;
+                if (newlyDead.length > 0) {
+                    setFlashingDeadIds(prev => Array.from(new Set([...prev, ...newlyDead])));
+                    const tid = setTimeout(() => {
+                        setFlashingDeadIds(prev => prev.filter(id => !newlyDead.includes(id)));
+                    }, 1800);
+                    return () => clearTimeout(tid);
+                }
+            }, [phase, publicPlayers]);
+
+            // V2.1 + V2.3.2: Khi bắt đầu ván (Đêm 1) hiện Popup lá bài 5s -> Đêm tiếp theo hoặc Trời sáng (đợi nháy đỏ 1.8s nếu có người chết)
             useEffect(() => {
                 if (phase !== 'NIGHT' && phase !== 'DAY') {
                     prevPhaseKeyRef.current = null;
@@ -2754,13 +2832,22 @@
                         setRoleIntroPopup(true);
                         return;
                     }
-                    setPhaseBannerPopup({
-                        kind: phase,
-                        nightCount: nc,
-                        report: phase === 'DAY' ? (roomState?.morningReport || null) : null
-                    });
-                    const tid = setTimeout(() => setPhaseBannerPopup(null), phase === 'DAY' ? 4000 : 2500);
-                    return () => clearTimeout(tid);
+                    const hasMorningDeaths = phase === 'DAY' && (roomState?.morningReport?.deadNames?.length || 0) > 0;
+                    const showDelay = hasMorningDeaths ? 1850 : 0;
+                    let hideTid = null;
+                    const showTid = setTimeout(() => {
+                        setPhaseBannerPopup({
+                            kind: phase,
+                            nightCount: nc,
+                            report: phase === 'DAY' ? (roomState?.morningReport || null) : null,
+                            lynchNotice: phase === 'NIGHT' ? (roomState?.lastLynchNotice || null) : null
+                        });
+                        hideTid = setTimeout(() => setPhaseBannerPopup(null), phase === 'DAY' ? 4000 : 3000);
+                    }, showDelay);
+                    return () => {
+                        clearTimeout(showTid);
+                        if (hideTid) clearTimeout(hideTid);
+                    };
                 }
             }, [phase, roomState?.nightCount, myPlayer?.role?.id]);
 
@@ -2795,11 +2882,22 @@
                 }
             }, [phase, dayStage, myPlayer?.isAlive, allowedChannels.join(',')]);
 
+            // V2.3.2: Xóa tin optimistic khi server đã xác nhận + chỉ tự cuộn xuống khi người dùng đang ở đáy khung chat
             useEffect(() => {
-                if (inlineChatEndRef.current) {
+                if (optimisticChats.length === 0) return;
+                const serverIds = new Set((roomState?.chatMessages || []).map(m => m.id));
+                setOptimisticChats(prev => prev.filter(m => !serverIds.has(m.id)));
+            }, [roomState?.chatMessages?.length]);
+
+            useEffect(() => {
+                if (phase === 'HOST_LOBBY' || phase === 'SETUP_DECK') setOptimisticChats([]);
+            }, [phase]);
+
+            useEffect(() => {
+                if (isNearBottomRef.current && inlineChatEndRef.current) {
                     inlineChatEndRef.current.scrollIntoView({ behavior: 'smooth' });
                 }
-            }, [roomState?.chatMessages?.length, activeChatChannel]);
+            }, [roomState?.chatMessages?.length, optimisticChats.length, activeChatChannel]);
 
             // Xóa trạng thái lạc quan ngay khi Host xác nhận trùng khớp hoặc sang pha mới
             useEffect(() => {
@@ -3007,7 +3105,12 @@
                 setTimeout(() => setPhaseBannerPopup(null), 2500);
             };
             const curCh = allowedChannels.includes(activeChatChannel) ? activeChatChannel : (allowedChannels[0] || 'all');
-            const chMsgs = (roomState?.chatMessages || []).filter(m => m.channel === curCh);
+            const serverChMsgs = (roomState?.chatMessages || []).filter(m => m.channel === curCh);
+            const serverIds = new Set(serverChMsgs.map(m => m.id));
+            const chMsgs = [
+                ...serverChMsgs,
+                ...optimisticChats.filter(m => m.channel === curCh && !serverIds.has(m.id))
+            ];
             const canSendCur = !!(roomState?.sendPermissions && roomState.sendPermissions[curCh]);
             const deckEntries = Object.entries(roomState?.deckRoles || {})
                 .map(([rid, count]) => ({ role: getRoleById(rid), count }))
@@ -3081,11 +3184,23 @@
                             className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
                         >
                             {phaseBannerPopup.kind === 'NIGHT' ? (
-                                <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-indigo-950 via-slate-950 to-black border-2 border-indigo-400/80 text-center space-y-2 shadow-[0_0_45px_rgba(99,102,241,0.5)]">
+                                <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-indigo-950 via-slate-950 to-black border-2 border-indigo-400/80 text-center space-y-2.5 shadow-[0_0_45px_rgba(99,102,241,0.5)]">
                                     <div className="text-5xl">🌙</div>
-                                    <div className="text-xs font-black uppercase tracking-[0.2em] text-indigo-300">Màn đêm buông xuống</div>
-                                    <h2 className="text-2xl font-black text-white uppercase">ĐÊM THỨ {phaseBannerPopup.nightCount}</h2>
-                                    <p className="text-xs text-gray-300">Cả làng nhắm mắt — các chức năng ban đêm bắt đầu hành động!</p>
+                                    {phaseBannerPopup.lynchNotice?.name ? (
+                                        <>
+                                            <div className="p-2.5 rounded-2xl bg-red-950/85 border border-red-500/80 text-sm font-black text-red-200">
+                                                {phaseBannerPopup.lynchNotice.name} đã bị cả làng treo cổ
+                                            </div>
+                                            <h2 className="text-xl font-black text-white uppercase tracking-wide">Trời tối dân làng mau đi ngủ</h2>
+                                            <div className="text-xs font-bold text-indigo-300 uppercase">ĐÊM THỨ {phaseBannerPopup.nightCount}</div>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <div className="text-xs font-black uppercase tracking-[0.2em] text-indigo-300">Màn đêm buông xuống</div>
+                                            <h2 className="text-2xl font-black text-white uppercase">ĐÊM THỨ {phaseBannerPopup.nightCount}</h2>
+                                            <p className="text-xs text-gray-300">Cả làng nhắm mắt — các chức năng ban đêm bắt đầu hành động!</p>
+                                        </>
+                                    )}
                                 </div>
                             ) : (() => {
                                 const liveRep = roomState?.morningReport || phaseBannerPopup.report;
@@ -3462,6 +3577,7 @@
                                     const isSelected = (phase === 'NIGHT' && (selectedTargets.includes(p.id) || isPoisonTarget || isFireTarget || isServerNightPick || (activeTurn?.actionType === 'wolf_pack' && effWolfTarget === p.id))) ||
                                                        (phase === 'DAY' && dayStage === 'VOTE' && effDayTarget === p.id);
                                     const clickable = selectableNight || selectablePending || selectableArmedDay || selectableVote;
+                                    const isDeathFlashing = flashingDeadIds.includes(p.id);
 
                                     return (
                                         <button
@@ -3470,7 +3586,9 @@
                                             disabled={!clickable}
                                             onClick={() => handleTileClick(p)}
                                             className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative transition min-h-[86px] sm:min-h-[96px] ${
-                                                !p.isAlive
+                                                isDeathFlashing
+                                                    ? 'bg-red-700/90 border-red-300 ring-2 ring-red-400 animate-pulse shadow-[0_0_20px_rgba(239,68,68,0.85)]'
+                                                    : !p.isAlive
                                                     ? 'bg-black/75 border-red-900/80 shadow-inner'
                                                     : isSelected
                                                         ? 'bg-red-900/80 border-yellow-400 ring-2 ring-yellow-400 scale-[1.02] shadow-lg'
@@ -3490,7 +3608,7 @@
 
                                             {/* GIỮA: AVATAR HOẶC BIA MỘ TO */}
                                             <div className="relative my-0.5 flex items-center justify-center">
-                                                {!p.isAlive ? (
+                                                {!p.isAlive && !isDeathFlashing ? (
                                                     <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-b from-slate-800/90 to-black border border-red-700/80 flex items-center justify-center shadow-[0_0_12px_rgba(220,38,38,0.35)]">
                                                         <span className="text-3xl sm:text-4xl leading-none select-none">🪦</span>
                                                     </div>
@@ -3839,7 +3957,15 @@
                                 </div>
                             )}
 
-                            <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1.5 space-y-1">
+                            <div
+                                ref={chatScrollRef}
+                                onScroll={() => {
+                                    const el = chatScrollRef.current;
+                                    if (!el) return;
+                                    isNearBottomRef.current = (el.scrollHeight - el.scrollTop - el.clientHeight) < 64;
+                                }}
+                                className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1.5 space-y-1"
+                            >
                                 {chMsgs.length === 0 ? (
                                     <div className="text-center text-gray-500 text-[11px] py-4">
                                         {curCh === 'wolves' ? '🐺 Kênh Sói — chỉ phe Sói thấy trong đêm.' :
@@ -3876,7 +4002,19 @@
                                     e.preventDefault();
                                     const txt = inlineChatDraft.trim();
                                     if (!txt || !canSendCur) return;
-                                    onSendChat(curCh, txt);
+                                    const clientMsgId = `cm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+                                    const nowD = new Date();
+                                    const timeStr = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
+                                    isNearBottomRef.current = true;
+                                    setOptimisticChats(prev => [...prev.slice(-20), {
+                                        id: clientMsgId,
+                                        channel: curCh,
+                                        senderName: myName,
+                                        isHost: false,
+                                        text: txt,
+                                        time: timeStr
+                                    }]);
+                                    onSendChat(curCh, txt, clientMsgId);
                                     setInlineChatDraft('');
                                     if (chatInputRef.current) chatInputRef.current.blur();
                                     setTimeout(() => { try { window.scrollTo(0, 0); } catch {} }, 60);
@@ -4584,7 +4722,7 @@
                 };
 
                 const session = openMqttSession({
-                    subscribeTopics: [getHostTopic(code)],
+                    subscribeTopics: [getHostTopic(code), getChatTopic(code)],
                     will: {
                         topic: presenceTopic,
                         payload: '',
@@ -4766,6 +4904,7 @@
                 setRoomCode(cleanCode);
 
                 const clientTopic = getClientTopic(cleanCode, token);
+                const chatTopic = getChatTopic(cleanCode);
                 let gotStateSync = false;
                 let mqttConnected = false;
                 let joinRetryCount = 0;
@@ -4822,7 +4961,17 @@
                         }
                         const hydrated = hydratePlayerViewState(msg.state);
                         setPlayerRoomState(prev => {
-                            const prevCount = prev?.chatMessages?.length || 0;
+                            const prevMsgs = prev?.chatMessages || [];
+                            const nextMsgs = hydrated.chatMessages || [];
+                            // Giữ toàn bộ tin nhắn cũ trong ván nếu danh sách mới không bị reset về 0
+                            if (nextMsgs.length > 0 && prevMsgs.length > 0) {
+                                const seen = new Set(nextMsgs.map(m => m.id));
+                                const olderKept = prevMsgs.filter(m => !seen.has(m.id));
+                                if (olderKept.length > 0) {
+                                    hydrated.chatMessages = [...olderKept, ...nextMsgs];
+                                }
+                            }
+                            const prevCount = prevMsgs.length;
                             const nextCount = hydrated.chatMessages?.length || 0;
                             if (!chatOpenRef.current && nextCount > prevCount) {
                                 setUnreadChatCount(c => c + (nextCount - prevCount));
@@ -4848,6 +4997,30 @@
                                 lastSeerReveal: msg.reveal || prev.lastSeerReveal || null
                             };
                         });
+                    } else if (msg && (msg.type === 'DIRECT_CHAT' || msg.type === 'CHAT_EVENT') && msg.msg) {
+                        const incoming = msg.msg;
+                        setPlayerRoomState(prev => {
+                            if (!prev) return prev;
+                            const allowed = prev.allowedChannels || ['all'];
+                            if (!allowed.includes(incoming.channel)) return prev;
+                            const existing = prev.chatMessages || [];
+                            if (existing.some(m => m.id === incoming.id)) return prev;
+                            if (!chatOpenRef.current) setUnreadChatCount(c => c + 1);
+                            return { ...prev, chatMessages: [...existing, incoming] };
+                        });
+                    } else if (msg && msg.type === 'TIMER_SYNC') {
+                        setPlayerRoomState(prev => {
+                            if (!prev) return prev;
+                            return {
+                                ...prev,
+                                phase: msg.phase || prev.phase,
+                                dayStage: msg.dayStage || prev.dayStage,
+                                nightSubStage: msg.nightSubStage || prev.nightSubStage,
+                                nightLeft: typeof msg.nightLeft === 'number' ? msg.nightLeft : prev.nightLeft,
+                                discussLeft: typeof msg.discussLeft === 'number' ? msg.discussLeft : prev.discussLeft,
+                                voteLeft: typeof msg.voteLeft === 'number' ? msg.voteLeft : prev.voteLeft
+                            };
+                        });
                     } else if (msg && msg.type === 'KICKED') {
                         if (joinRetryTimerRef.current) { clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
                         destroyRelay();
@@ -4862,7 +5035,7 @@
                 };
 
                 const session = openMqttSession({
-                    subscribeTopics: [clientTopic],
+                    subscribeTopics: [clientTopic, chatTopic],
                     onStatus: (st) => {
                         if (gotStateSync) setPlayerConnStatus(st);
                     },
@@ -5000,6 +5173,19 @@
 
             const sendPlayerMessage = (payload) => {
                 if (!myPlayerInfo) return;
+                if (payload?.type === 'CHAT' && payload.channel === 'all' && payload.text) {
+                    const now = new Date();
+                    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    const directMsg = {
+                        id: payload.clientMsgId || `cm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        channel: 'all',
+                        senderName: myPlayerInfo.name,
+                        isHost: false,
+                        text: String(payload.text).trim().slice(0, 300),
+                        time
+                    };
+                    postRelay(getChatTopic(myPlayerInfo.roomCode), { type: 'DIRECT_CHAT', msg: directMsg });
+                }
                 const full = { ...payload, token: myPlayerInfo.token };
                 const dc = playerRtcDcRef.current;
                 if (dc && dc.readyState === 'open') {
@@ -5151,7 +5337,7 @@
             }, [
                 appMode, roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
                 nightData, gameState, dayStage, ballots, morningReport, winResult,
-                discussRunning, voteRunning, chatMessages, privateHints,
+                discussRunning, voteRunning, privateHints,
                 privateHistory, nightSubmissions, wolfBallots, nightSubStage,
                 autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens, maxLynchToday, maidTakeover
             ]);
@@ -5223,6 +5409,16 @@
                     setOnlineTokens(getActiveOnlineTokens());
                     return;
                 }
+                if (msg.type === 'REQUEST_SYNC') {
+                    broadcastToClients({ forceHost: true, onlyToken: senderToken });
+                    return;
+                }
+                if (msg.type === 'DIRECT_CHAT' && msg.msg && msg.msg.channel === 'all') {
+                    const inc = msg.msg;
+                    if (st.phase === 'NIGHT') return;
+                    setChatMessages(prev => prev.some(m => m.id === inc.id) ? prev : [...prev.slice(-119), inc]);
+                    return;
+                }
 
                 if (msg.type === 'JOIN') {
                     const cleanName = String(msg.name || 'Người chơi').trim().slice(0, 20) || 'Người chơi';
@@ -5251,16 +5447,29 @@
                     const now = new Date();
                     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
                     const senderName = senderPlayer ? senderPlayer.name : (senderMember ? senderMember.name : 'Người chơi');
+                    const msgId = msg.clientMsgId || `${Date.now()}_${Math.random()}`;
                     const newChatItem = {
-                        id: `${Date.now()}_${Math.random()}`,
+                        id: msgId,
                         channel,
                         senderName,
                         isHost: false,
                         text,
                         time
                     };
-                    setChatMessages(prev => [...prev.slice(-119), newChatItem]);
+                    setChatMessages(prev => prev.some(m => m.id === msgId) ? prev : [...prev.slice(-119), newChatItem]);
                     if (!chatOpenRef.current) setUnreadChatCount(c => c + 1);
+                    // V2.3.2: Chat kín (Sói/Cặp Đôi/Ma) hoặc Bot chat -> bắn CHAT_EVENT siêu nhẹ thay vì xả 12 gói STATE_SYNC!
+                    if (channel === 'all' && isBotPlayer(senderPlayer) && st.roomCode) {
+                        postRelay(getChatTopic(st.roomCode), { type: 'DIRECT_CHAT', msg: newChatItem });
+                    } else if (channel !== 'all' && st.roomCode) {
+                        (st.players || []).forEach(p => {
+                            if (!p.peerToken || isBotToken(p.peerToken) || String(p.peerToken).startsWith('manual_')) return;
+                            const allowed = getPlayerChatChannels(p, st.players, st.gameState, st.phase, false, st.nightCount);
+                            if (allowed.includes(channel)) {
+                                publishToClient(st.roomCode, p.peerToken, { type: 'CHAT_EVENT', msg: newChatItem });
+                            }
+                        });
+                    }
 
                     // V2.3: Bot đọc & phản hồi trực tiếp khi Người thật nhắn vào chat chung Ban Ngày!
                     if (channel === 'all' && senderPlayer && !isBotPlayer(senderPlayer) && st.phase === 'DAY') {
@@ -5693,6 +5902,24 @@
                 }, 1000);
                 return () => clearInterval(tid);
             }, [appMode, phase, autoPilot, nightIntroPopup, nightSubStage]);
+
+            // V2.3.2: Bắn TIMER_SYNC siêu nhẹ 5 giây/lần lên kênh chung để đồng hồ 12 máy luôn khớp Host
+            useEffect(() => {
+                if (appMode !== 'HOST' || !roomCode || (phase !== 'NIGHT' && phase !== 'DAY')) return;
+                const tid = setInterval(() => {
+                    const st = hostStateRef.current;
+                    postRelay(getChatTopic(st.roomCode), {
+                        type: 'TIMER_SYNC',
+                        phase: st.phase,
+                        dayStage: st.dayStage,
+                        nightSubStage: st.nightSubStage,
+                        nightLeft: st.nightLeft,
+                        discussLeft: st.discussLeft,
+                        voteLeft: st.voteLeft
+                    });
+                }, 5000);
+                return () => clearInterval(tid);
+            }, [appMode, roomCode, phase]);
 
             // Tự động chuyển nhịp 1A -> 1B hoặc chốt Đêm khi hết giờ
             useEffect(() => {
@@ -6187,7 +6414,7 @@
             const resolveNight = () => {
                 const res = resolveNightEngine(players, nightData, gameState, nightCount);
                 setPlayers(res.players);
-                setGameState(res.nextState);
+                setGameState({ ...res.nextState, lastLynchNotice: null });
                 appendLogs([`=== KẾT QUẢ ĐÊM ${nightCount} ===`, ...(res.logs.length ? res.logs : ['Đêm qua bình yên, không ai chết.'])]);
 
                 if (res.winResult) {
@@ -6248,7 +6475,7 @@
                     (nextGameState.pendingHunterIds && nextGameState.pendingHunterIds.length > 0) ||
                     !!nextGameState.pendingMayorSuccessor || !!nextGameState.pendingScapegoatCurse;
 
-                // Tự động chuyển sang Đêm tiếp theo sau khi hoàn tất treo cổ (nếu không còn vòng vote 2 hay kỹ năng kéo theo)
+                // V2.3.2: Tạm dừng 3.5 giây sau khi treo cổ để cả làng thấy nháy đỏ + bia mộ + tên người bị treo cổ rồi mới vào Đêm!
                 if (flags.autoNight && !hasPending) {
                     let nightPlayers = nextPlayers;
                     if (nightCount === 1) {
@@ -6257,8 +6484,14 @@
                         );
                         setPlayers(nightPlayers);
                     }
-                    setBanner({ type: flags.warn ? 'warn' : 'info', text: `${actionLogs.join(' ')} ➔ Chuyển sang Đêm ${nightCount + 1}.` });
-                    enterNight(nightPlayers, nightCount + 1, nextGameState, bluffMode);
+                    const gsWithLynch = flags.lynchedName
+                        ? { ...nextGameState, lastLynchNotice: { name: flags.lynchedName, ts: Date.now() } }
+                        : { ...nextGameState, lastLynchNotice: null };
+                    setGameState(gsWithLynch);
+                    setBanner({ type: flags.warn ? 'warn' : 'info', text: `${actionLogs.join(' ')} ➔ Chuẩn bị sang Đêm ${nightCount + 1}...` });
+                    setTimeout(() => {
+                        enterNight(nightPlayers, nightCount + 1, gsWithLynch, bluffMode);
+                    }, 3500);
                     return;
                 }
 
@@ -6341,7 +6574,7 @@
                 setBallots([]);
                 setVoteRunning(false);
                 setMaidTakeover(false);
-                finalizeDayAction(res.players, nextGS, allLogs, { angelWon: res.angelWon, autoNight: shouldAutoNight });
+                finalizeDayAction(res.players, nextGS, allLogs, { angelWon: res.angelWon, autoNight: shouldAutoNight, lynchedName: target.name });
             };
 
             const handleScapegoatTie = () => {
@@ -7132,6 +7365,7 @@
                 setVoteRunning(false);
                 setDiscussRunning(false);
                 setBallots([]);
+                setGameState(prev => ({ ...prev, lastLynchNotice: null }));
                 appendLogs([`🏳️ Ngày ${nightCount}: Cả làng thống nhất bỏ phiếu trắng — chuyển thẳng sang Đêm ${nightCount + 1}.`]);
                 startNextNight();
             };
@@ -7215,12 +7449,13 @@
                         roomState={playerRoomState}
                         connStatus={playerConnStatus}
                         onReconnect={handlePlayerReconnect}
+                        onRequestSync={() => sendPlayerMessage({ type: 'REQUEST_SYNC' })}
                         onLeaveRoom={handleLeaveRoom}
                         onSendNightAction={(payload) => sendPlayerMessage({ type: 'NIGHT_ACTION', ...payload })}
                         onSendVote={(targetId, cancel = false) => sendPlayerMessage({ type: 'CAST_VOTE', targetId, cancel })}
                         onSendDayAction={(payload) => sendPlayerMessage({ type: 'DAY_ACTION', ...payload })}
                         onSendPendingAction={(payload) => sendPlayerMessage({ type: 'PENDING_ACTION', ...payload })}
-                        onSendChat={(channel, text) => sendPlayerMessage({ type: 'CHAT', channel, text })}
+                        onSendChat={(channel, text, clientMsgId) => sendPlayerMessage({ type: 'CHAT', channel, text, clientMsgId })}
                         chatOpen={chatOpen}
                         setChatOpen={setChatOpen}
                         activeChatChannel={activeChatChannel}
