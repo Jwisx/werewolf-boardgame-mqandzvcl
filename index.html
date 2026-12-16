@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.5.2 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.5.3 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.5.2';
+        const APP_VERSION = '2.5.3';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -296,6 +296,7 @@
         };
 
         const CARD_BACK_IMG = './assets/cards/card_back.jpg';
+        const SHADOW_UNKNOWN_IMG = './assets/cards/shadow_unknown.jpg';
         const getImg = (id) => `./assets/cards/${id}.jpg`;
 
         const EMPTY_NIGHT_DATA = {
@@ -465,9 +466,9 @@
                 let wolfCount = 1;
                 if (n >= 6 && n <= 8) wolfCount = 2;
                 else if (n >= 9 && n <= 11) wolfCount = 3;
-                else if (n >= 12 && n <= 14) wolfCount = 4;
-                else if (n >= 15 && n <= 17) wolfCount = 5;
-                else if (n >= 18) wolfCount = Math.max(5, Math.round(n * 0.28));
+                else if (n >= 12 && n <= 15) wolfCount = 4;
+                else if (n >= 16 && n <= 18) wolfCount = 5;
+                else if (n >= 19) wolfCount = Math.max(5, Math.round(n * 0.27));
 
                 // V2.5.2: Ưu tiên Sói Chức Năng ở phòng đông (>= 13 người chỉ giữ 1 Sói Thường bắt buộc, phần còn lại toàn Sói Chức Năng)
                 let plainWolfCount = 1;
@@ -1935,7 +1936,8 @@
                 const isKnownWolfAlly = !isSelf && !isGameOver && viewerPlayer && viewerIsWolf && isActiveWolfPackMember(p, players);
                 const isKnownWolfBro = !isSelf && !isGameOver && viewerPlayer && viewerIsWolfBro && (p.role?.id === 'soi_anh' || p.role?.id === 'soi_em');
                 const isKnownThreeBro = !isSelf && !isGameOver && viewerPlayer && viewerIsThreeBro && p.role?.id === 'ba_anh_em';
-                const revealRole = isSelf || isGameOver || isPartnerLover || isKnownWolfAlly || isKnownWolfBro || isKnownThreeBro;
+                const revealExactRole = isSelf || isGameOver || isPartnerLover || isKnownWolfBro || isKnownThreeBro;
+                const revealWolfGeneric = !revealExactRole && isKnownWolfAlly;
                 let knownTeamBadge = null;
                 if (!isSelf && !isGameOver && viewerPlayer) {
                     if (viewerIsWolf && isActiveWolfPackMember(p, players)) {
@@ -1984,8 +1986,13 @@
                     }
                 }
                 if (knownTeamBadge) item.knownTeamBadge = knownTeamBadge;
-                if (revealRole && p.role) item.role = p.role.id;
-                if (revealRole && p.faction) item.faction = p.faction;
+                if (revealExactRole && p.role) {
+                    item.role = p.role.id;
+                    if (p.faction) item.faction = p.faction;
+                } else if (revealWolfGeneric) {
+                    // Đồng đội Sói chỉ thấy ảnh Ma Sói thường để không lộ Sói Trắng / chức năng Sói
+                    item.role = 'soi_thuong';
+                }
                 return item;
             });
 
@@ -3889,19 +3896,30 @@
                 }
             };
 
-            // V2.1.3: Khi Tiên Tri soi -> lật ảnh lá bài + tên chức năng ngay trong chính ô player đó 4 giây rồi mờ dần
+            // V2.5.3: Khi Tiên Tri / Sói Tiên Tri soi -> nháy ảnh nhân vật bị soi qua lại 3 lần với ảnh bóng đen rồi về lại bóng đen
             useEffect(() => {
                 const rev = roomState?.lastSeerReveal;
                 if (!rev || !rev.ts || rev.ts === lastSeerTsRef.current) return;
                 lastSeerTsRef.current = rev.ts;
-                setSeerTileReveal({ ...rev, fading: false });
-                const fadeTid = setTimeout(() => {
-                    setSeerTileReveal(prev => (prev && prev.ts === rev.ts ? { ...prev, fading: true } : prev));
-                }, 3200);
-                const clearTid = setTimeout(() => {
+                const timers = [];
+                // 3 chu kỳ nháy: (nhân vật -> bóng đen) x 3 lần, rồi kết thúc về bóng đen
+                const schedule = [
+                    { delay: 0, showChar: true },
+                    { delay: 420, showChar: false },
+                    { delay: 840, showChar: true },
+                    { delay: 1260, showChar: false },
+                    { delay: 1680, showChar: true },
+                    { delay: 2100, showChar: false }
+                ];
+                schedule.forEach(step => {
+                    timers.push(setTimeout(() => {
+                        setSeerTileReveal({ ...rev, showChar: step.showChar });
+                    }, step.delay));
+                });
+                timers.push(setTimeout(() => {
                     setSeerTileReveal(prev => (prev && prev.ts === rev.ts ? null : prev));
-                }, 4000);
-                return () => { clearTimeout(fadeTid); clearTimeout(clearTid); };
+                }, 2520));
+                return () => timers.forEach(clearTimeout);
             }, [roomState?.lastSeerReveal?.ts]);
 
             const inActiveMatch = publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS';
@@ -4451,7 +4469,7 @@
                                     const clickable = selectableNight || selectablePending || selectableArmedDay || selectableVote;
                                     const isDeathFlashing = flashingDeadIds.includes(p.id);
 
-                                    const tileCharacterImg = p.role?.img ? p.role.img : getImg('dan_lang');
+                                    const tileCharacterImg = p.role?.img ? p.role.img : SHADOW_UNKNOWN_IMG;
 
                                     return (
                                         <button
@@ -4564,26 +4582,28 @@
                                                 ) : null}
                                             </div>
 
-                                            {/* V2.1.3: HIỆN KẾT QUẢ TIÊN TRI SOI NGAY TRONG Ô PLAYER (4 GIÂY RỒI MỜ DẦN) */}
+                                            {/* V2.5.3: HIỆN ẢNH NHÂN VẬT NHÁY QUA LẠI 3 LẦN VỚI ẢNH BÓNG ĐEN KHI TIÊN TRI / SÓI TIÊN TRI SOI */}
                                             {seerTileReveal && seerTileReveal.targetId === p.id && (() => {
                                                 const rObj = getRoleById(seerTileReveal.roleId);
+                                                const showChar = !!seerTileReveal.showChar;
+                                                const blinkImg = showChar && rObj ? rObj.img : SHADOW_UNKNOWN_IMG;
                                                 return (
-                                                    <div className={`absolute inset-0 z-20 rounded-xl p-1 flex flex-col items-center justify-center border-2 transition-opacity duration-700 pointer-events-none ${
-                                                        seerTileReveal.fading ? 'opacity-0' : 'opacity-100'
-                                                    } ${
-                                                        seerTileReveal.isWolf
-                                                            ? 'bg-red-950/95 border-red-400 shadow-[0_0_18px_rgba(239,68,68,0.75)]'
-                                                            : 'bg-emerald-950/95 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.7)]'
+                                                    <div className={`absolute inset-0 z-20 rounded-xl overflow-hidden border-2 pointer-events-none transition-all duration-150 ${
+                                                        showChar
+                                                            ? (seerTileReveal.isWolf
+                                                                ? 'border-red-400 shadow-[0_0_18px_rgba(239,68,68,0.85)]'
+                                                                : 'border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.85)]')
+                                                            : 'border-slate-500/70'
                                                     }`}>
                                                         <img
-                                                            src={rObj ? rObj.img : CARD_BACK_IMG}
-                                                            alt={seerTileReveal.roleName}
-                                                            className="w-11 h-11 sm:w-12 sm:h-12 rounded-lg object-cover border border-white/60 shadow"
+                                                            src={blinkImg}
+                                                            alt={showChar ? seerTileReveal.roleName : 'Ẩn'}
+                                                            className="w-full h-full object-cover object-top"
                                                         />
-                                                        <div className={`mt-1 text-[9px] font-black leading-tight truncate max-w-full ${
-                                                            seerTileReveal.isWolf ? 'text-red-200' : 'text-emerald-200'
-                                                        }`}>
-                                                            {seerTileReveal.roleName}
+                                                        <div className="absolute inset-x-0 top-0 p-1 bg-gradient-to-b from-black/80 to-transparent">
+                                                            <div className="text-[10px] font-black text-white truncate">
+                                                                {p.isAnonymous ? `${p.seatNumber}. ẩn danh` : `${p.seatNumber} ${p.name}`}
+                                                            </div>
                                                         </div>
                                                     </div>
                                                 );
@@ -6008,17 +6028,17 @@
                             }
                             return hydrated;
                         });
-                    } else if (msg && msg.type === 'PRIVATE_RESULT' && msg.hint) {
+                    } else if (msg && msg.type === 'PRIVATE_RESULT' && (msg.hint || msg.reveal)) {
                         setPlayerRoomState(prev => {
                             if (!prev) return prev;
                             const prevHist = prev.myPrivateHistory || [];
-                            const nextHist = prevHist.includes(msg.hint) ? prevHist : [...prevHist, msg.hint].slice(-5);
+                            const nextHist = (msg.hint && !prevHist.includes(msg.hint)) ? [...prevHist, msg.hint].slice(-5) : prevHist;
                             const nextTurn = (prev.activeNightTurn && (!msg.stepKey || prev.activeNightTurn.stepKey === msg.stepKey))
                                 ? { ...prev.activeNightTurn, mySubmission: { targetId: msg.targetId } }
                                 : prev.activeNightTurn;
                             return {
                                 ...prev,
-                                myPrivateHint: msg.hint,
+                                myPrivateHint: msg.reveal ? prev.myPrivateHint : (msg.hint || prev.myPrivateHint),
                                 myPrivateHistory: nextHist,
                                 activeNightTurn: nextTurn,
                                 lastSeerReveal: msg.reveal || prev.lastSeerReveal || null
@@ -7023,7 +7043,6 @@
                                 });
                             }
                             setScanResult(resTxt);
-                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
                             setPrivateHistory(prev => ({ ...prev, [senderPlayer.id]: [...(prev[senderPlayer.id] || []), resTxt] }));
                         } else if (step.effect === 'see') {
                             const isHiddenSoiEm = target.role?.id === 'soi_em' && hasAliveSoiAnh(st.players);
@@ -7060,7 +7079,6 @@
                                 botBrainRef.current.seerFindings[senderPlayer.id][tid] = { isWolf: isDetectedWolf, roleName: shownRole };
                             }
                             setScanResult(resTxt);
-                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
                             setPrivateHistory(prev => ({ ...prev, [senderPlayer.id]: [...(prev[senderPlayer.id] || []), resTxt] }));
                         } else if (step.effect === 'see_group') {
                             const aliveList = st.players.filter(p => p.isAlive);
