@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.6';
+        const APP_VERSION = '2.6.1';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -2305,6 +2305,12 @@
             'Cẩn thận bị Sói dẫn hướng nhé, theo mình {target} đang có dấu hiệu lái phiếu khá rõ.'
         ];
 
+        const BOT_QUIET_OPENERS = [
+            'Sáng nay chưa có manh mối gì, ai có thông tin thì lên tiếng, không thì cứ bỏ phiếu trắng qua đêm cho an toàn nhé.',
+            'Chưa có ai báo gì cả, nếu không có thông tin thì mọi người bỏ phiếu trắng đi kẻo treo nhầm Dân.',
+            'Tình hình vẫn đang yên ắng, ai soi được gì thì nói còn chưa có thì cứ phiếu trắng thôi.'
+        ];
+
         const BOT_DEFEND_TOWN_LINES = [
             'Khoan đã {accuser}, mình Dân sạch mà! Tự dưng bạn dí mình không có bằng chứng, hay chính {accuser} đang muốn đẩy vote bậy?',
             'Ơ kìa {accuser}, mình có làm gì đâu mà kêu mình là Sói? Treo nhầm mình là tối nay Dân mất thêm người đấy, thử soi kỹ {alt} xem!',
@@ -2577,29 +2583,35 @@
                 return finalize(`Hôm qua mình bị kéo phiếu oan quá, mình khẳng định mình chơi cho phe Dân. Mọi người thử soi lại ${seatOf(alt.id)} ${alt.name} đi!`);
             }
 
-            // 5. Sói chủ động dẫn dắt hoặc né cho đồng đội
+            // 5. Sói chủ động né cho đồng đội nếu đồng đội bị tố, còn bàn yên ắng thì im lặng hoặc hỏi mở chung chung
             if (botIsWolf) {
                 const exposedMate = others.find(p => isWolfFaction(p) && (brain?.suspicion?.[p.id] || 0) >= 55);
-                const scapegoat = pickHighestSuspicion(nonWolves.length ? nonWolves : others, brain);
+                const scapegoat = pickHighestSuspicion(nonWolves.length ? nonWolves : others, brain, false);
                 if (exposedMate && scapegoat && (brain?.suspicion?.[exposedMate.id] || 0) < 75 && Math.random() < 0.5) {
                     return finalize(`Khoan kết luận ${exposedMate.name} vội mọi người ơi, mình thấy ${seatOf(scapegoat.id)} ${scapegoat.name} mới có biểu hiện dẫn dắt phe Sói.`);
                 }
-                const t = scapegoat || pickRandom(others);
-                const tpl = pickFreshBotLine(BOT_DAY_LINES, brain);
-                return finalize(tpl.replace(/\{target\}/g, `${seatOf(t.id)} ${t.name}`));
+                if (scapegoat && (brain?.suspicion?.[scapegoat.id] || 0) >= 25) {
+                    const tpl = pickFreshBotLine(BOT_DAY_LINES, brain);
+                    return finalize(tpl.replace(/\{target\}/g, `${seatOf(scapegoat.id)} ${scapegoat.name}`));
+                }
+                // Không có thông tin gì -> không tự bịa tên chỉ bừa
+                return recentEvent?.allowQuietOpener ? finalize(pickFreshBotLine(BOT_QUIET_OPENERS, brain)) : null;
             }
 
-            // 6. Phe Dân: Bảo Vệ nhắc khéo khi đã có Tiên Tri lộ vai, hoặc chốt theo nghi ngờ cao nhất
+            // 6. Phe Dân: Bảo Vệ nhắc khéo khi đã có Tiên Tri lộ vai, hoặc chốt theo nghi ngờ thực sự (>= 25)
             if (bot.role?.id === 'bao_ve' && !bot.skillStripped && (brain?.seerRevealedIds || []).length > 0 && Math.random() < 0.4) {
                 return finalize('Tiên Tri đã lên tiếng rõ ràng rồi, mọi người cứ dồn chuẩn phiếu ban ngày, đêm để phần giữ người có người lo!');
             }
-            const topSus = pickHighestSuspicion(others, brain);
+            const topSus = pickHighestSuspicion(others, brain, false);
             if (topSus && (brain?.suspicion?.[topSus.id] || 0) >= 35) {
                 return finalize(`Tình hình này ${seatOf(topSus.id)} ${topSus.name} đang nhiều nghi vấn nhất, sáng nay mình ủng hộ tập trung kiểm tra ${topSus.name}!`);
             }
-            const t = topSus || pickRandom(others);
-            const tpl = pickFreshBotLine(BOT_DAY_LINES, brain);
-            return finalize(tpl.replace(/\{target\}/g, `${seatOf(t.id)} ${t.name}`));
+            if (topSus && (brain?.suspicion?.[topSus.id] || 0) >= 25) {
+                const tpl = pickFreshBotLine(BOT_DAY_LINES, brain);
+                return finalize(tpl.replace(/\{target\}/g, `${seatOf(topSus.id)} ${topSus.name}`));
+            }
+            // Chưa có bất kỳ thông tin hay nghi vấn nào -> giữ im lặng (trừ 1 bot mở lời hỏi chung chung nếu được chỉ định)
+            return recentEvent?.allowQuietOpener ? finalize(pickFreshBotLine(BOT_QUIET_OPENERS, brain)) : null;
         };
 
         const callGeminiBotBrain = async (apiKey, mode, ctx) => {
@@ -2644,9 +2656,10 @@
 
                 let instruction = '';
                 if (mode === 'DISCUSS') {
-                    instruction = `Bạn điều khiển các Bot trong game Ma Sói tiếng Việt (Ngày ${nightCount}). Hãy tạo tối đa 2-3 câu chat tự nhiên, có suy luận và KHÔNG spam lặp ý:
-- Nếu bot là Tiên Tri (roleId='tien_tri'): nếu shouldRevealNow=false thì TUYỆT ĐỐI ẩn mình (không tự nhận Tiên Tri), chỉ khéo léo dẫn hướng sang người mình soi ra Sói hoặc bênh nhẹ người sạch như Dân thường; nếu shouldRevealNow=true thì lộ vai tố đích danh Sói (kèm người sạch để lấy uy tín) và kêu gọi Bảo Vệ che cho mình đêm nay.
-- Nếu bot bị nghi ngờ (beingSuspected=true): phải biết biện minh hợp lý, hỏi ngược bằng chứng hoặc lái sang người khác; nếu là Sói gặp nguy có thể cân nhắc phản công hoặc giả vờ bình tĩnh.
+                    instruction = `Bạn điều khiển các Bot trong game Ma Sói tiếng Việt (Ngày ${nightCount}). Hãy tạo tối đa 1-2 câu chat thật sự cần thiết và KHÔNG chat nhảm/không chỉ mặt đoán bừa:
+- Nếu cả bàn chưa có manh mối nào (tất cả suspicionScore < 25, không có Tiên Tri cần nói, chưa ai tố cáo): trả về mảng rỗng {"messages":[]} hoặc tối đa 1 bot hỏi mở chung chung kiểu "Chưa có thông tin gì thì cứ phiếu trắng nhé", TUYỆT ĐỐI không chỉ tên đoán mò.
+- Nếu bot là Tiên Tri (roleId='tien_tri'): nếu shouldRevealNow=false thì TUYỆT ĐỐI ẩn mình (không tự nhận Tiên Tri); nếu shouldRevealNow=true thì lộ vai tố đích danh Sói và kêu gọi Bảo Vệ che cho mình đêm nay.
+- Nếu bot bị nghi ngờ (beingSuspected=true): biện minh hợp lý, hỏi ngược bằng chứng hoặc lái sang người khác.
 - Không gian lận thông tin ngoài botsBrief. Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 } else if (mode === 'REPLY') {
                     instruction = `Người chơi thật vừa nhắn trong chat chung: "${recentHumanText}". Hãy chọn 1-2 bot liên quan trực tiếp nhất (đặc biệt bot bị gọi tên/tố cáo) từ botsBrief để phản biện sắc bén như người thật (1-2 câu/bot, không spam):
@@ -2654,7 +2667,7 @@
 - Nếu Tiên Tri nhận thấy thời cơ chín muồi thì lên tiếng và kêu gọi Bảo Vệ che cho mình.
 Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 } else if (mode === 'VOTE') {
-                    instruction = `Đang là pha BỎ PHIẾU treo cổ Ngày ${nightCount}. Dựa vào toàn bộ chat và vai trò từng bot trong botsBrief, hãy quyết định mỗi bot vote ai (targetId phải là id người còn sống khác botId, hoặc null để phiếu trắng). Sói tránh vote đồng đội trừ khi cần giả vờ; Dân dồn phiếu vào người đáng nghi nhất. Trả về JSON đúng mẫu: {"votes":[{"botId":1,"targetId":2}]}`;
+                    instruction = `Đang là pha BỎ PHIẾU treo cổ Ngày ${nightCount}. Dựa vào toàn bộ chat và vai trò từng bot trong botsBrief, hãy quyết định mỗi bot vote ai (targetId là id người còn sống khác botId, hoặc null để bỏ phiếu trắng). QUY TẮC QUAN TRỌNG: Nếu chưa có thông tin/chưa ai bị nghi ngờ rõ ràng (suspicionScore < 20 và chat chưa có tố cáo cụ thể), bot PHẢI chọn null (bỏ phiếu trắng), TUYỆT ĐỐI không vote bừa. Sói tránh vote đồng đội và cũng phiếu trắng theo làng khi chưa có manh mối. Trả về JSON đúng mẫu: {"votes":[{"botId":1,"targetId":null}]}`;
                 }
 
                 const userPrompt = JSON.stringify({
@@ -2842,17 +2855,18 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const doomedMate = pool.find(p => isWolfFaction(p) && (botBrain?.suspicion?.[p.id] || 0) >= 75);
                 if (doomedMate && Math.random() < 0.4) return doomedMate.id;
                 if (nonWolves.length > 0) pool = nonWolves;
-                const topThreat = pickHighestSuspicion(pool, botBrain, true);
-                return topThreat ? topThreat.id : pickRandom(pool).id;
+                const topThreat = pickHighestSuspicion(pool, botBrain, false);
+                // Nếu cả bàn chưa có ai bị nghi ngờ (>= 20) -> Sói cũng bỏ phiếu trắng hòa vào Dân, không vote bừa dễ lộ!
+                if (topThreat && (botBrain?.suspicion?.[topThreat.id] || 0) >= 20) return topThreat.id;
+                return null;
             }
 
-            // Phe Dân: dồn phiếu theo điểm nghi ngờ (loại bớt người đã được xác nhận sạch nếu có lựa chọn khác)
+            // Phe Dân: chỉ vote khi có mục tiêu nghi ngờ thực sự (>= 20); chưa có thông tin thì BỎ PHIẾU TRẮNG (null)
             const nonClean = pool.filter(p => !(botBrain?.cleanConfirmedBySeer?.[p.id]));
             if (nonClean.length > 0) pool = nonClean;
-            const topSus = pickHighestSuspicion(pool, botBrain, true);
+            const topSus = pickHighestSuspicion(pool, botBrain, false);
             if (topSus && (botBrain?.suspicion?.[topSus.id] || 0) >= 20) return topSus.id;
-            if (Math.random() < 0.05) return null; // 5% phiếu trắng khi chưa có manh mối
-            return (topSus || pickRandom(pool)).id;
+            return null;
         };
         // === ENGINE_END ===
 
@@ -7661,12 +7675,20 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const livingBots = players.filter(p => p.isAlive && isBotPlayer(p) && gameState.mutedDayTargetId !== p.id);
                 if (livingBots.length === 0) return;
 
-                // Chỉ chọn 2-3 bot có lý do nói chuyện (Tiên Tri có thông tin, người bị nghi, hoặc phản hồi tình hình) để tránh spam
+                // Chỉ chọn bot thực sự có lý do nói chuyện; nếu cả bàn chưa có thông tin gì thì tối đa 1 bot hỏi mở chung chung (không chat linh tinh)
                 const seerBots = livingBots.filter(b => b.role?.id === 'tien_tri' && Object.keys(botBrainRef.current?.seerFindings?.[b.id] || {}).length > 0);
                 const suspectBots = livingBots.filter(b => !seerBots.includes(b) && (botBrainRef.current?.suspicion?.[b.id] || 0) >= 30);
+                const maxTableSus = Math.max(0, ...players.filter(p => p.isAlive).map(p => botBrainRef.current?.suspicion?.[p.id] || 0));
                 const restBots = shuffleArray(livingBots.filter(b => !seerBots.includes(b) && !suspectBots.includes(b)));
-                const targetCount = livingBots.length <= 2 ? livingBots.length : (Math.random() < 0.5 ? 2 : 3);
-                const speakers = [...seerBots, ...suspectBots, ...restBots].slice(0, Math.min(targetCount, livingBots.length));
+                let speakers = [...seerBots, ...suspectBots];
+                const isQuietMorning = speakers.length === 0 && maxTableSus < 25;
+                if (isQuietMorning) {
+                    speakers = restBots.slice(0, 1);
+                } else if (speakers.length < 2 && maxTableSus >= 25) {
+                    speakers = [...speakers, ...restBots].slice(0, Math.min(2, livingBots.length));
+                } else {
+                    speakers = speakers.slice(0, 3);
+                }
                 let cancelled = false;
                 const timers = [];
 
@@ -7698,7 +7720,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             if (st.phase !== 'DAY' || st.dayStage !== 'DISCUSS') return;
                             const gMsg = geminiMsgs ? geminiMsgs.find(x => Number(x.botId) === bot.id) : null;
                             const line = (gMsg && String(gMsg.text || '').trim())
-                                || generateLocalBotDayLine(bot, st.players, st.gameState, botBrainRef.current, st.nightCount);
+                                || generateLocalBotDayLine(bot, st.players, st.gameState, botBrainRef.current, st.nightCount, isQuietMorning && idx === 0 ? { allowQuietOpener: true } : null);
                             if (line && hostMessageHandlerRef.current) {
                                 parseChatForBotBrain(botBrainRef.current, bot, line, st.players);
                                 hostMessageHandlerRef.current({ type: 'CHAT', token: bot.peerToken, channel: 'all', text: line });
