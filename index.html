@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.4.1 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.5 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.4.1';
+        const APP_VERSION = '2.5';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -397,14 +397,236 @@
 
         const getRoleById = (id) => RolesDB.find(r => r.id === id);
 
-        // Xáo trộn Fisher-Yates chuẩn cho nút Random chia vai
+        // V2.5: Sinh số ngẫu nhiên chuẩn mật mã (crypto.getRandomValues) để chia bài công bằng tuyệt đối
+        const cryptoRandomFloat = () => {
+            try {
+                if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+                    const buf = new Uint32Array(1);
+                    crypto.getRandomValues(buf);
+                    return buf[0] / 4294967296;
+                }
+            } catch {}
+            return Math.random();
+        };
+
+        const cryptoRandomInt = (maxExclusive) => {
+            if (maxExclusive <= 1) return 0;
+            return Math.floor(cryptoRandomFloat() * maxExclusive);
+        };
+
+        // Xáo trộn Fisher-Yates chuẩn CSPRNG cho chia vai & bốc bài
         const shuffleArray = (arr) => {
             const copy = [...arr];
             for (let i = copy.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
+                const j = cryptoRandomInt(i + 1);
                 [copy[i], copy[j]] = [copy[j], copy[i]];
             }
             return copy;
+        };
+
+        // V2.5: Tự động xếp bộ bài cân bằng theo đúng số người chơi trong phòng
+        // Luật bắt buộc (từ >= 4 người):
+        // 1) 1 lá Thông Tin xuyên suốt đến khi chết: Tiên Tri hoặc Thám Tử
+        // 2) 1 lá Bảo Vệ xuyên suốt đến khi chết: Bảo Vệ hoặc Cai Ngục
+        // 3) >= 1 Ma Sói thường (tỉ lệ Sói cân bằng theo sĩ số, kết hợp Sói Chức Năng)
+        // 4) >= 1 Dân Làng (khóa trần hợp lý theo sĩ số để không dư 4-5 Dân trắng)
+        const AUTO_INFO_POOL = ['tien_tri', 'tham_tu'];
+        const AUTO_PROTECT_POOL = ['bao_ve', 'cai_nguc'];
+        const AUTO_SPECIAL_WOLF_POOL = ['soi_tien_tri', 'soi_phu_phep', 'soi_lay_nhiem', 'soi_lua', 'soi_trum'];
+        const AUTO_VILLAGE_SPECIAL_POOL = [
+            'phu_thuy', 'tho_san', 'ki_si', 'gia_lang', 'cao', 'quan_gau',
+            'cupid', 'hiep_si_kiem_ri', 'nguyet_nu', 'con_qua', 'truong_lang',
+            'ke_the_than', 'duoc_si', 'co_be', 'thay_thoi_mien', 'anh_tu', 'hoang_da', 'co_hau_gai'
+        ];
+        const AUTO_THIRD_POOL = ['thang_ngoc', 'san_dau_nguoi', 'ke_phong_hoa', 'thien_su', 'thoi_sao'];
+
+        const getDeckSignature = (deckList) => (deckList || []).map(c => (typeof c === 'string' ? c : c.id)).sort().join(',');
+
+        const generateBalancedAutoDeck = (playerCount, prevDeckSig = '') => {
+            const n = Math.max(3, Math.floor(Number(playerCount) || 0));
+
+            const buildOne = () => {
+                const roleIds = [];
+                if (n === 3) {
+                    roleIds.push('soi_thuong', AUTO_INFO_POOL[cryptoRandomInt(AUTO_INFO_POOL.length)], 'dan_lang');
+                    return roleIds;
+                }
+                if (n === 4) {
+                    roleIds.push(
+                        'soi_thuong',
+                        AUTO_INFO_POOL[cryptoRandomInt(AUTO_INFO_POOL.length)],
+                        AUTO_PROTECT_POOL[cryptoRandomInt(AUTO_PROTECT_POOL.length)],
+                        'dan_lang'
+                    );
+                    return roleIds;
+                }
+
+                // 1. Tổng số Sói cân bằng theo sĩ số
+                let wolfCount = 1;
+                if (n >= 6 && n <= 8) wolfCount = 2;
+                else if (n >= 9 && n <= 11) wolfCount = 3;
+                else if (n >= 12 && n <= 14) wolfCount = 4;
+                else if (n >= 15 && n <= 17) wolfCount = 5;
+                else if (n >= 18) wolfCount = Math.max(5, Math.round(n * 0.28));
+
+                // Số Sói Thường bắt buộc >= 1 & tăng hợp lý theo số Sói
+                let plainWolfCount = 1;
+                if (wolfCount === 1) plainWolfCount = 1;
+                else if (wolfCount === 2) plainWolfCount = 1; // 1 Sói Thường + 1 Sói Chức Năng
+                else if (wolfCount === 3) plainWolfCount = cryptoRandomInt(2) === 0 ? 1 : 2; // 1-2 Sói Thường + 1-2 Sói Chức Năng
+                else if (wolfCount === 4) plainWolfCount = 2; // 2 Sói Thường + 2 Sói Chức Năng
+                else plainWolfCount = Math.max(2, Math.floor(wolfCount / 2));
+
+                let specialWolfNeed = Math.max(0, wolfCount - plainWolfCount);
+                const pickedSpecialWolves = shuffleArray(AUTO_SPECIAL_WOLF_POOL).slice(0, specialWolfNeed);
+                while (pickedSpecialWolves.length < specialWolfNeed) {
+                    plainWolfCount++;
+                    specialWolfNeed--;
+                }
+                for (let i = 0; i < plainWolfCount; i++) roleIds.push('soi_thuong');
+                roleIds.push(...pickedSpecialWolves);
+
+                // 2. Bắt buộc 1 lá Thông Tin xuyên suốt (Tiên Tri / Thám Tử) & 1 lá Bảo Vệ xuyên suốt (Bảo Vệ / Cai Ngục)
+                const infoPick = AUTO_INFO_POOL[cryptoRandomInt(AUTO_INFO_POOL.length)];
+                const protectPick = AUTO_PROTECT_POOL[cryptoRandomInt(AUTO_PROTECT_POOL.length)];
+                roleIds.push(infoPick, protectPick);
+
+                // 3. Số Phe 3 hợp lý theo sĩ số
+                let thirdCount = 0;
+                if (n >= 9 && n <= 11) thirdCount = cryptoRandomInt(2); // 0 hoặc 1
+                else if (n >= 12 && n <= 14) thirdCount = 1;
+                else if (n >= 15) thirdCount = cryptoRandomInt(2) === 0 ? 1 : 2;
+
+                const pickedThird = shuffleArray(AUTO_THIRD_POOL).slice(0, thirdCount);
+                roleIds.push(...pickedThird);
+
+                // 4. Số Dân Làng trắng khóa trần chặt theo sĩ số (không bao giờ dư 4-5 Dân ở phòng 8 người)
+                const remainingForVillage = Math.max(1, n - roleIds.length);
+                let villagerCount = 1;
+                if (n === 5) villagerCount = 1;
+                else if (n === 6) villagerCount = 1;
+                else if (n === 7) villagerCount = cryptoRandomInt(2) === 0 ? 1 : 2;
+                else if (n === 8) villagerCount = 2;
+                else if (n === 9) villagerCount = 2;
+                else if (n >= 10 && n <= 11) villagerCount = cryptoRandomInt(2) === 0 ? 2 : 3;
+                else if (n >= 12 && n <= 14) villagerCount = 3;
+                else villagerCount = Math.min(Math.max(3, Math.round(n * 0.22)), 6);
+
+                villagerCount = Math.min(villagerCount, remainingForVillage);
+                const villageSpecialNeed = Math.max(0, remainingForVillage - villagerCount);
+
+                // Nếu phòng đông (>= 11) cho phép lá Thông Tin/Bảo Vệ còn lại xuất hiện thêm trong pool random
+                const extraVillPool = [...AUTO_VILLAGE_SPECIAL_POOL];
+                if (n >= 11) {
+                    const otherInfo = AUTO_INFO_POOL.find(id => id !== infoPick);
+                    const otherProtect = AUTO_PROTECT_POOL.find(id => id !== protectPick);
+                    if (otherInfo) extraVillPool.push(otherInfo);
+                    if (otherProtect) extraVillPool.push(otherProtect);
+                }
+                const pickedVillSpecials = shuffleArray(extraVillPool).slice(0, villageSpecialNeed);
+                const finalVillagerCount = Math.max(1, n - roleIds.length - pickedVillSpecials.length);
+                roleIds.push(...pickedVillSpecials);
+                for (let i = 0; i < finalVillagerCount; i++) roleIds.push('dan_lang');
+
+                return roleIds.slice(0, n);
+            };
+
+            let chosenIds = buildOne();
+            if (prevDeckSig && n >= 5) {
+                for (let attempt = 0; attempt < 12; attempt++) {
+                    if (getDeckSignature(chosenIds) !== prevDeckSig) break;
+                    chosenIds = buildOne();
+                }
+            }
+
+            const baseTs = Date.now();
+            return chosenIds
+                .map((id, idx) => {
+                    const role = getRoleById(id);
+                    return role ? { ...role, uniqueId: `${baseTs}_${idx}_${cryptoRandomInt(1000000)}` } : null;
+                })
+                .filter(Boolean);
+        };
+
+        // V2.5: Chia bài công bằng (hỗ trợ gán vai chỉ định + chống lặp vai liên tiếp giữa 2 ván)
+        const assignFairRolesWithPins = (members, deckCards, pinnedMap = {}, lastRoleByToken = {}) => {
+            const availableCards = [...(deckCards || [])];
+            const assignedByToken = {};
+
+            // Bước 1: Gán các lá đã được Chủ Phòng chỉ định sẵn
+            (members || []).forEach(m => {
+                const wantedRoleId = pinnedMap && pinnedMap[m.token] ? pinnedMap[m.token] : '';
+                if (!wantedRoleId) return;
+                const cardIdx = availableCards.findIndex(c => c.id === wantedRoleId);
+                if (cardIdx !== -1) {
+                    assignedByToken[m.token] = availableCards.splice(cardIdx, 1)[0];
+                }
+            });
+
+            // Bước 2: Chia ngẫu nhiên cho những người còn lại với thuật toán giảm lặp vai ván trước
+            const unpinnedMembers = (members || []).filter(m => !assignedByToken[m.token]);
+            if (unpinnedMembers.length > 0) {
+                let bestPerm = null;
+                let bestPenalty = Infinity;
+                const attempts = unpinnedMembers.length <= 1 ? 1 : 40;
+                for (let a = 0; a < attempts; a++) {
+                    const perm = shuffleArray(availableCards);
+                    let penalty = 0;
+                    for (let i = 0; i < unpinnedMembers.length; i++) {
+                        const m = unpinnedMembers[i];
+                        const card = perm[i];
+                        const prev = lastRoleByToken ? lastRoleByToken[m.token] : null;
+                        if (!prev || !card) continue;
+                        if (prev.roleId === card.id) {
+                            penalty += card.id === 'dan_lang' ? 6 : 100;
+                        } else if (prev.faction && card.type === prev.faction && card.type !== 'Dân') {
+                            penalty += 25;
+                        }
+                    }
+                    if (penalty < bestPenalty) {
+                        bestPenalty = penalty;
+                        bestPerm = perm;
+                        if (penalty === 0) break;
+                    }
+                }
+                const finalPerm = bestPerm || shuffleArray(availableCards);
+                unpinnedMembers.forEach((m, idx) => {
+                    assignedByToken[m.token] = finalPerm[idx] || null;
+                });
+            }
+
+            return (members || []).map(m => assignedByToken[m.token] || null);
+        };
+
+        // V2.5: Ẩn tên người còn sống trong văn bản hệ thống/gợi ý khi bật Chế độ Ẩn Danh (dạng "1. ẩn danh")
+        const maskTextForAnon = (text, players) => {
+            if (!text || typeof text !== 'string' || !Array.isArray(players) || players.length === 0) return text;
+            let out = text;
+            const living = players
+                .map((p, idx) => ({ p, seat: idx + 1 }))
+                .filter(({ p }) => p && p.isAlive && p.name && p.name.trim().length > 0)
+                .sort((a, b) => b.p.name.length - a.p.name.length);
+            living.forEach(({ p, seat }) => {
+                const escaped = p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                try {
+                    const rx = new RegExp(escaped, 'g');
+                    out = out.replace(rx, `${seat}. ẩn danh`);
+                } catch {}
+            });
+            return out;
+        };
+
+        // V2.5: Phát hiện tin nhắn chat có nhắc đến số thứ tự của mình (vd: "s10", "10", "#10", "số 10") — tránh dính nhầm "100", "15s"
+        const isChatMentioningSeat = (text, seatNumber) => {
+            if (!text || !seatNumber) return false;
+            const num = String(seatNumber);
+            try {
+                const rx = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:s(?:ố|o)?\\s*|#|p)?${num}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+                return rx.test(String(text));
+            } catch {
+                const fallbackRx = new RegExp(`(?:^|[^a-zA-Z0-9])(?:s|#|p)?${num}(?=$|[^a-zA-Z0-9])`, 'i');
+                return fallbackRx.test(String(text));
+            }
         };
 
         const isWolfFaction = (player) => {
@@ -1681,13 +1903,20 @@
                 onlineTokens = [],
                 viewerToken = null,
                 maxLynchToday = 1,
-                maidTakeover = false
+                maidTakeover = false,
+                anonymousMode = false
             } = ctx;
 
             const onlineSet = new Set(onlineTokens || []);
             const viewerPlayer = players.find(p => p.peerToken && p.peerToken === viewerToken) || null;
             const viewerId = viewerPlayer ? viewerPlayer.id : null;
             const isGameOver = phase === 'GAME_OVER';
+            const isAnonLive = !!anonymousMode && (phase === 'NIGHT' || phase === 'DAY');
+            const getAnonSafeName = (p) => {
+                if (!p) return '';
+                if (!isAnonLive || !p.isAlive) return p.name;
+                return `${seatById[p.id] || (p.id + 1)}. ẩn danh`;
+            };
 
             const voteCounts = tallyBallots(ballots, gameState.ravenTargetId, gameState.mayorId);
             const ballotByVoter = {};
@@ -1719,10 +1948,12 @@
                         knownTeamBadge = '🤝 3 Anh Em';
                     }
                 }
+                const hideName = isAnonLive && p.isAlive;
                 const item = {
                     id: p.id,
                     seatNumber: idx + 1,
-                    name: p.name,
+                    name: hideName ? 'ẩn danh' : p.name,
+                    isAnonymous: hideName,
                     isAlive: p.isAlive,
                     online: (p.peerToken && !isBotToken(p.peerToken) && !String(p.peerToken).startsWith('manual_')) ? onlineSet.has(p.peerToken) : true
                 };
@@ -1808,9 +2039,9 @@
                             canHeal: (gameState.witchHeal || 0) > 0,
                             canPoison: (gameState.witchPoison || 0) > 0,
                             bittenPlayerId: (gameState.witchHeal || 0) > 0 && bittenPlayer ? bittenPlayer.id : null,
-                            bittenPlayerName: (gameState.witchHeal || 0) > 0 && bittenPlayer ? bittenPlayer.name : null,
+                            bittenPlayerName: (gameState.witchHeal || 0) > 0 && bittenPlayer ? getAnonSafeName(bittenPlayer) : null,
                             canConvert: !gameState.usedInfect && bittenPlayer !== null,
-                            devilBittenName: bittenPlayer ? bittenPlayer.name : null,
+                            devilBittenName: bittenPlayer ? getAnonSafeName(bittenPlayer) : null,
                             thiefPool: step.actionType === 'thief_pick' ? (gameState.thiefPool || []).map(rid => {
                                 const r = getRoleById(rid);
                                 return { id: rid, name: r ? r.name : rid, type: r ? r.type : '', img: r ? r.img : CARD_BACK_IMG };
@@ -1822,7 +2053,7 @@
                             apothecarySleep: gameState.apothecarySleep || 0,
                             apothecaryCure: gameState.apothecaryCure || 0,
                             loversNames: step.actionType === 'lovers_info'
-                                ? (gameState.lovers || []).map(id => players.find(p => p.id === id)?.name).filter(Boolean)
+                                ? (gameState.lovers || []).map(id => getAnonSafeName(players.find(p => p.id === id))).filter(Boolean)
                                 : [],
                             lastDeadNames: step.actionType === 'medium_info' ? (gameState.lastDeadNames || []) : []
                         }
@@ -1841,7 +2072,21 @@
                 .map(m => {
                     if (isLittleGirlPeeking && m.channel === 'wolves' && !m.isHost) return { ...m, senderName: 'Tiếng thì thầm Sói' };
                     if (isPrisonerViewingJail && m.channel === 'jail' && !m.isHost && m.senderName !== viewerPlayer.name) return { ...m, senderName: 'Cai Ngục' };
-                    return m;
+                    const senderP = (m.senderId !== undefined && m.senderId !== null)
+                        ? players.find(x => x.id === m.senderId)
+                        : players.find(x => x.name === m.senderName);
+                    const senderSeat = senderP ? seatById[senderP.id] : (m.senderSeat || null);
+                    const baseMsg = { ...m, senderSeat, senderId: senderP ? senderP.id : m.senderId };
+                    if (isAnonLive) {
+                        if (m.isHost) {
+                            return { ...baseMsg, text: maskTextForAnon(m.text, players) };
+                        }
+                        if (senderP && senderP.isAlive) {
+                            const maskedText = isBotToken(senderP.peerToken) ? maskTextForAnon(m.text, players) : m.text;
+                            return { ...baseMsg, senderName: 'ẩn danh', isAnonymousSender: true, text: maskedText };
+                        }
+                    }
+                    return baseMsg;
                 });
 
             const myBallot = viewerId !== null ? (ballots.find(b => b.voterId === viewerId) || null) : null;
@@ -1929,7 +2174,7 @@
                         : null;
                     daySkills.push({
                         kind: 'jailer_pick',
-                        label: jailedP ? `Đêm nay nhốt: ${jailedP.name} (Đổi)` : 'Cai Ngục: Chọn người nhốt đêm nay',
+                        label: jailedP ? `Đêm nay nhốt: ${getAnonSafeName(jailedP)} (Đổi)` : 'Cai Ngục: Chọn người nhốt đêm nay',
                         mode: 'pick_target',
                         active: !!jailedP,
                         validIds: players.filter(p => p.isAlive && p.id !== viewerId).map(p => p.id)
@@ -1959,22 +2204,26 @@
                     isSelf: m.token === viewerToken
                 })) : [],
                 publicPlayers,
+                anonymousMode: !!anonymousMode,
                 myPlayer: viewerPlayer ? {
                     id: viewerPlayer.id,
-                    name: viewerPlayer.name,
+                    seatNumber: seatById[viewerPlayer.id] || (viewerPlayer.id + 1),
+                    name: (isAnonLive && viewerPlayer.isAlive) ? 'ẩn danh' : viewerPlayer.name,
+                    realName: viewerPlayer.name,
+                    isAnonymous: isAnonLive && viewerPlayer.isAlive,
                     isAlive: viewerPlayer.isAlive,
                     faction: viewerPlayer.faction,
                     role: viewerPlayer.role ? viewerPlayer.role.id : null
                 } : null,
-                myPrivateHint: viewerId !== null ? (privateHints[viewerId] || null) : null,
-                myPrivateHistory: viewerId !== null ? ((privateHistory[viewerId] || []).slice(-5)) : [],
+                myPrivateHint: viewerId !== null ? (isAnonLive ? maskTextForAnon(privateHints[viewerId] || null, players) : (privateHints[viewerId] || null)) : null,
+                myPrivateHistory: viewerId !== null ? ((privateHistory[viewerId] || []).slice(-5)).map(h => isAnonLive ? maskTextForAnon(h, players) : h) : [],
                 activeNightTurn,
                 simultaneousNight,
                 nightSubStage,
                 nightLeft,
                 nightRunning,
-                morningReport,
-                lastLynchNotice: gameState?.lastLynchNotice || null,
+                morningReport: isAnonLive ? maskTextForAnon(morningReport, players) : morningReport,
+                lastLynchNotice: isAnonLive ? maskTextForAnon(gameState?.lastLynchNotice || null, players) : (gameState?.lastLynchNotice || null),
                 winResult: isGameOver ? winResult : null,
                 discussLeft,
                 discussRunning,
@@ -1990,7 +2239,10 @@
                     return acc;
                 }, {}),
                 chatMessages: filteredChat,
-                lastWordsTarget: ctx.lastWordsTarget ? { id: ctx.lastWordsTarget.id, name: ctx.lastWordsTarget.name } : null,
+                lastWordsTarget: ctx.lastWordsTarget ? {
+                    id: ctx.lastWordsTarget.id,
+                    name: isAnonLive ? `${seatById[ctx.lastWordsTarget.id] || (ctx.lastWordsTarget.id + 1)}. ẩn danh` : ctx.lastWordsTarget.name
+                } : null,
                 lastWordsLeft: ctx.lastWordsLeft || 0,
                 matchTimeline: phase === 'GAME_OVER' ? (ctx.logs || []).slice(-60) : []
             };
@@ -4207,7 +4459,7 @@
                                             <div className={`w-full text-[10px] font-black truncate leading-tight ${
                                                 !p.isAlive ? 'line-through text-gray-500' : p.isSelf ? 'text-amber-300' : 'text-white'
                                             }`}>
-                                                {p.seatNumber} {p.name}
+                                                {p.isAnonymous ? `${p.seatNumber}. ẩn danh` : `${p.seatNumber} ${p.name}`}
                                             </div>
 
                                             {/* GIỮA: AVATAR HOẶC BIA MỘ TO */}
@@ -4656,21 +4908,37 @@
                                          'Chưa có tin nhắn nào...'}
                                     </div>
                                 ) : chMsgs.map((m, i) => {
-                                    const senderP = publicPlayers.find(x => x.name === m.senderName);
-                                    const seatPrefix = senderP ? `${senderP.seatNumber} ` : '';
+                                    const senderP = (m.senderId !== undefined && m.senderId !== null)
+                                        ? publicPlayers.find(x => x.id === m.senderId)
+                                        : publicPlayers.find(x => x.name === m.senderName);
+                                    const mySeatNum = myPlayer?.seatNumber || publicPlayers.find(x => x.isSelf)?.seatNumber || null;
+                                    const isMineMsg = !m.isHost && (
+                                        (m.senderId !== undefined && m.senderId !== null && myPlayer && m.senderId === myPlayer.id) ||
+                                        (m.senderSeat && mySeatNum && m.senderSeat === mySeatNum) ||
+                                        (m.senderName === myName && !m.isAnonymousSender)
+                                    );
+                                    const isMentioningMe = !m.isHost && !isMineMsg && mySeatNum && isChatMentioningSeat(m.text, mySeatNum);
+                                    const effSeat = m.senderSeat || senderP?.seatNumber || null;
+                                    const senderLabel = m.isHost
+                                        ? 'Quản Trò:'
+                                        : m.isAnonymousSender
+                                            ? `${effSeat ? `${effSeat}. ` : ''}ẩn danh:`
+                                            : `${effSeat ? `${effSeat} ` : ''}${m.senderName}:`;
                                     return (
                                         <div key={m.id || i} className={`text-xs leading-snug break-words ${
                                             m.isHost ? 'text-amber-300 font-bold bg-amber-950/40 px-2 py-0.5 rounded-lg' :
+                                            isMentioningMe ? 'bg-pink-500/25 border-l-2 border-pink-400 rounded-md px-1.5 py-0.5 text-pink-100' :
                                             curCh === 'wolves' ? 'text-red-100' :
                                             curCh === 'dead' ? 'text-purple-100' : 'text-gray-100'
                                         }`}>
                                             <span className={`font-black mr-1 ${
                                                 m.isHost ? 'text-amber-400' :
-                                                m.senderName === myName ? 'text-cyan-300' :
+                                                isMineMsg ? 'text-cyan-300' :
+                                                isMentioningMe ? 'text-pink-300' :
                                                 curCh === 'wolves' ? 'text-red-400' :
                                                 curCh === 'dead' ? 'text-purple-300' : 'text-white'
                                             }`}>
-                                                {m.isHost ? '👑 Quản Trò:' : `${seatPrefix}${m.senderName}:`}
+                                                {senderLabel}
                                             </span>
                                             <span>{m.text}</span>
                                         </div>
@@ -4689,10 +4957,14 @@
                                     const nowD = new Date();
                                     const timeStr = `${String(nowD.getHours()).padStart(2, '0')}:${String(nowD.getMinutes()).padStart(2, '0')}`;
                                     isNearBottomRef.current = true;
+                                    const isAnonSelf = !!(roomState?.anonymousMode && myPlayer?.isAlive && phase !== 'GAME_OVER');
                                     setOptimisticChats(prev => [...prev.slice(-20), {
                                         id: clientMsgId,
                                         channel: curCh,
-                                        senderName: myName,
+                                        senderId: myPlayer?.id,
+                                        senderSeat: myPlayer?.seatNumber || publicPlayers.find(x => x.isSelf)?.seatNumber || null,
+                                        senderName: isAnonSelf ? 'ẩn danh' : myName,
+                                        isAnonymousSender: isAnonSelf,
                                         isHost: false,
                                         text: txt,
                                         time: timeStr
@@ -4880,8 +5152,18 @@
                     return Array.isArray(arr) ? arr : [];
                 } catch { return []; }
             });
+            const [autoDeckMode, setAutoDeckMode] = useState(true);
+            const [pinnedRolesByToken, setPinnedRolesByToken] = useState({});
+            const [anonymousMode, setAnonymousMode] = useState(false);
+            const lastRoleByTokenRef = useRef({});
+            const lastDeckSigRef = useRef('');
             const applyDeckPreset = (roleIds) => {
-                const nextDeck = (roleIds || []).map(rid => getRoleById(rid)).filter(Boolean);
+                if (appMode === 'HOST') setAutoDeckMode(false);
+                const baseTs = Date.now();
+                const nextDeck = (roleIds || []).map((rid, idx) => {
+                    const r = getRoleById(rid);
+                    return r ? { ...r, uniqueId: `${baseTs}_${idx}_${cryptoRandomInt(1000000)}` } : null;
+                }).filter(Boolean);
                 if (nextDeck.length > 0) setDeck(nextDeck);
             };
             const saveCurrentDeckAsPreset = () => {
@@ -5346,7 +5628,8 @@
                 maidTakeover: !!st.maidTakeover,
                 lastWordsTarget: st.lastWordsTarget || null,
                 lastWordsLeft: st.lastWordsLeft || 0,
-                logs: st.logs || []
+                logs: st.logs || [],
+                anonymousMode: !!st.anonymousMode
             });
 
             const broadcastToClientsNow = (override = {}) => {
@@ -5573,7 +5856,10 @@
                 setChatMessages([]);
                 setPrivateHints({});
                 setNightSubmissions({});
-                setPhase('SETUP_DECK');
+                setAutoDeckMode(true);
+                setPinnedRolesByToken({});
+                setDeck([]);
+                setPhase('HOST_LOBBY');
                 setPlayers([]);
                 setWinResult(null);
                 setLogs([]);
@@ -5883,10 +6169,15 @@
                 if (payload?.type === 'CHAT' && payload.channel === 'all' && payload.text) {
                     const now = new Date();
                     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                    const curRoom = playerRoomState;
+                    const isAnonNow = !!(curRoom?.anonymousMode && curRoom?.myPlayer?.isAlive && (curRoom?.phase === 'NIGHT' || curRoom?.phase === 'DAY'));
                     const directMsg = {
                         id: payload.clientMsgId || `cm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
                         channel: 'all',
-                        senderName: myPlayerInfo.name,
+                        senderId: curRoom?.myPlayer?.id,
+                        senderSeat: curRoom?.myPlayer?.seatNumber || null,
+                        senderName: isAnonNow ? 'ẩn danh' : myPlayerInfo.name,
+                        isAnonymousSender: isAnonNow,
                         isHost: false,
                         text: String(payload.text).trim().slice(0, 300),
                         time
@@ -5911,14 +6202,16 @@
                 setChatMessages(prev => [...prev.slice(-399), msgObj]);
                 const st = hostStateRef.current;
                 if (st.roomCode) {
+                    const isAnonHostNow = !!(st.anonymousMode && (st.phase === 'NIGHT' || st.phase === 'DAY'));
+                    const wireHostMsg = isAnonHostNow ? { ...msgObj, text: maskTextForAnon(msgObj.text, st.players) } : msgObj;
                     if (channel === 'all') {
-                        postRelay(getChatTopic(st.roomCode), { type: 'DIRECT_CHAT', msg: msgObj });
+                        postRelay(getChatTopic(st.roomCode), { type: 'DIRECT_CHAT', msg: wireHostMsg });
                     } else {
                         (st.players || []).forEach(p => {
                             if (!p.peerToken || isBotToken(p.peerToken) || String(p.peerToken).startsWith('manual_')) return;
                             const allowed = getPlayerChatChannels(p, st.players, st.gameState, st.phase, false, st.nightCount);
                             if (allowed.includes(channel)) {
-                                publishToClient(st.roomCode, p.peerToken, { type: 'CHAT_EVENT', msg: msgObj });
+                                publishToClient(st.roomCode, p.peerToken, { type: 'CHAT_EVENT', msg: wireHostMsg });
                             }
                         });
                     }
@@ -5966,18 +6259,92 @@
                 setLobbyMembers(prev => prev.filter(m => m.token !== token));
             };
 
+            // V2.5: Tự động sinh bộ bài cân bằng khớp số người trong phòng chờ khi bật Auto-Deck
+            useEffect(() => {
+                if (appMode !== 'HOST' || phase !== 'HOST_LOBBY' || !autoDeckMode) return;
+                if (lobbyMembers.length < 3) {
+                    if (deck.length > 0) setDeck([]);
+                    return;
+                }
+                if (deck.length !== lobbyMembers.length) {
+                    const nextAuto = generateBalancedAutoDeck(lobbyMembers.length, lastDeckSigRef.current);
+                    setDeck(nextAuto);
+                }
+            }, [appMode, phase, autoDeckMode, lobbyMembers.length]);
+
+            // Dọn các vai chỉ định không còn hợp lệ nếu bộ bài thay đổi hoặc người chơi bị kick
+            useEffect(() => {
+                if (appMode !== 'HOST' || phase !== 'HOST_LOBBY') return;
+                setPinnedRolesByToken(prev => {
+                    const keys = Object.keys(prev || {});
+                    if (keys.length === 0) return prev;
+                    const memberTokens = new Set(lobbyMembers.map(m => m.token));
+                    const counts = {};
+                    deck.forEach(c => { counts[c.id] = (counts[c.id] || 0) + 1; });
+                    const used = {};
+                    let changed = false;
+                    const next = {};
+                    keys.forEach(tk => {
+                        const rid = prev[tk];
+                        if (!memberTokens.has(tk) || !rid || (used[rid] || 0) >= (counts[rid] || 0)) {
+                            changed = true;
+                        } else {
+                            used[rid] = (used[rid] || 0) + 1;
+                            next[tk] = rid;
+                        }
+                    });
+                    return changed ? next : prev;
+                });
+            }, [appMode, phase, lobbyMembers, deck]);
+
+            const handleRerollAutoDeck = () => {
+                if (lobbyMembers.length < 3) return;
+                const curSig = getDeckSignature(deck);
+                const fresh = generateBalancedAutoDeck(lobbyMembers.length, curSig || lastDeckSigRef.current);
+                setAutoDeckMode(true);
+                setDeck(fresh);
+            };
+
+            const handlePinRoleForMember = (token, roleId) => {
+                setPinnedRolesByToken(prev => {
+                    const next = { ...(prev || {}) };
+                    if (!roleId) delete next[token];
+                    else next[token] = roleId;
+                    return next;
+                });
+            };
+
             const startHostRandomGame = () => {
                 if (lobbyMembers.length < 3) {
                     setBanner({ type: 'warn', text: 'Cần ít nhất 3 người chơi trong phòng để bắt đầu!' });
                     return;
                 }
-                if (deck.length !== lobbyMembers.length) {
-                    setBanner({ type: 'warn', text: `Số lá bài đang chọn (${deck.length}) phải bằng số người trong phòng (${lobbyMembers.length})!` });
+                let effectiveDeck = deck;
+                if (autoDeckMode && effectiveDeck.length !== lobbyMembers.length) {
+                    effectiveDeck = generateBalancedAutoDeck(lobbyMembers.length, lastDeckSigRef.current);
+                    setDeck(effectiveDeck);
+                }
+                if (effectiveDeck.length !== lobbyMembers.length) {
+                    setBanner({ type: 'warn', text: `Số lá bài đang chọn (${effectiveDeck.length}) phải bằng số người trong phòng (${lobbyMembers.length})!` });
                     return;
                 }
-                const shuffled = shuffleArray(deck);
+                const assignedRoles = assignFairRolesWithPins(
+                    lobbyMembers,
+                    effectiveDeck,
+                    pinnedRolesByToken,
+                    lastRoleByTokenRef.current
+                );
+                // Lưu lịch sử vai ván này & chữ ký bộ bài để ván sau chống lặp vai & đổi bộ bài mới
+                const nextLastMap = { ...(lastRoleByTokenRef.current || {}) };
+                lobbyMembers.forEach((m, idx) => {
+                    const rObj = assignedRoles[idx];
+                    if (rObj) nextLastMap[m.token] = { roleId: rObj.id, faction: rObj.type };
+                });
+                lastRoleByTokenRef.current = nextLastMap;
+                lastDeckSigRef.current = getDeckSignature(effectiveDeck);
+
                 const seatedPlayers = lobbyMembers.map((m, i) => {
-                    const rObj = shuffled[i];
+                    const rObj = assignedRoles[i];
                     return {
                         id: i,
                         peerToken: m.token,
@@ -6053,7 +6420,7 @@
                     discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
                     privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
                     autoPilot, nightIntroPopup, maxLynchToday, maidTakeover, lynchDoneCount,
-                    lastWordsTarget, lastWordsLeft, logs
+                    lastWordsTarget, lastWordsLeft, logs, anonymousMode
                 };
             }, [
                 roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
@@ -6061,7 +6428,7 @@
                 discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
                 privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
                 autoPilot, nightIntroPopup, maxLynchToday, maidTakeover, lynchDoneCount,
-                lastWordsTarget, lastWordsLeft, logs
+                lastWordsTarget, lastWordsLeft, logs, anonymousMode
             ]);
 
             // Chỉ broadcast STATE_SYNC khi có thay đổi trạng thái thật (BỎ nightLeft/discussLeft/voteLeft để hết nghẽn mạng!)
@@ -6074,7 +6441,7 @@
                 nightData, gameState, dayStage, ballots, morningReport, winResult,
                 discussRunning, voteRunning, privateHints,
                 privateHistory, nightSubmissions, wolfBallots, nightSubStage,
-                autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens, maxLynchToday, maidTakeover, lastWordsTarget
+                autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens, maxLynchToday, maidTakeover, lastWordsTarget, anonymousMode
             ]);
 
             // Host incoming message processor (always reads freshest hostStateRef)
@@ -6183,10 +6550,14 @@
                     const now = new Date();
                     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
                     const senderName = senderPlayer ? senderPlayer.name : (senderMember ? senderMember.name : 'Người chơi');
+                    const senderId = senderPlayer ? senderPlayer.id : null;
+                    const senderSeat = senderPlayer ? ((st.players || []).findIndex(p => p.id === senderPlayer.id) + 1) : null;
                     const msgId = msg.clientMsgId || `${Date.now()}_${Math.random()}`;
                     const newChatItem = {
                         id: msgId,
                         channel,
+                        senderId,
+                        senderSeat,
                         senderName,
                         isHost: false,
                         text,
@@ -6194,15 +6565,24 @@
                     };
                     setChatMessages(prev => prev.some(m => m.id === msgId) ? prev : [...prev.slice(-399), newChatItem]);
                     if (!chatOpenRef.current) setUnreadChatCount(c => c + 1);
+                    const isAnonWire = !!(st.anonymousMode && (st.phase === 'NIGHT' || st.phase === 'DAY') && senderPlayer && senderPlayer.isAlive);
+                    const wireChatItem = isAnonWire
+                        ? {
+                            ...newChatItem,
+                            senderName: 'ẩn danh',
+                            isAnonymousSender: true,
+                            text: isBotPlayer(senderPlayer) ? maskTextForAnon(newChatItem.text, st.players) : newChatItem.text
+                        }
+                        : newChatItem;
                     // V2.3.2: Chat kín (Sói/Cặp Đôi/Ma) hoặc Bot chat -> bắn CHAT_EVENT siêu nhẹ thay vì xả 12 gói STATE_SYNC!
                     if (channel === 'all' && isBotPlayer(senderPlayer) && st.roomCode) {
-                        postRelay(getChatTopic(st.roomCode), { type: 'DIRECT_CHAT', msg: newChatItem });
+                        postRelay(getChatTopic(st.roomCode), { type: 'DIRECT_CHAT', msg: wireChatItem });
                     } else if (channel !== 'all' && st.roomCode) {
                         (st.players || []).forEach(p => {
                             if (!p.peerToken || isBotToken(p.peerToken) || String(p.peerToken).startsWith('manual_')) return;
                             const allowed = getPlayerChatChannels(p, st.players, st.gameState, st.phase, false, st.nightCount);
                             if (allowed.includes(channel)) {
-                                publishToClient(st.roomCode, p.peerToken, { type: 'CHAT_EVENT', msg: newChatItem });
+                                publishToClient(st.roomCode, p.peerToken, { type: 'CHAT_EVENT', msg: wireChatItem });
                             }
                         });
                     }
@@ -7039,7 +7419,12 @@
                 const seatSource = appMode === 'HOST' && lobbyMembers.length > 0 ? lobbyMembers : null;
                 setPrivateHints({});
                 setNightSubmissions({});
-                setPlayers(deck.map((_, i) => ({
+                let nextDeckForReplay = deck;
+                if (appMode === 'HOST' && autoDeckMode && lobbyMembers.length >= 3) {
+                    nextDeckForReplay = generateBalancedAutoDeck(lobbyMembers.length, lastDeckSigRef.current);
+                    setDeck(nextDeckForReplay);
+                }
+                setPlayers(nextDeckForReplay.map((_, i) => ({
                     id: i,
                     peerToken: seatSource && seatSource[i] ? seatSource[i].token : null,
                     name: (seatSource && seatSource[i] ? seatSource[i].name : currentNames[i]) || `P${i + 1}`,
@@ -7058,6 +7443,7 @@
             const toggleCardToDeck = (role) => {
                 const count = deck.filter(r => r.id === role.id).length;
                 if (count < role.max) {
+                    if (appMode === 'HOST') setAutoDeckMode(false);
                     setDeck([...deck, { ...role, uniqueId: Date.now() + Math.random() }]);
                 } else {
                     setBanner({ type: 'warn', text: `Chỉ được tối đa ${role.max} lá ${role.name}.` });
@@ -7065,6 +7451,7 @@
             };
 
             const removeCard = (uniqueId) => {
+                if (appMode === 'HOST') setAutoDeckMode(false);
                 setDeck(deck.filter(c => c.uniqueId !== uniqueId));
             };
 
@@ -8720,7 +9107,7 @@
                         <div className="flex-1 flex flex-col h-[86vh]">
                             {appMode === 'HOST' && (
                                 <div className="mb-2 px-3 py-2 rounded-xl bg-amber-950/40 border border-amber-700/60 text-xs text-amber-200 font-bold shrink-0">
-                                    Bước 1: Chọn đúng các lá bài muốn chơi trong ván này, rồi bấm <span className="text-white">Mở Phòng Chờ</span>.
+                                    Tùy chỉnh bộ bài cho phòng ({lobbyMembers.length} người đang chờ). Chỉnh xong bấm <span className="text-white">Về Phòng Chờ</span>.
                                 </div>
                             )}
                             <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 mb-1.5 shrink-0">
@@ -8890,17 +9277,29 @@
 
                     {/* MÀN HÌNH 1.5: PHÒNG CHỜ Ô VUÔNG ONLINE (CHỦ PHÒNG) */}
                     {phase === 'HOST_LOBBY' && appMode === 'HOST' && (() => {
-                        const totalSlots = Math.max(deck.length, lobbyMembers.length);
+                        const totalSlots = autoDeckMode
+                            ? Math.max(lobbyMembers.length, 3)
+                            : Math.max(deck.length, lobbyMembers.length);
                         const slotIndices = Array.from({ length: totalSlots }, (_, i) => i);
                         const wolfInDeck = deck.filter(c => c.type === 'Sói').length;
+                        const thirdInDeck = deck.filter(c => c.type === 'Phe 3').length;
+                        const villInDeck = Math.max(0, deck.length - wolfInDeck - thirdInDeck);
                         const offlineRealCount = lobbyMembers.filter(m => !m.isBot && !m.isManual && !onlineTokens.includes(m.token)).length;
-                        const readyToStart = deck.length >= 3 && lobbyMembers.length === deck.length && offlineRealCount === 0;
-                        const tooMany = lobbyMembers.length > deck.length;
+                        const readyToStart = lobbyMembers.length >= 3 && (autoDeckMode || lobbyMembers.length === deck.length) && offlineRealCount === 0;
+                        const tooMany = !autoDeckMode && lobbyMembers.length > deck.length;
+                        const deckSummaryCounts = {};
+                        deck.forEach(c => { deckSummaryCounts[c.id] = (deckSummaryCounts[c.id] || 0) + 1; });
+                        const pinnedUsedCounts = {};
+                        Object.values(pinnedRolesByToken || {}).forEach(rid => {
+                            if (rid) pinnedUsedCounts[rid] = (pinnedUsedCounts[rid] || 0) + 1;
+                        });
+                        const uniqueDeckRoleIds = Object.keys(deckSummaryCounts);
+                        const pinnedTotalCount = Object.values(pinnedRolesByToken || {}).filter(Boolean).length;
                         return (
                             <div className="flex-1 flex flex-col pb-8 space-y-4">
                                 <div className="p-4 rounded-2xl bg-gradient-to-b from-slate-900 to-gray-950 border-2 border-amber-500/70 text-center space-y-2 shadow-2xl">
                                     <div className="text-[11px] uppercase tracking-widest text-amber-300 font-black">
-                                        {hostConnStatus === 'connected' ? '🟢 Phòng Đang Mở • Đưa Mã Cho Mọi Người Vào' : '🟡 Đang kết nối máy chủ phòng...'}
+                                        {hostConnStatus === 'connected' ? 'Phòng Đang Mở • Đưa Mã Cho Mọi Người Vào' : 'Đang kết nối máy chủ phòng...'}
                                     </div>
                                     <div className="font-mono text-4xl font-black tracking-[0.25em] text-yellow-300 drop-shadow">
                                         {roomCode}
@@ -8911,33 +9310,137 @@
                                             onClick={() => copyTextHelper(roomCode, 'Đã copy mã phòng!')}
                                             className="px-4 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-600 text-xs font-bold text-white"
                                         >
-                                            📋 Copy Mã
+                                            Copy Mã
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => copyTextHelper(getInviteLink(roomCode), 'Đã copy link mời!')}
                                             className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-black text-black shadow"
                                         >
-                                            🔗 Copy Link Mời
+                                            Copy Link Mời
                                         </button>
                                     </div>
-                                    <div className="pt-2 flex items-center justify-center gap-2 text-xs text-gray-300 border-t border-white/10">
-                                        <span>Bộ bài: <b className="text-white">{deck.length} lá</b> (<b className="text-red-400">{wolfInDeck} Sói</b> • <b className="text-emerald-400">{deck.length - wolfInDeck} Dân/Phe 3</b>)</span>
+
+                                    {/* V2.5: BỘ BÀI TỰ ĐỘNG / TÙY CHỈNH */}
+                                    <div className="pt-2.5 space-y-2 border-t border-white/10 text-left">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-300">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                                                    autoDeckMode
+                                                        ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300'
+                                                        : 'bg-amber-950/80 border-amber-500/60 text-amber-300'
+                                                }`}>
+                                                    {autoDeckMode ? 'Tự xếp bài' : 'Bài tự chỉnh'}
+                                                </span>
+                                                {deck.length >= 3 ? (
+                                                    <span>
+                                                        <b className="text-white">{deck.length} lá</b> (
+                                                        <b className="text-red-400">{wolfInDeck} Sói</b> •{' '}
+                                                        <b className="text-emerald-400">{villInDeck} Dân</b>
+                                                        {thirdInDeck > 0 && <> • <b className="text-amber-300">{thirdInDeck} Phe 3</b></>})
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-gray-400">Chờ đủ ít nhất 3 người để tự xếp bài</span>
+                                                )}
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                {autoDeckMode ? (
+                                                    <button
+                                                        type="button"
+                                                        disabled={lobbyMembers.length < 3}
+                                                        onClick={handleRerollAutoDeck}
+                                                        className="px-2.5 py-1 rounded-lg bg-indigo-900/90 hover:bg-indigo-800 disabled:opacity-40 border border-indigo-400/60 text-[11px] font-bold text-indigo-100"
+                                                    >
+                                                        Đổi bộ khác
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setAutoDeckMode(true);
+                                                            if (lobbyMembers.length >= 3) {
+                                                                setDeck(generateBalancedAutoDeck(lobbyMembers.length, lastDeckSigRef.current));
+                                                            }
+                                                        }}
+                                                        className="px-2.5 py-1 rounded-lg bg-emerald-900/90 hover:bg-emerald-800 border border-emerald-500/60 text-[11px] font-bold text-emerald-100"
+                                                    >
+                                                        Tự xếp lại
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setPhase('SETUP_DECK')}
+                                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-amber-300"
+                                                >
+                                                    Sửa bài
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {uniqueDeckRoleIds.length > 0 && (
+                                            <div className="flex flex-wrap gap-1 pt-0.5">
+                                                {uniqueDeckRoleIds.map(rid => {
+                                                    const rObj = getRoleById(rid);
+                                                    const cnt = deckSummaryCounts[rid];
+                                                    if (!rObj) return null;
+                                                    return (
+                                                        <span
+                                                            key={rid}
+                                                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                                                rObj.type === 'Sói'
+                                                                    ? 'bg-red-950/70 border-red-700/60 text-red-200'
+                                                                    : rObj.type === 'Phe 3'
+                                                                        ? 'bg-amber-950/70 border-amber-600/60 text-amber-200'
+                                                                        : 'bg-slate-800/90 border-slate-600/70 text-slate-200'
+                                                            }`}
+                                                        >
+                                                            {rObj.name}{cnt > 1 ? ` ×${cnt}` : ''}
+                                                        </span>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* V2.5: CÔNG TẮC CHẾ ĐỘ ẨN DANH */}
+                                    <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3 text-left">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <svg viewBox="0 0 24 24" className={`w-4 h-4 shrink-0 ${anonymousMode ? 'text-pink-400' : 'text-slate-400'}`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                                                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                                                <line x1="1" y1="1" x2="23" y2="23" />
+                                            </svg>
+                                            <div className="min-w-0">
+                                                <div className="text-xs font-black text-white">Chế độ Ẩn Danh (1. ẩn danh, 2. ẩn danh...)</div>
+                                                <div className="text-[10px] text-slate-400">Ẩn tên người còn sống để tránh tư thù — chỉ chết hoặc hết ván mới lộ tên thật.</div>
+                                            </div>
+                                        </div>
                                         <button
                                             type="button"
-                                            onClick={() => setPhase('SETUP_DECK')}
-                                            className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-amber-300"
+                                            onClick={() => setAnonymousMode(v => !v)}
+                                            className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black border transition ${
+                                                anonymousMode
+                                                    ? 'bg-pink-600 border-pink-400 text-white shadow'
+                                                    : 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700'
+                                            }`}
                                         >
-                                            ← Sửa bài
+                                            {anonymousMode ? 'ĐANG BẬT' : 'ĐANG TẮT'}
                                         </button>
                                     </div>
                                 </div>
 
                                 <div className="bg-gray-900/85 border border-gray-700 rounded-2xl p-3.5 space-y-3">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <h3 className="text-xs font-black text-white uppercase tracking-wider">
-                                            🪑 Ghế Chờ ({lobbyMembers.length}/{deck.length})
-                                        </h3>
+                                        <div>
+                                            <h3 className="text-xs font-black text-white uppercase tracking-wider">
+                                                Ghế Chờ ({lobbyMembers.length}{autoDeckMode ? ' người' : `/${deck.length}`})
+                                            </h3>
+                                            <p className="text-[10px] text-slate-400">
+                                                {pinnedTotalCount > 0
+                                                    ? `Đã chỉ định sẵn ${pinnedTotalCount} vai • còn lại tự chia ngẫu nhiên công bằng.`
+                                                    : 'Mặc định chia ngẫu nhiên toàn phòng (hoặc chọn sẵn vai cho từng người bên dưới).'}
+                                            </p>
+                                        </div>
                                         <div className="flex flex-wrap items-center gap-1.5">
                                             {offlineRealCount > 0 && (
                                                 <button
@@ -8945,35 +9448,44 @@
                                                     onClick={handleCleanOfflineMembers}
                                                     className="px-2.5 py-1 rounded-lg bg-red-950 hover:bg-red-800 border border-red-600 text-[11px] font-black text-red-200"
                                                 >
-                                                    🧹 Dọn {offlineRealCount} ảo
+                                                    Dọn {offlineRealCount} ảo
+                                                </button>
+                                            )}
+                                            {pinnedTotalCount > 0 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setPinnedRolesByToken({})}
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold text-slate-200"
+                                                >
+                                                    Bỏ chỉ định
                                                 </button>
                                             )}
                                             <button
                                                 type="button"
                                                 onClick={handleAddBotMember}
-                                                disabled={lobbyMembers.length >= deck.length}
+                                                disabled={!autoDeckMode ? lobbyMembers.length >= deck.length : lobbyMembers.length >= 24}
                                                 className="px-2.5 py-1 rounded-lg bg-indigo-900 hover:bg-indigo-800 disabled:opacity-40 border border-indigo-500 text-[11px] font-bold text-indigo-100"
                                             >
-                                                🤖 +1 Bot
+                                                +1 Bot
                                             </button>
-                                            {lobbyMembers.length < deck.length && (
+                                            {!autoDeckMode && lobbyMembers.length < deck.length && (
                                                 <button
                                                     type="button"
                                                     onClick={handleFillBotsToDeck}
                                                     className="px-2.5 py-1 rounded-lg bg-purple-800 hover:bg-purple-700 border border-purple-400 text-[11px] font-black text-white"
                                                 >
-                                                    🤖 Điền đầy Bot
+                                                    Điền đầy Bot
                                                 </button>
                                             )}
                                         </div>
                                     </div>
 
-                                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
                                         {slotIndices.map(idx => {
                                             const m = lobbyMembers[idx];
                                             if (!m) {
                                                 return (
-                                                    <div key={`slot_${idx}`} className="flex flex-col items-center justify-center p-3 rounded-2xl border-2 border-dashed border-gray-700 bg-gray-950/50 text-center relative aspect-square">
+                                                    <div key={`slot_${idx}`} className="flex flex-col items-center justify-center p-3 rounded-2xl border-2 border-dashed border-gray-700 bg-gray-950/50 text-center relative min-h-[126px]">
                                                         <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-600">#{idx + 1}</span>
                                                         <div className="w-10 h-10 rounded-full border border-dashed border-gray-700 flex items-center justify-center text-gray-600 text-lg font-bold">?</div>
                                                         <div className="mt-1.5 text-[10px] text-gray-500 font-semibold">Đang chờ...</div>
@@ -8981,13 +9493,16 @@
                                                 );
                                             }
                                             const isOnline = m.isBot || m.isManual || onlineTokens.includes(m.token);
+                                            const pinnedRoleId = (pinnedRolesByToken && pinnedRolesByToken[m.token]) || '';
                                             return (
-                                                <div key={m.token} className={`flex flex-col items-center justify-center p-3 rounded-2xl border-2 text-center relative aspect-square shadow-md ${
-                                                    m.isBot
-                                                        ? 'border-indigo-500/80 bg-indigo-950/60'
-                                                        : isOnline
-                                                            ? 'border-emerald-600/80 bg-gray-800/90'
-                                                            : 'border-red-700/70 bg-red-950/30 opacity-80'
+                                                <div key={m.token} className={`flex flex-col items-center justify-between p-2.5 rounded-2xl border-2 text-center relative min-h-[126px] shadow-md ${
+                                                    pinnedRoleId
+                                                        ? 'border-amber-400/90 bg-amber-950/30'
+                                                        : m.isBot
+                                                            ? 'border-indigo-500/80 bg-indigo-950/60'
+                                                            : isOnline
+                                                                ? 'border-emerald-600/80 bg-gray-800/90'
+                                                                : 'border-red-700/70 bg-red-950/30 opacity-80'
                                                 }`}>
                                                     <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{idx + 1}</span>
                                                     <button
@@ -8998,18 +9513,47 @@
                                                     >
                                                         ✕
                                                     </button>
-                                                    <div className="relative">
-                                                        <div className={`w-11 h-11 rounded-full border-2 flex items-center justify-center text-lg font-black text-white ${
-                                                            m.isBot ? 'bg-indigo-900 border-indigo-400' : isOnline ? 'bg-emerald-950 border-emerald-400' : 'bg-gray-900 border-red-500'
-                                                        }`}>
-                                                            {m.isBot ? '🤖' : m.name.slice(0, 1).toUpperCase()}
+                                                    <div className="flex flex-col items-center pt-1">
+                                                        <div className="relative">
+                                                            <div className={`w-10 h-10 rounded-full border-2 flex items-center justify-center text-base font-black text-white ${
+                                                                m.isBot ? 'bg-indigo-900 border-indigo-400' : isOnline ? 'bg-emerald-950 border-emerald-400' : 'bg-gray-900 border-red-500'
+                                                            }`}>
+                                                                {m.isBot ? 'AI' : m.name.slice(0, 1).toUpperCase()}
+                                                            </div>
+                                                            <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-gray-900 ${isOnline ? 'bg-emerald-400' : 'bg-red-500'}`} />
                                                         </div>
-                                                        <span className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-gray-900 ${isOnline ? 'bg-emerald-400' : 'bg-red-500'}`} />
+                                                        <div className="mt-1 text-xs font-black text-white truncate max-w-[110px]">{m.name}</div>
+                                                        <div className={`text-[9px] font-bold ${m.isBot ? 'text-indigo-300' : isOnline ? 'text-emerald-300' : 'text-red-300'}`}>
+                                                            {m.isBot ? 'Bot AI' : isOnline ? 'Online' : 'Offline (Ảo)'}
+                                                        </div>
                                                     </div>
-                                                    <div className="mt-1.5 text-xs font-black text-white truncate max-w-full">{m.name}</div>
-                                                    <div className={`text-[9px] font-bold ${m.isBot ? 'text-indigo-300' : isOnline ? 'text-emerald-300' : 'text-red-300'}`}>
-                                                        {m.isBot ? 'Bot AI' : isOnline ? 'Online' : 'Offline (Ảo)'}
-                                                    </div>
+                                                    {uniqueDeckRoleIds.length > 0 && (
+                                                        <select
+                                                            value={pinnedRoleId}
+                                                            onChange={(e) => handlePinRoleForMember(m.token, e.target.value)}
+                                                            className={`mt-1.5 w-full rounded-lg px-1.5 py-1 text-[10px] font-bold border outline-none ${
+                                                                pinnedRoleId
+                                                                    ? 'bg-amber-950/90 border-amber-400 text-amber-200'
+                                                                    : 'bg-slate-950/90 border-slate-700 text-slate-300'
+                                                            }`}
+                                                        >
+                                                            <option value="">Ngẫu nhiên</option>
+                                                            {uniqueDeckRoleIds.map(rid => {
+                                                                const rObj = getRoleById(rid);
+                                                                if (!rObj) return null;
+                                                                const total = deckSummaryCounts[rid] || 0;
+                                                                const used = pinnedUsedCounts[rid] || 0;
+                                                                const isMinePick = pinnedRoleId === rid;
+                                                                const avail = total - used + (isMinePick ? 1 : 0);
+                                                                if (avail <= 0) return null;
+                                                                return (
+                                                                    <option key={rid} value={rid}>
+                                                                        {rObj.name}{total > 1 ? ` (${avail})` : ''}
+                                                                    </option>
+                                                                );
+                                                            })}
+                                                        </select>
+                                                    )}
                                                 </div>
                                             );
                                         })}
@@ -9075,12 +9619,14 @@
                                     }`}
                                 >
                                     {readyToStart
-                                        ? `▶ BẮT ĐẦU GAME (Tự random chia ${deck.length} vai)`
+                                        ? `BẮT ĐẦU GAME (${lobbyMembers.length} người${pinnedTotalCount > 0 ? ` • ${pinnedTotalCount} chỉ định` : ' • Random công bằng'})`
                                         : offlineRealCount > 0
-                                            ? `⚠️ Có ${offlineRealCount} acc Offline — Bấm "🧹 Dọn ${offlineRealCount} ảo" trước`
+                                            ? `Có ${offlineRealCount} acc Offline — Bấm "Dọn ${offlineRealCount} ảo" trước`
                                             : tooMany
-                                                ? `⚠️ Dư người (${lobbyMembers.length}/${deck.length}) — Kick bớt hoặc Sửa bài`
-                                                : `⏳ Đang chờ đủ người (${lobbyMembers.length}/${deck.length})...`}
+                                                ? `Dư người (${lobbyMembers.length}/${deck.length}) — Kick bớt hoặc Sửa bài`
+                                                : autoDeckMode
+                                                    ? `Đang chờ tối thiểu 3 người (${lobbyMembers.length}/3)...`
+                                                    : `Đang chờ đủ người (${lobbyMembers.length}/${deck.length})...`}
                                 </button>
                             </div>
                         );
