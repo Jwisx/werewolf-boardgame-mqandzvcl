@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.5 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.5.1 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.5';
+        const APP_VERSION = '2.5.1';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -1932,7 +1932,10 @@
             const publicPlayers = players.map((p, idx) => {
                 const isSelf = viewerId !== null && p.id === viewerId;
                 const isPartnerLover = !isSelf && viewerIsLover && (gameState.lovers || []).includes(p.id);
-                const revealRole = isSelf || isGameOver || isPartnerLover;
+                const isKnownWolfAlly = !isSelf && !isGameOver && viewerPlayer && viewerIsWolf && isActiveWolfPackMember(p, players);
+                const isKnownWolfBro = !isSelf && !isGameOver && viewerPlayer && viewerIsWolfBro && (p.role?.id === 'soi_anh' || p.role?.id === 'soi_em');
+                const isKnownThreeBro = !isSelf && !isGameOver && viewerPlayer && viewerIsThreeBro && p.role?.id === 'ba_anh_em';
+                const revealRole = isSelf || isGameOver || isPartnerLover || isKnownWolfAlly || isKnownWolfBro || isKnownThreeBro;
                 let knownTeamBadge = null;
                 if (!isSelf && !isGameOver && viewerPlayer) {
                     if (viewerIsWolf && isActiveWolfPackMember(p, players)) {
@@ -3404,6 +3407,7 @@
                 };
             }, []);
             const [deathFlashActive, setDeathFlashActive] = useState(false);
+            const [playerReconnecting, setPlayerReconnecting] = useState(false);
             const [phaseBannerPopup, setPhaseBannerPopup] = useState(null); // { kind: 'NIGHT' | 'DAY', nightCount, report }
             const [roleIntroPopup, setRoleIntroPopup] = useState(false);
             const [roleIntroLeft, setRoleIntroLeft] = useState(5);
@@ -4225,8 +4229,20 @@
                                 )}
                             </button>
                             {connStatus !== 'connected' && (
-                                <button type="button" onClick={onReconnect} className="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-black">
-                                    🔄 Kết nối lại
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setPlayerReconnecting(true);
+                                        onReconnect && onReconnect();
+                                        setTimeout(() => setPlayerReconnecting(false), 1500);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-black flex items-center gap-1 shadow transition"
+                                >
+                                    <svg viewBox="0 0 24 24" className={`w-3.5 h-3.5 ${(connStatus === 'connecting' || playerReconnecting) ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                                        <polyline points="21 3 21 9 15 9" />
+                                    </svg>
+                                    <span>{(connStatus === 'connecting' || playerReconnecting) ? 'Đang nối...' : 'Kết nối lại'}</span>
                                 </button>
                             )}
                             {inActiveMatch && (
@@ -4435,69 +4451,86 @@
                                     const clickable = selectableNight || selectablePending || selectableArmedDay || selectableVote;
                                     const isDeathFlashing = flashingDeadIds.includes(p.id);
 
+                                    const tileCharacterImg = p.role?.img ? p.role.img : getImg('dan_lang');
+
                                     return (
                                         <button
                                             key={p.id}
                                             type="button"
                                             disabled={!clickable}
                                             onClick={() => handleTileClick(p)}
-                                            className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative transition min-h-[86px] sm:min-h-[96px] ${
+                                            className={`flex flex-col items-center justify-between p-1.5 rounded-xl border text-center relative overflow-hidden transition min-h-[90px] sm:min-h-[100px] ${
                                                 isDeathFlashing
                                                     ? 'bg-red-700/90 border-red-300 ring-2 ring-red-400 animate-pulse shadow-[0_0_20px_rgba(239,68,68,0.85)]'
                                                     : !p.isAlive
-                                                    ? 'bg-black/75 border-red-900/80 shadow-inner'
+                                                    ? 'bg-gradient-to-b from-slate-900/95 via-black/95 to-red-950/70 border-red-900/80 shadow-inner'
                                                     : isSelected
-                                                        ? 'bg-red-900/80 border-yellow-400 ring-2 ring-yellow-400 scale-[1.02] shadow-lg'
+                                                        ? 'border-yellow-400 ring-2 ring-yellow-400 scale-[1.02] shadow-lg'
                                                         : clickable
-                                                            ? 'bg-slate-900/70 hover:bg-slate-800/80 border-cyan-400/70 cursor-pointer active:scale-95'
-                                                            : p.isSelf
-                                                                ? 'bg-slate-950/75 border-amber-400/90 shadow-[0_0_12px_rgba(251,191,36,0.25)]'
-                                                                : 'bg-slate-950/60 border-white/20'
+                                                            ? 'border-cyan-400/80 cursor-pointer active:scale-95 shadow-md'
+                                                            : p.isPartnerLover
+                                                                ? 'border-pink-400/90 shadow-[0_0_12px_rgba(244,114,182,0.35)]'
+                                                                : p.isSelf
+                                                                    ? 'border-amber-400/90 shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                                                                    : 'border-white/20'
                                             }`}
                                         >
-                                            {/* HÀNG TRÊN: SỐ GHẾ + TÊN (Y NHƯ MẪU WOLVESVILLE) */}
-                                            <div className={`w-full text-[10px] font-black truncate leading-tight ${
+                                            {/* NỀN NHÂN VẬT LẤP ĐẦY KHUNG Ô (CHẾT THÌ HIỆN BIA MỘ TRỰC TIẾP TRÊN KHUNG TO) */}
+                                            {(p.isAlive || isDeathFlashing) && (
+                                                <>
+                                                    <img
+                                                        src={tileCharacterImg}
+                                                        alt={p.name}
+                                                        className={`absolute inset-0 w-full h-full object-cover object-top transition ${
+                                                            isDeathFlashing ? 'opacity-55' : 'opacity-90'
+                                                        }`}
+                                                    />
+                                                    <div className={`absolute inset-0 ${
+                                                        isSelected
+                                                            ? 'bg-gradient-to-b from-black/75 via-red-950/25 to-black/85'
+                                                            : isDeathFlashing
+                                                                ? 'bg-red-700/45'
+                                                                : 'bg-gradient-to-b from-black/75 via-black/15 to-black/85'
+                                                    }`} />
+                                                </>
+                                            )}
+
+                                            {/* HÀNG TRÊN: SỐ GHẾ + TÊN */}
+                                            <div className={`relative z-10 w-full text-[10px] font-black truncate leading-tight drop-shadow ${
                                                 !p.isAlive ? 'line-through text-gray-500' : p.isSelf ? 'text-amber-300' : 'text-white'
                                             }`}>
                                                 {p.isAnonymous ? `${p.seatNumber}. ẩn danh` : `${p.seatNumber} ${p.name}`}
                                             </div>
 
-                                            {/* GIỮA: AVATAR HOẶC BIA MỘ TO */}
-                                            <div className="relative my-0.5 flex items-center justify-center">
-                                                {!p.isAlive && !isDeathFlashing ? (
-                                                    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-b from-slate-800/90 to-black border border-red-700/80 flex items-center justify-center shadow-[0_0_12px_rgba(220,38,38,0.35)]">
-                                                        <span className="text-3xl sm:text-4xl leading-none select-none">🪦</span>
-                                                    </div>
-                                                ) : (
-                                                    <img
-                                                        src={(p.role && (p.isSelf || phase === 'GAME_OVER' || p.isPartnerLover)) ? p.role.img : CARD_BACK_IMG}
-                                                        alt={p.name}
-                                                        className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border-2 ${
-                                                            isSelected ? 'border-yellow-300' :
-                                                            p.isPartnerLover ? 'border-pink-400 shadow-[0_0_10px_rgba(244,114,182,0.5)]' :
-                                                            p.isSelf ? 'border-amber-400' : 'border-slate-500'
-                                                        }`}
-                                                    />
+                                            {/* GIỮA: BIA MỘ TO TRỰC TIẾP TRÊN KHUNG + BADGE PHIẾU */}
+                                            <div className="relative z-10 w-full flex-1 flex items-center justify-center">
+                                                {!p.isAlive && !isDeathFlashing && (
+                                                    <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14 drop-shadow-[0_4px_10px_rgba(220,38,38,0.45)]" aria-hidden="true">
+                                                        <path d="M16 52 V26 A16 16 0 0 1 48 26 V52 Z" fill="#475569" stroke="#94a3b8" strokeWidth="2.5" />
+                                                        <path d="M21 52 V27 A11 11 0 0 1 43 27 V52 Z" fill="#334155" />
+                                                        <rect x="11" y="50" width="42" height="7" rx="2.5" fill="#1e293b" stroke="#64748b" strokeWidth="2" />
+                                                        <path d="M32 21 V35 M26 27 H38" stroke="#cbd5e1" strokeWidth="2.8" strokeLinecap="round" />
+                                                    </svg>
                                                 )}
                                                 {displayVoteCount > 0 && p.isAlive && (
-                                                    <span className="absolute -top-1 -right-2 bg-red-600 text-white rounded-full px-1 py-0.2 text-[9px] font-black border border-yellow-300 shadow">
+                                                    <span className="absolute top-0 right-0 bg-red-600 text-white rounded-full px-1.5 py-0.2 text-[9px] font-black border border-yellow-300 shadow">
                                                         {displayVoteCount}
                                                     </span>
                                                 )}
                                                 {phase === 'NIGHT' && displayWolfVoteCount > 0 && p.isAlive && (
-                                                    <span className="absolute -top-1 -right-2 bg-red-700 text-white rounded-full px-1 py-0.2 text-[9px] font-black border border-orange-300 shadow">
-                                                        🐺{displayWolfVoteCount}
+                                                    <span className="absolute top-0 right-0 bg-red-700 text-white rounded-full px-1.5 py-0.2 text-[9px] font-black border border-orange-300 shadow">
+                                                        Sói {displayWolfVoteCount}
                                                     </span>
                                                 )}
                                                 {displayHasVoted && p.isAlive && (
-                                                    <span className="absolute -bottom-0.5 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-600 border border-white text-white text-[8px] font-black flex items-center justify-center">
+                                                    <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-emerald-600 border border-white text-white text-[9px] font-black flex items-center justify-center shadow">
                                                         ✓
                                                     </span>
                                                 )}
                                             </div>
 
                                             {/* DÒNG DƯỚI: VAI / BADGE / MỤC TIÊU */}
-                                            <div className="w-full min-h-[13px] flex items-center justify-center gap-0.5 flex-wrap">
+                                            <div className="relative z-10 w-full min-h-[13px] flex items-center justify-center gap-0.5 flex-wrap">
                                                 {phase === 'GAME_OVER' && p.role ? (
                                                     <span className="text-[9px] text-amber-300 font-bold truncate max-w-full">{p.role.name}</span>
                                                 ) : p.knownTeamBadge ? (
@@ -5065,6 +5098,7 @@
 
             // Connection state (Host & Player)
             const [hostConnStatus, setHostConnStatus] = useState('disconnected'); // connecting | connected | disconnected
+            const [hostReconnecting, setHostReconnecting] = useState(false);
             const [playerRoomState, setPlayerRoomState] = useState(null);
             const [playerConnStatus, setPlayerConnStatus] = useState('disconnected'); // connecting | connected | disconnected
             const [playerJoinError, setPlayerJoinError] = useState('');
@@ -8764,33 +8798,55 @@
                                 }`} />
                                 <span className="text-xs text-gray-300 font-bold">Mã phòng:</span>
                                 <span className="font-mono text-base font-black tracking-widest text-yellow-300">{roomCode}</span>
-                                <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold">
-                                    👥 {lobbyMembers.length}{deck.length > 0 ? `/${deck.length}` : ''}
+                                <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold flex items-center gap-1">
+                                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                                        <circle cx="9" cy="7" r="4" />
+                                        <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                                        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                                    </svg>
+                                    <span>{lobbyMembers.length}{deck.length > 0 ? `/${deck.length}` : ''}</span>
                                 </span>
                             </div>
                             <div className="flex items-center gap-1.5">
                                 {hostConnStatus !== 'connected' && (
                                     <button
                                         type="button"
-                                        onClick={() => connectHostRelay(roomCode)}
-                                        className="px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-600 text-[11px] font-black text-white"
+                                        onClick={() => {
+                                            setHostReconnecting(true);
+                                            connectHostRelay(roomCode);
+                                            setTimeout(() => setHostReconnecting(false), 1500);
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-600 text-[11px] font-black text-white flex items-center gap-1.5 shadow transition"
                                     >
-                                        🔄 Nối lại
+                                        <svg viewBox="0 0 24 24" className={`w-3.5 h-3.5 ${(hostConnStatus === 'connecting' || hostReconnecting) ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                                            <polyline points="21 3 21 9 15 9" />
+                                        </svg>
+                                        <span>{(hostConnStatus === 'connecting' || hostReconnecting) ? 'Đang nối...' : 'Nối lại'}</span>
                                     </button>
                                 )}
                                 <button
                                     type="button"
                                     onClick={() => copyTextHelper(roomCode, 'Đã copy mã phòng!')}
-                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-white"
+                                    className="px-2.5 py-1 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-600 text-[11px] font-bold text-white flex items-center gap-1"
                                 >
-                                    📋 Copy Mã
+                                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-slate-300" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                    </svg>
+                                    <span>Copy Mã</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => copyTextHelper(getInviteLink(roomCode), 'Đã copy link mời!')}
-                                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-[11px] font-black text-black"
+                                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-[11px] font-black text-black flex items-center gap-1"
                                 >
-                                    🔗 Copy Link
+                                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                                    </svg>
+                                    <span>Copy Link</span>
                                 </button>
                             </div>
                             {copyFeedback && (
