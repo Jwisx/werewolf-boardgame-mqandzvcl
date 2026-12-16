@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.5.1 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.5.2 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.5.1';
+        const APP_VERSION = '2.5.2';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -469,13 +469,17 @@
                 else if (n >= 15 && n <= 17) wolfCount = 5;
                 else if (n >= 18) wolfCount = Math.max(5, Math.round(n * 0.28));
 
-                // Số Sói Thường bắt buộc >= 1 & tăng hợp lý theo số Sói
+                // V2.5.2: Ưu tiên Sói Chức Năng ở phòng đông (>= 13 người chỉ giữ 1 Sói Thường bắt buộc, phần còn lại toàn Sói Chức Năng)
                 let plainWolfCount = 1;
-                if (wolfCount === 1) plainWolfCount = 1;
-                else if (wolfCount === 2) plainWolfCount = 1; // 1 Sói Thường + 1 Sói Chức Năng
-                else if (wolfCount === 3) plainWolfCount = cryptoRandomInt(2) === 0 ? 1 : 2; // 1-2 Sói Thường + 1-2 Sói Chức Năng
-                else if (wolfCount === 4) plainWolfCount = 2; // 2 Sói Thường + 2 Sói Chức Năng
-                else plainWolfCount = Math.max(2, Math.floor(wolfCount / 2));
+                if (n >= 13) {
+                    plainWolfCount = 1; // Chỉ thêm Sói Thường nếu vượt quá pool Sói Chức Năng ở vòng while dưới
+                } else if (wolfCount === 1 || wolfCount === 2) {
+                    plainWolfCount = 1;
+                } else if (wolfCount === 3) {
+                    plainWolfCount = cryptoRandomInt(4) === 0 ? 2 : 1; // Ưu tiên 1 Sói Thường + 2 Sói Chức Năng
+                } else {
+                    plainWolfCount = cryptoRandomInt(3) === 0 ? 2 : 1; // 12 người: ưu tiên 1 Sói Thường + 3 Sói Chức Năng
+                }
 
                 let specialWolfNeed = Math.max(0, wolfCount - plainWolfCount);
                 const pickedSpecialWolves = shuffleArray(AUTO_SPECIAL_WOLF_POOL).slice(0, specialWolfNeed);
@@ -500,17 +504,13 @@
                 const pickedThird = shuffleArray(AUTO_THIRD_POOL).slice(0, thirdCount);
                 roleIds.push(...pickedThird);
 
-                // 4. Số Dân Làng trắng khóa trần chặt theo sĩ số (không bao giờ dư 4-5 Dân ở phòng 8 người)
+                // 4. V2.5.2: Khóa trần chặt số Dân Làng trắng — phòng đông (>= 13 người) chỉ giữ 1-2 Dân Làng để ưu tiên tối đa Dân Chức Năng!
                 const remainingForVillage = Math.max(1, n - roleIds.length);
                 let villagerCount = 1;
-                if (n === 5) villagerCount = 1;
-                else if (n === 6) villagerCount = 1;
+                if (n <= 6) villagerCount = 1;
                 else if (n === 7) villagerCount = cryptoRandomInt(2) === 0 ? 1 : 2;
-                else if (n === 8) villagerCount = 2;
-                else if (n === 9) villagerCount = 2;
-                else if (n >= 10 && n <= 11) villagerCount = cryptoRandomInt(2) === 0 ? 2 : 3;
-                else if (n >= 12 && n <= 14) villagerCount = 3;
-                else villagerCount = Math.min(Math.max(3, Math.round(n * 0.22)), 6);
+                else if (n >= 8 && n <= 12) villagerCount = 2;
+                else villagerCount = cryptoRandomInt(2) === 0 ? 1 : 2; // >= 13 người: chỉ 1-2 Dân Làng trắng, dồn hết sang Dân Chức Năng
 
                 villagerCount = Math.min(villagerCount, remainingForVillage);
                 const villageSpecialNeed = Math.max(0, remainingForVillage - villagerCount);
