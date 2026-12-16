@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.5.5';
+        const APP_VERSION = '2.5.6';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -2866,6 +2866,178 @@
                 <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
             </svg>
         );
+        const IconChat = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+        );
+        const IconUsers = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="3.5" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a3.5 3.5 0 0 1 0 6.74" />
+            </svg>
+        );
+        const IconScroll = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="8" y1="13" x2="16" y2="13" />
+                <line x1="8" y1="17" x2="13" y2="17" />
+            </svg>
+        );
+        const IconWolf = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 5l4 4 4-2 4 2 4-4v8l-3 5-5 3-5-3-3-5V5z" />
+                <circle cx="9.5" cy="12" r="1" fill="currentColor" />
+                <circle cx="14.5" cy="12" r="1" fill="currentColor" />
+            </svg>
+        );
+        const IconShield = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+        );
+        const IconHeart = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+            </svg>
+        );
+        const IconMoon = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+        );
+        const IconSun = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="4.5" />
+                <line x1="12" y1="2" x2="12" y2="4.5" />
+                <line x1="12" y1="19.5" x2="12" y2="22" />
+                <line x1="4.93" y1="4.93" x2="6.7" y2="6.7" />
+                <line x1="17.3" y1="17.3" x2="19.07" y2="19.07" />
+                <line x1="2" y1="12" x2="4.5" y2="12" />
+                <line x1="19.5" y1="12" x2="22" y2="12" />
+                <line x1="4.93" y1="19.07" x2="6.7" y2="17.3" />
+                <line x1="17.3" y1="6.7" x2="19.07" y2="4.93" />
+            </svg>
+        );
+        const IconSunset = ({ className = 'w-4 h-4' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 18a5 5 0 0 0-10 0" />
+                <line x1="12" y1="9" x2="12" y2="2" />
+                <line x1="4.22" y1="10.22" x2="5.64" y2="11.64" />
+                <line x1="1" y1="18" x2="3" y2="18" />
+                <line x1="21" y1="18" x2="23" y2="18" />
+                <line x1="18.36" y1="11.64" x2="19.78" y2="10.22" />
+                <line x1="23" y1="22" x2="1" y2="22" />
+            </svg>
+        );
+        const IconBolt = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+        );
+        const IconHourglass = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 2h14" />
+                <path d="M5 22h14" />
+                <path d="M17 22v-4.17a2 2 0 0 0-.59-1.41L12 12l-4.41 4.42A2 2 0 0 0 7 17.83V22" />
+                <path d="M7 2v4.17a2 2 0 0 0 .59 1.41L12 12l4.41-4.42A2 2 0 0 0 17 6.17V2" />
+            </svg>
+        );
+        const IconPause = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="4" width="4" height="16" rx="1" />
+                <rect x="14" y="4" width="4" height="16" rx="1" />
+            </svg>
+        );
+        const IconPlay = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
+        );
+        const IconNext = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                <polygon points="5 4 15 12 5 20 5 4" fill="currentColor" />
+                <line x1="19" y1="5" x2="19" y2="19" />
+            </svg>
+        );
+        const IconScale = ({ className = 'w-4 h-4' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="3" x2="12" y2="21" />
+                <path d="M5 7h14" />
+                <path d="M5 7l-2.5 6h5L5 7z" />
+                <path d="M19 7l-2.5 6h5L19 7z" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+            </svg>
+        );
+        const IconWarning = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+        );
+        const IconFlag = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                <line x1="4" y1="22" x2="4" y2="15" />
+            </svg>
+        );
+        const IconHand = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 11V6a2 2 0 0 0-4 0v4" />
+                <path d="M14 10V4a2 2 0 0 0-4 0v6" />
+                <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+                <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+            </svg>
+        );
+        const IconGhost = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z" />
+            </svg>
+        );
+        const IconCrown = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+                <path d="M3 18h18v2H3v-2zm0-2l2-9 4.5 4L12 5l2.5 6L19 7l2 9H3z" />
+            </svg>
+        );
+        const IconSword = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14.5 17.5L3 6V3h3l11.5 11.5" />
+                <path d="M13 19l6-6" />
+                <path d="M16 16l4 4" />
+                <path d="M19 21l2-2" />
+            </svg>
+        );
+        const IconTarget = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <circle cx="12" cy="12" r="4" />
+                <line x1="12" y1="3" x2="12" y2="5" />
+                <line x1="12" y1="19" x2="12" y2="21" />
+                <line x1="3" y1="12" x2="5" y2="12" />
+                <line x1="19" y1="12" x2="21" y2="12" />
+            </svg>
+        );
+        const IconBallot = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 11h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9z" />
+                <path d="M9 11V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v7" />
+                <line x1="8" y1="15" x2="16" y2="15" />
+            </svg>
+        );
+        const IconDice = ({ className = 'w-3.5 h-3.5' }) => (
+            <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <circle cx="8.5" cy="8.5" r="1" fill="currentColor" />
+                <circle cx="15.5" cy="8.5" r="1" fill="currentColor" />
+                <circle cx="12" cy="12" r="1" fill="currentColor" />
+                <circle cx="8.5" cy="15.5" r="1" fill="currentColor" />
+                <circle cx="15.5" cy="15.5" r="1" fill="currentColor" />
+            </svg>
+        );
 
         // MODAL CHỌN LÁ BÀI CÓ ẢNH (DÙNG KHI THÊM NGƯỜI HOẶC ĐỔI VAI TRONG QUẢN LÝ BÀN)
         const RolePickerModal = ({ isOpen, title, selectedRoleId, onSelect, onClose }) => {
@@ -4324,8 +4496,9 @@
                                 </button>
                             )}
                             {inActiveMatch && (
-                                <span className="text-[10px] font-bold text-gray-400">
-                                    ❤️ {publicPlayers.filter(p => p.isAlive).length}/{publicPlayers.length}
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-300">
+                                    <IconHeart className="w-3 h-3 text-rose-500" />
+                                    <span>{publicPlayers.filter(p => p.isAlive).length}/{publicPlayers.length}</span>
                                 </span>
                             )}
                         </div>
@@ -8838,9 +9011,10 @@
                                 <button
                                     type="button"
                                     onClick={() => setChatOpen(true)}
-                                    className="relative text-xs px-2.5 py-1.5 rounded-lg bg-blue-900/80 border border-blue-500 text-blue-100 font-bold"
+                                    className="relative inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-blue-900/80 border border-blue-500 text-blue-100 font-bold"
                                 >
-                                    💬 Chat
+                                    <IconChat className="w-3.5 h-3.5 text-blue-300" />
+                                    <span>Chat</span>
                                     {unreadChatCount > 0 && (
                                         <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 border border-white text-[10px] font-black text-white flex items-center justify-center">
                                             {unreadChatCount > 9 ? '9+' : unreadChatCount}
@@ -8849,13 +9023,15 @@
                                 </button>
                             )}
                             {phase !== 'SETUP_DECK' && (
-                                <button onClick={() => setShowTableManager(true)} className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-950/80 border border-amber-700 text-amber-200 font-bold">
-                                    👥 Bàn
+                                <button onClick={() => setShowTableManager(true)} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-amber-950/80 border border-amber-700 text-amber-200 font-bold">
+                                    <IconUsers className="w-3.5 h-3.5 text-amber-300" />
+                                    <span>Bàn</span>
                                 </button>
                             )}
                             {phase !== 'SETUP_DECK' && (
-                                <button onClick={() => setShowLogs(!showLogs)} className="text-xs px-2.5 py-1.5 rounded-lg bg-gray-800 border border-gray-700 text-gray-200">
-                                    📜 {logs.length}
+                                <button onClick={() => setShowLogs(!showLogs)} className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-gray-800 border border-gray-700 text-gray-200 font-bold">
+                                    <IconScroll className="w-3.5 h-3.5 text-gray-300" />
+                                    <span>{logs.length}</span>
                                 </button>
                             )}
                             {phase !== 'SETUP_DECK' && (
@@ -9018,7 +9194,7 @@
                             <div className="bg-gray-900 border border-gray-700 rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
                                 <div className="flex items-center justify-between p-4 border-b border-gray-800">
                                     <div>
-                                        <h3 className="font-black text-amber-400 text-base">👥 QUẢN LÝ BÀN CHƠI</h3>
+                                        <h3 className="font-black text-amber-400 text-base inline-flex items-center gap-2"><IconUsers className="w-4 h-4" /><span>QUẢN LÝ BÀN CHƠI</span></h3>
                                         <p className="text-[11px] text-gray-400">Thêm/bớt người, đổi tên hoặc sửa vai ngay giữa ván.</p>
                                     </div>
                                     <button onClick={() => setShowTableManager(false)} className="px-3 py-1.5 rounded-lg bg-gray-800 text-sm font-bold">Đóng ✕</button>
@@ -9028,7 +9204,7 @@
                                     {/* Bật/tắt gọi giả vờ đánh lạc hướng */}
                                     <label className="flex items-center justify-between p-3 rounded-xl bg-gray-800/80 border border-gray-700 cursor-pointer">
                                         <div>
-                                            <div className="text-xs font-bold text-white">👻 Gọi giả vờ đánh lạc hướng</div>
+                                            <div className="text-xs font-bold text-white inline-flex items-center gap-1.5"><IconGhost className="w-3.5 h-3.5 text-purple-300" /><span>Gọi giả vờ đánh lạc hướng</span></div>
                                             <div className="text-[10px] text-gray-400">Vẫn hiện vai đã chết ban đêm để Quản trò gọi giả vờ</div>
                                         </div>
                                         <input type="checkbox" checked={bluffMode} onChange={toggleBluffMode} className="w-4 h-4 accent-red-600" />
@@ -9036,7 +9212,7 @@
 
                                     {/* Cài đặt bộ đếm thời gian Thảo luận & Vote (nhập trực tiếp, không nút mũi tên) */}
                                     <div className="p-3 rounded-xl bg-blue-950/30 border border-blue-800 space-y-3">
-                                        <p className="text-xs font-bold text-blue-300">⏱️ Cài đặt bộ đếm thời gian (tự lưu):</p>
+                                        <p className="text-xs font-bold text-blue-300 inline-flex items-center gap-1.5"><IconHourglass className="w-3.5 h-3.5" /><span>Cài đặt bộ đếm thời gian (tự lưu):</span></p>
                                         <div className="space-y-1.5">
                                             <div className="flex items-center justify-between text-xs">
                                                 <span className="text-gray-300">🗣️ Thảo luận (giây):</span>
@@ -9205,14 +9381,17 @@
                     {/* THANH TỈ SỐ PHE TRỰC TIẾP */}
                     {(phase === 'NIGHT' || phase === 'DAY') && (
                         <div className="grid grid-cols-3 gap-2 mb-3 text-center text-xs font-bold">
-                            <div className="bg-red-950/60 border border-red-900 rounded-lg py-1.5 text-red-300">
-                                🐺 Sói: {livingWolvesCount}
+                            <div className="bg-red-950/60 border border-red-900 rounded-lg py-1.5 text-red-300 inline-flex items-center justify-center gap-1.5">
+                                <IconWolf className="w-3.5 h-3.5 text-red-400" />
+                                <span>Sói: {livingWolvesCount}</span>
                             </div>
-                            <div className="bg-green-950/60 border border-green-900 rounded-lg py-1.5 text-green-300">
-                                🏡 Dân/Phe 3: {livingNonWolvesCount}
+                            <div className="bg-green-950/60 border border-green-900 rounded-lg py-1.5 text-green-300 inline-flex items-center justify-center gap-1.5">
+                                <IconShield className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Dân/Phe 3: {livingNonWolvesCount}</span>
                             </div>
-                            <div className="bg-gray-900 border border-gray-700 rounded-lg py-1.5 text-gray-200">
-                                ❤️ Sống: {alivePlayers.length}/{players.length}
+                            <div className="bg-gray-900 border border-gray-700 rounded-lg py-1.5 text-gray-200 inline-flex items-center justify-center gap-1.5">
+                                <IconHeart className="w-3.5 h-3.5 text-rose-500" />
+                                <span>Sống: {alivePlayers.length}/{players.length}</span>
                             </div>
                         </div>
                     )}
@@ -9824,7 +10003,7 @@
                                     onClick={randomizeAllRoles}
                                     className="py-2.5 rounded-xl bg-indigo-800 hover:bg-indigo-700 border border-indigo-500 text-xs font-bold text-white shadow"
                                 >
-                                    🎲 Random chia vai
+                                    <span className="inline-flex items-center gap-1.5"><IconDice className="w-3.5 h-3.5" /><span>Random chia vai</span></span>
                                 </button>
                                 <button
                                     onClick={clearAllRoleAssignments}
@@ -9840,7 +10019,7 @@
                                         onClick={fillRemainingVillagers}
                                         className="flex-1 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 border border-gray-700 text-[11px] font-bold text-gray-200"
                                     >
-                                        ⚡ Điền Dân Làng ({remainingVillagersCount} lá)
+                                        <span className="inline-flex items-center gap-1.5"><IconBolt className="w-3.5 h-3.5" /><span>Điền Dân Làng ({remainingVillagersCount} lá)</span></span>
                                     </button>
                                 )}
                                 {savedNames.length > 0 && (
@@ -9900,7 +10079,7 @@
                                 disabled={unassignedCount > 0}
                                 className="w-full bg-red-600 hover:bg-red-500 disabled:bg-gray-800 disabled:text-gray-500 text-white font-black py-4 rounded-xl shadow-lg text-base uppercase tracking-widest transition"
                             >
-                                {unassignedCount > 0 ? `Còn ${unassignedCount} ghế chưa gán vai` : 'Vào Đêm Đầu Tiên 🌙'}
+                                {unassignedCount > 0 ? `Còn ${unassignedCount} ghế chưa gán vai` : <span className="inline-flex items-center justify-center gap-1.5"><span>Vào Đêm Đầu Tiên</span><IconMoon className="w-4 h-4" /></span>}
                             </button>
                         </div>
                     )}
@@ -9922,8 +10101,10 @@
                                 <div className="p-4 rounded-2xl bg-slate-950/90 border-2 border-indigo-500/80 shadow-2xl space-y-3">
                                     <div className="flex items-center justify-between gap-2">
                                         <div>
-                                            <div className="text-[11px] font-black uppercase tracking-wider text-indigo-300">
-                                                {nightSubStage === 'INIT' ? '⚡ NHỊP 1A: CHỌN PHE ĐÊM 1' : '🌙 BAN ĐÊM CHẠY CÙNG LÚC'}
+                                            <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-indigo-300">
+                                                {nightSubStage === 'INIT'
+                                                    ? <><IconBolt className="w-3.5 h-3.5 text-amber-400" /><span>NHỊP 1A: CHỌN PHE ĐÊM 1</span></>
+                                                    : <><IconMoon className="w-3.5 h-3.5 text-amber-300" /><span>BAN ĐÊM CHẠY CÙNG LÚC</span></>}
                                             </div>
                                             <h2 className="text-xl font-black text-white">ĐÊM THỨ {nightCount}</h2>
                                         </div>
@@ -9935,8 +10116,9 @@
                                     </div>
 
                                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                        <span className="font-bold text-emerald-300">
-                                            ✅ Tiến độ: {doneCount}/{activeTasks.length} vai đã chọn
+                                        <span className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+                                            <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                                            <span>Tiến độ: {doneCount}/{activeTasks.length} vai đã chọn</span>
                                         </span>
                                         <div className="flex flex-wrap items-center gap-1">
                                             {[30, 45, 60, 90].map(sec => (
@@ -9980,8 +10162,9 @@
                                     </div>
 
                                     {bittenP && nightSubStage === 'MAIN' && (
-                                        <div className="px-3 py-2 rounded-xl bg-red-950/70 border border-red-700 text-xs text-red-200 font-bold">
-                                            🐺 Đàn Sói đang nhắm cắn: <span className="text-yellow-300">{bittenP.name}</span>
+                                        <div className="px-3 py-2 rounded-xl bg-red-950/70 border border-red-700 text-xs text-red-200 font-bold flex items-center gap-1.5">
+                                            <IconWolf className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                            <span>Đàn Sói đang nhắm cắn: <span className="text-yellow-300">{bittenP.name}</span></span>
                                         </div>
                                     )}
 
@@ -9990,13 +10173,16 @@
                                         {activeTasks.map(({ player, task }) => (
                                             <span
                                                 key={`${player.id}_${task.stepId}`}
-                                                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border ${
+                                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold border ${
                                                     task.mySubmission
                                                         ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200'
                                                         : 'bg-gray-900 border-gray-700 text-gray-300'
                                                 }`}
                                             >
-                                                {task.mySubmission ? '✓' : '⏳'} {player.name} ({player.role?.name})
+                                                {task.mySubmission
+                                                    ? <IconCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+                                                    : <IconHourglass className="w-3 h-3 text-amber-400 shrink-0" />}
+                                                <span>{player.name} ({player.role?.name})</span>
                                             </span>
                                         ))}
                                     </div>
@@ -10005,9 +10191,11 @@
                                         <button
                                             type="button"
                                             onClick={() => setAutoPilot(!autoPilot)}
-                                            className={`px-3 py-2.5 rounded-xl text-xs font-black border ${autoPilot ? 'bg-amber-950/70 border-amber-500 text-amber-200' : 'bg-gray-800 border-gray-600 text-gray-300'}`}
+                                            className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-black border ${autoPilot ? 'bg-amber-950/70 border-amber-500 text-amber-200' : 'bg-gray-800 border-gray-600 text-gray-300'}`}
                                         >
-                                            {autoPilot ? '⏸ Tạm dừng tự động' : '▶ Bật tự động'}
+                                            {autoPilot
+                                                ? <><IconPause className="w-3.5 h-3.5 text-amber-300" /><span>Tạm dừng tự động</span></>
+                                                : <><IconPlay className="w-3.5 h-3.5 text-emerald-400" /><span>Bật tự động</span></>}
                                         </button>
                                         <button
                                             type="button"
@@ -10019,9 +10207,11 @@
                                                     resolveNight();
                                                 }
                                             }}
-                                            className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-black uppercase shadow-lg"
+                                            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-black uppercase shadow-lg"
                                         >
-                                            {nightSubStage === 'INIT' ? 'Tiếp Theo (Vào Đêm Chính) ⏭' : 'Chốt Đêm & Sang Ngày ☀️'}
+                                            {nightSubStage === 'INIT'
+                                                ? <><span>Tiếp Theo (Vào Đêm Chính)</span><IconNext className="w-3.5 h-3.5" /></>
+                                                : <><span>Chốt Đêm & Sang Ngày</span><IconSun className="w-3.5 h-3.5 text-amber-200" /></>}
                                         </button>
                                     </div>
                                 </div>
@@ -10043,16 +10233,16 @@
                                                         <img src={p.role ? p.role.img : CARD_BACK_IMG} alt="" className={`w-12 h-12 rounded-full object-cover border-2 ${isWolfFaction(p) ? 'border-red-500' : 'border-emerald-500'}`} />
                                                     )}
                                                     {wCount > 0 && p.isAlive && (
-                                                        <span className="absolute -top-1.5 -left-2 bg-red-700 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-orange-300">
-                                                            🐺 {wCount}
+                                                        <span className="absolute -top-1.5 -left-2 bg-red-700 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-orange-300 inline-flex items-center gap-0.5">
+                                                            <IconWolf className="w-2.5 h-2.5" /><span>{wCount}</span>
                                                         </span>
                                                     )}
                                                 </div>
                                                 <div className="mt-1 text-xs font-black text-white truncate max-w-full">{p.name}</div>
                                                 <div className="text-[10px] text-gray-400 truncate max-w-full">{p.role?.name}</div>
                                                 {wTarget !== undefined && wTarget !== null && (
-                                                    <div className="mt-0.5 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-black">
-                                                        🐺 ➔ #{seatById[wTarget]}
+                                                    <div className="mt-0.5 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-black inline-flex items-center gap-0.5">
+                                                        <IconWolf className="w-2.5 h-2.5" /><span>➔ #{seatById[wTarget]}</span>
                                                     </div>
                                                 )}
                                             </div>
@@ -10073,7 +10263,7 @@
                                     onClick={toggleBluffMode}
                                     className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${bluffMode ? 'bg-amber-950/70 border-amber-600 text-amber-300' : 'bg-gray-900 border-gray-700 text-gray-400'}`}
                                 >
-                                    👻 Gọi giả vờ: {bluffMode ? 'BẬT' : 'TẮT'}
+                                    <span className="inline-flex items-center gap-1"><IconGhost className="w-3.5 h-3.5" /><span>Gọi giả vờ: {bluffMode ? 'BẬT' : 'TẮT'}</span></span>
                                 </button>
                             </div>
                             {renderActionUI()}
@@ -10083,8 +10273,11 @@
                     {/* MÀN HÌNH 4: BAN NGÀY (THẢO LUẬN ➔ VOTE CHẠM TRỰC TIẾP TRÊN VÒNG TRÒN) */}
                     {phase === 'DAY' && (
                         <div className="flex flex-col pb-8">
-                            <h2 className={`text-2xl font-black text-center mb-3 tracking-widest ${dayStage === 'DISCUSS' ? 'text-white drop-shadow-[0_2px_8px_rgba(3,105,161,0.9)]' : 'text-yellow-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]'}`}>
-                                {dayStage === 'DISCUSS' ? '☀️ ' : '🌇 '}NGÀY THỨ {nightCount}
+                            <h2 className={`text-2xl font-black text-center mb-3 tracking-widest flex items-center justify-center gap-2 ${dayStage === 'DISCUSS' ? 'text-white drop-shadow-[0_2px_8px_rgba(3,105,161,0.9)]' : 'text-yellow-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]'}`}>
+                                {dayStage === 'DISCUSS'
+                                    ? <IconSun className="w-6 h-6 text-amber-300" />
+                                    : <IconSunset className="w-6 h-6 text-orange-400" />}
+                                <span>NGÀY THỨ {nightCount}</span>
                             </h2>
 
                             {/* GIAI ĐOẠN 1: ĐỒNG HỒ THẢO LUẬN */}
@@ -10092,7 +10285,7 @@
                                 <div className={`p-4 rounded-2xl border mb-6 transition ${discussLeft === 0 ? 'bg-red-950/70 border-red-500' : discussLeft <= 10 ? 'bg-red-950/40 border-red-700' : 'bg-gray-900 border-gray-700'}`}>
                                     <div className="flex items-center justify-between mb-2">
                                         <div>
-                                            <span className="text-sm font-bold uppercase text-yellow-400">🗣️ Thảo luận ban ngày</span>
+                                            <span className="inline-flex items-center gap-1.5 text-sm font-bold uppercase text-yellow-400"><IconChat className="w-4 h-4 text-yellow-400" /><span>Thảo luận ban ngày</span></span>
                                             {discussLeft === 0 && <span className="ml-2 text-xs px-2 py-0.5 rounded bg-red-600 text-white font-black">HẾT GIỜ!</span>}
                                         </div>
                                         <span className={`text-3xl font-black font-mono tracking-wider ${discussLeft <= 10 ? 'text-red-400' : 'text-white'}`}>
@@ -10168,21 +10361,24 @@
                                         {voteSummary.winner ? (
                                             <button
                                                 onClick={() => executeLynch(voteSummary.winner.id)}
-                                                className="w-full bg-red-600 hover:bg-red-500 text-white py-3.5 rounded-xl font-black text-base shadow-lg"
+                                                className="w-full inline-flex items-center justify-center gap-2 bg-red-600 hover:bg-red-500 text-white py-3.5 rounded-xl font-black text-base shadow-lg"
                                             >
-                                                ⚖️ Treo cổ {voteSummary.winner.name} ({voteSummary.maxVotes} phiếu) ➔ Qua Đêm
+                                                <IconScale className="w-4 h-4" />
+                                                <span>Treo cổ {voteSummary.winner.name} ({voteSummary.maxVotes} phiếu) ➔ Qua Đêm</span>
                                             </button>
                                         ) : voteSummary.isTie ? (
                                             <div className="space-y-2">
-                                                <div className="p-2.5 rounded-xl bg-amber-950/70 border border-amber-500 text-amber-200 text-xs font-bold text-center">
-                                                    ⚠️ Hòa {voteSummary.maxVotes} phiếu: {voteSummary.leaders.map(p => p.name).join(', ')}
+                                                <div className="p-2.5 rounded-xl bg-amber-950/70 border border-amber-500 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5">
+                                                    <IconWarning className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                                    <span>Hòa {voteSummary.maxVotes} phiếu: {voteSummary.leaders.map(p => p.name).join(', ')}</span>
                                                 </div>
                                                 {hasLivingRole('ke_the_than') && (
                                                     <button
                                                         onClick={handleScapegoatTie}
-                                                        className="w-full bg-orange-600 hover:bg-orange-500 py-3 rounded-xl font-black text-sm text-white"
+                                                        className="w-full inline-flex items-center justify-center gap-1.5 bg-orange-600 hover:bg-orange-500 py-3 rounded-xl font-black text-sm text-white"
                                                     >
-                                                        ⚖️ Hòa phiếu ➔ Treo cổ Kẻ Thế Thân
+                                                        <IconScale className="w-4 h-4" />
+                                                        <span>Hòa phiếu ➔ Treo cổ Kẻ Thế Thân</span>
                                                     </button>
                                                 )}
                                             </div>
@@ -10202,9 +10398,10 @@
                                             {!voteSummary.winner && (
                                                 <button
                                                     onClick={startNextNight}
-                                                    className="flex-1 bg-blue-900 hover:bg-blue-800 text-blue-100 font-black py-3 rounded-xl text-sm uppercase tracking-wider"
+                                                    className="flex-1 inline-flex items-center justify-center gap-2 bg-blue-900 hover:bg-blue-800 text-blue-100 font-black py-3 rounded-xl text-sm uppercase tracking-wider"
                                                 >
-                                                    🌙 Không treo ai & Qua Đêm {nightCount + 1}
+                                                    <IconMoon className="w-4 h-4 text-blue-200" />
+                                                    <span>Không treo ai & Qua Đêm {nightCount + 1}</span>
                                                 </button>
                                             )}
                                             {hasLivingRole('quan_toa') && !gameState.usedJudge && (
@@ -10216,9 +10413,10 @@
                                                         setGameState(prev => ({ ...prev, usedJudge: true }));
                                                         appendLogs(['⚖️ Quan Tòa kích hoạt vòng vote treo cổ thứ 2 trong ngày!']);
                                                     }}
-                                                    className="px-3 py-3 bg-amber-800 hover:bg-amber-700 rounded-xl text-xs font-bold text-white"
+                                                    className="inline-flex items-center gap-1 px-3 py-3 bg-amber-800 hover:bg-amber-700 rounded-xl text-xs font-bold text-white"
                                                 >
-                                                    ⚖️ Quan Tòa (+1)
+                                                    <IconScale className="w-3.5 h-3.5" />
+                                                    <span>Quan Tòa (+1)</span>
                                                 </button>
                                             )}
                                         </div>
@@ -10228,10 +10426,14 @@
                                     <div className={`p-4 rounded-2xl border mb-6 transition ${voteLeft <= 10 ? 'bg-red-950/40 border-red-700' : 'bg-gray-900 border-red-900/70'}`}>
                                         <div className="flex items-center justify-between mb-2">
                                             <div>
-                                                <span className="text-sm font-black uppercase text-red-400">⏳ Vote Lần Lượt ({ballots.length}/{eligibleVoters.length})</span>
+                                                <span className="inline-flex items-center gap-1.5 text-sm font-black uppercase text-red-400">
+                                                    <IconHourglass className="w-3.5 h-3.5 text-red-400" />
+                                                    <span>Vote Lần Lượt ({ballots.length}/{eligibleVoters.length})</span>
+                                                </span>
                                                 {currentVoter && (
-                                                    <div className="text-xs text-cyan-300 font-bold mt-0.5">
-                                                        ✋ Đang tới lượt: <span className="text-white text-sm">{currentVoter.name}</span>
+                                                    <div className="flex items-center gap-1 text-xs text-cyan-300 font-bold mt-0.5">
+                                                        <IconHand className="w-3.5 h-3.5 text-cyan-300" />
+                                                        <span>Đang tới lượt: <span className="text-white text-sm">{currentVoter.name}</span></span>
                                                     </div>
                                                 )}
                                             </div>
@@ -10277,9 +10479,10 @@
                                         {!ballots.some(b => b.targetId !== null) && (
                                             <button
                                                 onClick={skipAllVotesToNight}
-                                                className="w-full mt-2.5 py-2 rounded-xl bg-blue-950 hover:bg-blue-900 border border-blue-700 text-xs font-black text-blue-200 uppercase tracking-wide"
+                                                className="w-full mt-2.5 py-2 rounded-xl bg-blue-950 hover:bg-blue-900 border border-blue-700 text-xs font-black text-blue-200 uppercase tracking-wide inline-flex items-center justify-center gap-1.5"
                                             >
-                                                🏳️ Cả làng phiếu trắng ➔ Qua Đêm {nightCount + 1} ngay
+                                                <IconFlag className="w-3.5 h-3.5 text-blue-300" />
+                                                <span>Cả làng phiếu trắng ➔ Qua Đêm {nightCount + 1} ngay</span>
                                             </button>
                                         )}
                                     </div>
@@ -10290,8 +10493,9 @@
                             {(gameState.mayorId === null || gameState.pendingMayorSuccessor || gameState.pendingScapegoatCurse || gameState.scapegoatCursedId !== null || gameState.villagePowersDisabled) && (
                                 <div className="mb-4 space-y-2">
                                     {gameState.villagePowersDisabled && (
-                                        <div className="p-2.5 rounded-xl bg-red-950/80 border border-red-600 text-red-200 text-xs font-black text-center">
-                                            ⚠️ Già Làng đã chết — Toàn bộ chức năng phe Dân đã mất tác dụng!
+                                        <div className="p-2.5 rounded-xl bg-red-950/80 border border-red-600 text-red-200 text-xs font-black flex items-center justify-center gap-1.5">
+                                            <IconWarning className="w-3.5 h-3.5 text-red-300 shrink-0" />
+                                            <span>Già Làng đã chết — Toàn bộ chức năng phe Dân đã mất tác dụng!</span>
                                         </div>
                                     )}
                                     {gameState.scapegoatCursedId !== null && players.some(p => p.id === gameState.scapegoatCursedId && p.isAlive) && (
@@ -10383,8 +10587,9 @@
                                             {currentVoter ? (
                                                 <React.Fragment>
                                                     <div className="min-w-0">
-                                                        <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                                                            ✋ Lượt vote ({ballots.length + 1}/{eligibleVoters.length})
+                                                        <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                                                            <IconHand className="w-3 h-3 text-cyan-300" />
+                                                            <span>Lượt vote ({ballots.length + 1}/{eligibleVoters.length})</span>
                                                         </div>
                                                         <div className="text-lg font-black text-white truncate">{currentVoter.name}</div>
                                                     </div>
@@ -10462,8 +10667,8 @@
                                                     <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{i + 1}</span>
 
                                                     {isCurrentVoter && (
-                                                        <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-cyan-400 text-black text-[9px] font-black shadow">
-                                                            ✋ LƯỢT VOTE
+                                                        <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-cyan-400 text-black text-[9px] font-black shadow inline-flex items-center gap-1">
+                                                            <IconHand className="w-3 h-3" /><span>LƯỢT VOTE</span>
                                                         </span>
                                                     )}
 
@@ -10483,8 +10688,8 @@
                                                             />
                                                         )}
                                                         {dayStage === 'VOTE' && p.isAlive && votes > 0 && (
-                                                            <div className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow">
-                                                                🗳️ {votes}
+                                                            <div className="absolute -top-1.5 -left-2 bg-red-600 text-white rounded-full px-1.5 py-0.5 text-[10px] font-black border border-yellow-300 shadow inline-flex items-center gap-0.5">
+                                                                <IconBallot className="w-3 h-3" /><span>{votes}</span>
                                                             </div>
                                                         )}
                                                         {hasAlreadyVoted && p.isAlive && (
@@ -10537,7 +10742,7 @@
                                         {currentVoter ? (
                                             <React.Fragment>
                                                 <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-                                                    ✋ Lượt ({ballots.length + 1}/{eligibleVoters.length})
+                                                    <span className="inline-flex items-center gap-1"><IconHand className="w-3 h-3" /><span>Lượt ({ballots.length + 1}/{eligibleVoters.length})</span></span>
                                                 </span>
                                                 <div className="text-base sm:text-xl font-black text-white leading-tight mt-0.5 truncate max-w-[90%]">
                                                     {currentVoter.name}
@@ -10564,7 +10769,7 @@
                                             </React.Fragment>
                                         ) : (
                                             <React.Fragment>
-                                                <span className="text-lg sm:text-2xl mb-0.5">⚖️</span>
+                                                <IconScale className="w-5 h-5 sm:w-6 sm:h-6 mb-0.5 text-amber-300" />
                                                 <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-red-300">
                                                     Kết quả Vote
                                                 </span>
@@ -10629,8 +10834,8 @@
                                             <div className={`relative transition-transform ${canBeVoted ? 'group-hover:scale-105 group-active:scale-95' : ''}`}>
                                                 {/* NHÃN SÁNG CHỈ RÕ ĐANG TỚI LƯỢT NGƯỜI NÀY VOTE */}
                                                 {isCurrentVoter && (
-                                                    <div className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-cyan-400 text-black text-[10px] font-black shadow-[0_0_12px_rgba(34,211,238,0.9)] animate-bounce">
-                                                        ✋ LƯỢT VOTE
+                                                    <div className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-full bg-cyan-400 text-black text-[10px] font-black shadow-[0_0_12px_rgba(34,211,238,0.9)] animate-bounce inline-flex items-center gap-1">
+                                                        <IconHand className="w-3 h-3" /><span>LƯỢT VOTE</span>
                                                     </div>
                                                 )}
 
@@ -10649,8 +10854,8 @@
 
                                                 {/* BADGE SỐ PHIẾU NHẬN ĐƯỢC */}
                                                 {dayStage === 'VOTE' && p.isAlive && votes > 0 && (
-                                                    <div className="absolute -top-2 -left-2 bg-red-600 text-white rounded-full px-2 py-0.5 text-xs font-black shadow-lg border border-yellow-300">
-                                                        🗳️ {votes}
+                                                    <div className="absolute -top-2 -left-2 bg-red-600 text-white rounded-full px-2 py-0.5 text-xs font-black shadow-lg border border-yellow-300 inline-flex items-center gap-0.5">
+                                                        <IconBallot className="w-3 h-3" /><span>{votes}</span>
                                                     </div>
                                                 )}
 
@@ -10687,7 +10892,7 @@
 
                             {(hasLivingRole('ki_si') && !gameState.usedKnight) || hasLivingRole('sat_thu') || gameState.pendingAvengerIds.length > 0 || gameState.pendingHunterIds.length > 0 ? (
                                 <div className="bg-gray-900 p-4 rounded-2xl border border-gray-700 space-y-4 mb-4">
-                                    <h3 className="font-bold text-amber-400 uppercase text-xs tracking-wider">⚡ Kỹ Năng Ban Ngày</h3>
+                                    <h3 className="font-bold text-amber-400 uppercase text-xs tracking-wider inline-flex items-center gap-1.5"><IconBolt className="w-3.5 h-3.5" /><span>Kỹ Năng Ban Ngày</span></h3>
 
                                     {hasLivingRole('ki_si') && !gameState.usedKnight && (() => {
                                         const knightHolder = alivePlayers.find(p => p.role.id === 'ki_si');
@@ -10696,7 +10901,7 @@
                                                 <div className="flex items-center gap-3">
                                                     <img src={getImg('ki_si')} alt="Kị Sĩ" className="w-12 h-12 rounded-xl border-2 border-blue-600 object-cover shrink-0" />
                                                     <div>
-                                                        <div className="text-sm font-black text-blue-300 uppercase">⚔️ Kị Sĩ — <span className="text-white">{knightHolder?.name}</span></div>
+                                                        <div className="text-sm font-black text-blue-300 uppercase inline-flex items-center gap-1.5"><IconSword className="w-3.5 h-3.5" /><span>Kị Sĩ — <span className="text-white">{knightHolder?.name}</span></span></div>
                                                         <p className="text-[11px] text-gray-300">Chỉ đích danh 1 người (đúng Sói ➔ Sói chết, sai ➔ Kị Sĩ chết):</p>
                                                     </div>
                                                 </div>
@@ -10720,7 +10925,7 @@
                                                     <div className="flex items-center gap-3">
                                                         <img src={getImg('sat_thu')} alt="Sát Thủ" className="w-12 h-12 rounded-xl border-2 border-purple-600 object-cover shrink-0" />
                                                         <div>
-                                                            <div className="text-sm font-black text-purple-300 uppercase">🗡️ Sát Thủ — <span className="text-white">{assassinHolder?.name}</span></div>
+                                                            <div className="text-sm font-black text-purple-300 uppercase inline-flex items-center gap-1.5"><IconSword className="w-3.5 h-3.5" /><span>Sát Thủ — <span className="text-white">{assassinHolder?.name}</span></span></div>
                                                             <p className="text-xs text-purple-200 font-bold">{gameState.assassinPoints}/4 điểm</p>
                                                         </div>
                                                     </div>
@@ -10738,8 +10943,8 @@
                                                             selectedIds={assassinTarget === '' ? [] : [parseInt(assassinTarget, 10)]}
                                                             onToggle={(pid) => setAssassinTarget(assassinTarget === String(pid) ? '' : String(pid))}
                                                         />
-                                                        <button onClick={handleAssassinKill} disabled={assassinTarget === ''} className="w-full py-2.5 bg-purple-700 hover:bg-purple-600 disabled:bg-gray-700 rounded-xl text-xs font-black uppercase">
-                                                            🗡️ Xác nhận Sát Thủ ám sát
+                                                        <button onClick={handleAssassinKill} disabled={assassinTarget === ''} className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 bg-purple-700 hover:bg-purple-600 disabled:bg-gray-700 rounded-xl text-xs font-black uppercase">
+                                                            <IconSword className="w-3.5 h-3.5" /><span>Xác nhận Sát Thủ ám sát</span>
                                                         </button>
                                                     </div>
                                                 )}
@@ -10754,7 +10959,7 @@
                                                 <div className="flex items-center gap-3">
                                                     <img src={getImg('tho_san')} alt="Thợ Săn" className="w-12 h-12 rounded-xl border-2 border-amber-500 object-cover shrink-0" />
                                                     <div>
-                                                        <div className="text-sm font-black text-amber-300 uppercase">🔫 Thợ Săn — <span className="text-white">{hunterHolder?.name}</span></div>
+                                                        <div className="text-sm font-black text-amber-300 uppercase inline-flex items-center gap-1.5"><IconTarget className="w-3.5 h-3.5" /><span>Thợ Săn — <span className="text-white">{hunterHolder?.name}</span></span></div>
                                                         <p className="text-[11px] text-amber-100">Chết khi chưa ghim súng — chọn 1 người bắn kéo theo:</p>
                                                     </div>
                                                 </div>
@@ -10763,8 +10968,8 @@
                                                     selectedIds={hunterDayTarget === '' ? [] : [parseInt(hunterDayTarget, 10)]}
                                                     onToggle={(pid) => setHunterDayTarget(hunterDayTarget === String(pid) ? '' : String(pid))}
                                                 />
-                                                <button onClick={handleHunterDayShot} disabled={hunterDayTarget === ''} className="w-full py-2.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 rounded-xl text-xs font-black text-black uppercase">
-                                                    🔫 Xác nhận Thợ Săn bắn
+                                                <button onClick={handleHunterDayShot} disabled={hunterDayTarget === ''} className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 rounded-xl text-xs font-black text-black uppercase">
+                                                    <IconTarget className="w-3.5 h-3.5" /><span>Xác nhận Thợ Săn bắn</span>
                                                 </button>
                                             </div>
                                         );
@@ -10775,7 +10980,7 @@
                                             <div className="flex items-center gap-3">
                                                 <img src={getImg('ke_bao_thu')} alt="Kẻ Báo Thù" className="w-12 h-12 rounded-xl border-2 border-red-500 object-cover shrink-0" />
                                                 <div>
-                                                    <div className="text-sm font-black text-red-300 uppercase">⚡ Kẻ Báo Thù — <span className="text-white">{activeAvenger?.name}</span></div>
+                                                    <div className="text-sm font-black text-red-300 uppercase inline-flex items-center gap-1.5"><IconBolt className="w-3.5 h-3.5" /><span>Kẻ Báo Thù — <span className="text-white">{activeAvenger?.name}</span></span></div>
                                                     <p className="text-[11px] text-red-100">Theo phe {activeAvenger?.faction} — chọn 1 người phe ngược lại kéo chết chung:</p>
                                                 </div>
                                             </div>
@@ -10784,8 +10989,8 @@
                                                 selectedIds={avengerTarget === '' ? [] : [parseInt(avengerTarget, 10)]}
                                                 onToggle={(pid) => setAvengerTarget(avengerTarget === String(pid) ? '' : String(pid))}
                                             />
-                                            <button onClick={handleAvengerPull} disabled={avengerTarget === ''} className="w-full py-2.5 bg-red-700 hover:bg-red-600 disabled:bg-gray-700 rounded-xl text-xs font-black uppercase">
-                                                ⚡ Xác nhận kéo chết chung
+                                            <button onClick={handleAvengerPull} disabled={avengerTarget === ''} className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 bg-red-700 hover:bg-red-600 disabled:bg-gray-700 rounded-xl text-xs font-black uppercase">
+                                                <IconBolt className="w-3.5 h-3.5" /><span>Xác nhận kéo chết chung</span>
                                             </button>
                                         </div>
                                     )}
