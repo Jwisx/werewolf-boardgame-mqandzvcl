@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.6.1';
+        const APP_VERSION = '2.6.2';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -2285,17 +2285,53 @@
 
         const createInitialBotBrain = () => ({
             suspicion: {},            // { [playerId]: number }
+            credibility: {},          // { [claimantId]: number } Điểm uy tín công khai (Dân & Bảo Vệ dựa vào đây, không gian lận!)
             seerFindings: {},         // { [seerBotId]: { [targetId]: { isWolf, roleName } } }
+            detectiveFindings: {},    // { [detBotId]: [{ idA, idB, same, night }] }
+            foxFindings: {},          // { [foxBotId]: [{ ids, hasWolf, night }] }
+            witchSaved: {},           // { [witchBotId]: [{ targetId, night }] }
+            bearInfo: null,           // { night, growl, tamerId, neighborIds: [leftId, rightId] }
             claimedSeers: [],         // [playerId]
-            seerRevealedIds: [],      // [seerBotId] Tiên Tri đã quyết định lộ vai công khai
-            needsProtectIds: [],      // [playerId] Người chơi kêu gọi Bảo Vệ che đêm nay
-            fakeSeerWolves: [],       // [wolfBotId] Sói đã counter-claim Tiên Tri giả
+            claimedRoles: {},         // { [playerId]: roleId }
+            seerRevealedIds: [],      // [seerBotId] Tiên Tri thật đã lộ vai
+            fakeSeerWolves: [],       // [wolfBotId] Sói đang đóng giả Tiên Tri
+            fakeSeerStories: {},      // { [wolfBotId]: { fakeCleanId, fakeWolfId } }
+            needsProtectIds: [],      // [playerId] Người chơi đã kêu gọi Bảo Vệ che đêm nay
             wolfConfirmedBySeer: {},  // { [targetId]: seerId }
             cleanConfirmedBySeer: {}, // { [targetId]: seerId }
             accusedCount: {},         // { [targetId]: number }
             recentLines: [],          // Tránh bot lặp lại cùng một câu spam
+            dayMsgCount: 0,           // Đếm số tin bot đã nhắn trong ngày (tránh spam vòng lặp bot-bot)
+            lastDayTracked: 0,
+            lastBotDebateAt: 0,
             lastHumanReplyAt: 0
         });
+
+        const hasTownProtectionAlive = (players, gameState) => {
+            const alive = (players || []).filter(p => p.isAlive && !p.skillStripped);
+            const hasGuard = alive.some(p => p.role?.id === 'bao_ve');
+            const hasWitchHeal = alive.some(p => p.role?.id === 'phu_thuy') && (gameState?.witchHeal ?? 1) > 0;
+            return hasGuard || hasWitchHeal;
+        };
+
+        const getAliveNeighbors = (players, targetId) => {
+            const alive = (players || []).filter(p => p.isAlive);
+            const idx = alive.findIndex(p => p.id === targetId);
+            if (idx < 0 || alive.length < 3) return [];
+            const left = alive[(idx - 1 + alive.length) % alive.length];
+            const right = alive[(idx + 1) % alive.length];
+            return left.id === right.id ? [left] : [left, right];
+        };
+
+        const getMostCredibleSeerId = (players, brain) => {
+            const aliveIds = new Set((players || []).filter(p => p.isAlive).map(p => p.id));
+            const seers = (brain?.claimedSeers || []).filter(id => aliveIds.has(id));
+            if (seers.length === 0) return null;
+            if (seers.length === 1) return seers[0];
+            const cred = brain?.credibility || {};
+            const sorted = [...seers].sort((a, b) => (cred[b] || 0) - (cred[a] || 0));
+            return sorted[0];
+        };
 
         const BOT_DAY_LINES = [
             'Sáng nay khoan chốt vội, nghe {target} giải thích góc nhìn trước đã xem hợp lý không.',
@@ -2377,33 +2413,63 @@
             const mentionsAccuse = /vote|treo|nghi|bắn|xử|sói|chém|đấm|giết|cắn|đẩy|dí/.test(lower);
             const mentionsDefend = /đừng treo|dung treo|không phải sói|ko phải sói|k phải sói|tin |bênh |dân sạch mà|tôi là dân|mình là dân/.test(lower);
 
+            const mentionsBearClaim = /quản gấu|quan gau|gấu gầm|gau gam|ngồi cạnh mình/.test(lower);
+            const mentionsDetClaim = /thám tử|tham tu|khác phe|khac phe|cùng phe|cung phe/.test(lower);
+            const mentionsFoxClaim = /mình là cáo|tôi là cáo|cụm 3|đánh hơi/.test(lower);
+
             if (mentionsProtectCall && senderPlayer) {
                 if (!brain.needsProtectIds.includes(senderPlayer.id)) brain.needsProtectIds.push(senderPlayer.id);
+                brain.credibility[senderPlayer.id] = (brain.credibility[senderPlayer.id] || 0) + 8;
             }
 
             let intent = 'chat';
             if (mentionsSeer && senderPlayer) {
-                if (!brain.claimedSeers.includes(senderPlayer.id)) brain.claimedSeers.push(senderPlayer.id);
+                const isFirstClaim = !brain.claimedSeers.includes(senderPlayer.id);
+                if (isFirstClaim) {
+                    brain.claimedSeers.push(senderPlayer.id);
+                    brain.claimedRoles[senderPlayer.id] = 'tien_tri';
+                    // Người nhận Tiên Tri trước thường có lợi thế tâm lý nhẹ, trừ khi họ bị tố trước rồi mới cuống lên nhận
+                    const wasAccusedFirst = (brain.accusedCount?.[senderPlayer.id] || 0) > 0;
+                    const baseCred = wasAccusedFirst ? 18 : 28;
+                    brain.credibility[senderPlayer.id] = (brain.credibility[senderPlayer.id] || 0) + baseCred + (mentionsClean ? 10 : 0);
+                } else {
+                    brain.credibility[senderPlayer.id] = (brain.credibility[senderPlayer.id] || 0) + 5;
+                }
                 if (mentionsWolf && mentionedIds.length > 0) {
                     intent = 'seer_wolf';
+                    const credBonus = Math.min(25, Math.floor((brain.credibility[senderPlayer.id] || 20) * 0.4));
                     mentionedIds.forEach(tid => {
-                        brain.suspicion[tid] = (brain.suspicion[tid] || 0) + 68;
+                        brain.suspicion[tid] = (brain.suspicion[tid] || 0) + 48 + credBonus;
                         brain.wolfConfirmedBySeer[tid] = senderPlayer.id;
                     });
                 } else if (mentionsClean && mentionedIds.length > 0) {
                     intent = 'seer_clean';
                     mentionedIds.forEach(tid => {
-                        brain.suspicion[tid] = (brain.suspicion[tid] || 0) - 35;
+                        brain.suspicion[tid] = (brain.suspicion[tid] || 0) - 32;
                         brain.cleanConfirmedBySeer[tid] = senderPlayer.id;
                     });
+                } else {
+                    intent = 'role_claim';
                 }
+            } else if ((mentionsBearClaim || mentionsDetClaim || mentionsFoxClaim) && senderPlayer) {
+                intent = 'role_claim';
+                const rTag = mentionsBearClaim ? 'quan_gau' : mentionsDetClaim ? 'tham_tu' : 'cao';
+                brain.claimedRoles[senderPlayer.id] = rTag;
+                brain.credibility[senderPlayer.id] = (brain.credibility[senderPlayer.id] || 0) + 22;
+                mentionedIds.forEach(tid => {
+                    brain.suspicion[tid] = (brain.suspicion[tid] || 0) + 26;
+                });
             } else if ((mentionsWolf || mentionsAccuse) && mentionedIds.length > 0) {
                 intent = 'accuse';
-                const baseWeight = mentionsWolf ? 34 : 24;
+                const baseWeight = mentionsWolf ? 32 : 22;
                 const weight = (senderPlayer && !isBotPlayer(senderPlayer)) ? baseWeight + 8 : baseWeight - 4;
                 mentionedIds.forEach(tid => {
                     brain.suspicion[tid] = (brain.suspicion[tid] || 0) + weight;
                     brain.accusedCount[tid] = (brain.accusedCount[tid] || 0) + 1;
+                    // Nếu người thật ủng hộ tố ai đó, giảm uy tín của người đó
+                    if (senderPlayer && !isBotPlayer(senderPlayer)) {
+                        brain.credibility[tid] = (brain.credibility[tid] || 0) - 10;
+                    }
                 });
             } else if (mentionsDefend) {
                 intent = 'defend';
@@ -2435,23 +2501,32 @@
             return scored[0].p;
         };
 
-        const shouldSeerBotReveal = (bot, players, brain, nightCount, recentEvent) => {
+        const shouldSeerBotReveal = (bot, players, brain, nightCount, recentEvent, gameState = null) => {
             const alive = (players || []).filter(p => p.isAlive);
             const others = alive.filter(p => p.id !== bot.id);
             const myFindings = brain?.seerFindings?.[bot.id] || {};
             const foundWolves = others.filter(p => myFindings[p.id]?.isWolf);
-            if (foundWolves.length === 0) return false;
+            const hasProtection = hasTownProtectionAlive(players, gameState);
 
             const alreadyRevealed = (brain?.seerRevealedIds || []).includes(bot.id);
             const fakeSeerClaimed = (brain?.claimedSeers || []).some(id => id !== bot.id && alive.some(p => p.id === id));
-            const beingTargeted = (brain?.suspicion?.[bot.id] || 0) >= 35 ||
+            const beingTargeted = (brain?.suspicion?.[bot.id] || 0) >= 32 ||
                 (recentEvent && recentEvent.mentionedIds?.includes(bot.id) && (recentEvent.intent === 'accuse' || recentEvent.intent === 'seer_wolf'));
 
-            if (alreadyRevealed || fakeSeerClaimed || beingTargeted) return true;
-            if (foundWolves.length >= 2) return true;
-            // Ngày 1 bàn đông (>= 9 người): Tiên Tri khôn ngoan sẽ ẩn mình dẫn hướng trước, chưa lộ ngay kẻo tối bị Sói cắn!
+            // Có Sói giả Tiên Tri cướp vai -> BẮT BUỘC phải bật lại ngay kể cả chưa soi ra Sói!
+            if (fakeSeerClaimed) return true;
+            if (beingTargeted && (foundWolves.length > 0 || Object.keys(myFindings).length > 0)) return true;
+            if (foundWolves.length === 0) return false;
+            if (alreadyRevealed) return true;
+            if (foundWolves.length >= 2 || alive.length <= 7) return true;
+
+            // Suy luận sống còn: nếu không còn Bảo Vệ/Phù Thủy cứu -> lộ sớm sẽ bị Sói cắn chết chắc!
+            if (!hasProtection) {
+                return nightCount >= 3 || alive.length <= 7;
+            }
+            // Còn Bảo Vệ: Ngày 1 bàn đông (>= 9) ưu tiên ẩn mình trừ khi có thể kéo Bảo Vệ ngay; từ Ngày 2 trở đi lộ để chốt Sói
             if (nightCount <= 1 && alive.length >= 9) return false;
-            return nightCount >= 2 || alive.length <= 8;
+            return true;
         };
 
         const generateLocalBotDayLine = (bot, players, gameState, brain, nightCount, recentEvent = null) => {
@@ -2462,8 +2537,10 @@
                 const idx = players.findIndex(x => x.id === pid);
                 return idx >= 0 ? `#${idx + 1}` : '';
             };
+            const nameOf = (p) => p ? `${seatOf(p.id)} ${p.name}` : '';
             const botIsWolf = isWolfFaction(bot);
             const nonWolves = others.filter(p => !isWolfFaction(p));
+            const hasProtection = hasTownProtectionAlive(players, gameState);
             const hasLivingBodyguard = alive.some(p => p.role?.id === 'bao_ve' && !p.skillStripped);
             const mySuspicion = brain?.suspicion?.[bot.id] || 0;
             const myAccusedCount = brain?.accusedCount?.[bot.id] || 0;
@@ -2473,144 +2550,274 @@
                 return txt;
             };
 
-            // 1. Chiến thuật Tiên Tri (Ẩn mình lẩn trốn -> Suy luận dẫn dắt -> Lộ vai đúng lúc & gọi Bảo Vệ)
+            // 1. CHIẾN THUẬT TIÊN TRI THẬT (Cân nhắc sống còn có Bảo Vệ hay không + Đối đầu Sói Fake Tiên Tri)
             if (bot.role?.id === 'tien_tri' && !bot.skillStripped) {
                 const myFindings = brain?.seerFindings?.[bot.id] || {};
                 const foundWolves = others.filter(p => myFindings[p.id]?.isWolf);
                 const foundCleans = others.filter(p => myFindings[p.id] && !myFindings[p.id].isWolf);
-                const mustReveal = shouldSeerBotReveal(bot, players, brain, nightCount, recentEvent);
+                const fakeClaimer = others.find(p => (brain?.claimedSeers || []).includes(p.id));
+                const mustReveal = shouldSeerBotReveal(bot, players, brain, nightCount, recentEvent, gameState);
 
-                if (foundWolves.length > 0 && mustReveal) {
-                    const targetWolf = foundWolves[0];
+                if (mustReveal) {
                     if (!brain.claimedSeers.includes(bot.id)) brain.claimedSeers.push(bot.id);
                     if (!brain.seerRevealedIds.includes(bot.id)) brain.seerRevealedIds.push(bot.id);
                     if (!brain.needsProtectIds.includes(bot.id)) brain.needsProtectIds.push(bot.id);
-                    brain.suspicion[targetWolf.id] = Math.max(brain.suspicion[targetWolf.id] || 0, 85);
-                    brain.wolfConfirmedBySeer[targetWolf.id] = bot.id;
+                    brain.claimedRoles[bot.id] = 'tien_tri';
 
                     const cleanNote = foundCleans.length > 0
-                        ? ` (trước đó mình đã soi ${seatOf(foundCleans[0].id)} ${foundCleans[0].name} là Dân sạch)`
+                        ? ` (mình đã soi ${nameOf(foundCleans[0])} là Dân sạch)`
                         : '';
                     const protectCall = hasLivingBodyguard
-                        ? ' Bảo Vệ đêm nay nhớ che cho mình nhé!'
-                        : ' Mọi người giữ nhịp dồn phiếu chuẩn để không phí công mình soi!';
-                    return finalize(`Mình chính là Tiên Tri thật! Đêm qua soi ${seatOf(targetWolf.id)} ${targetWolf.name} ra PHE SÓI${cleanNote}. Cả làng dồn phiếu treo ${targetWolf.name} ngay!${protectCall}`);
+                        ? ' Bảo Vệ còn sống nhất định phải tin và giữ mình đêm nay nhé!'
+                        : hasProtection
+                            ? ' Phù Thủy giữ bình cứu giúp mình nếu tối nay Sói cắn nhé!'
+                            : ' Dù không có ai bảo vệ mình vẫn phải đứng ra chốt Sói cho làng!';
+
+                    if (fakeClaimer) {
+                        brain.suspicion[fakeClaimer.id] = Math.max(brain.suspicion[fakeClaimer.id] || 0, 72);
+                        brain.credibility[bot.id] = (brain.credibility[bot.id] || 0) + (foundCleans.length > 0 ? 18 : 10);
+                        const wolfExtra = foundWolves.length > 0 && foundWolves[0].id !== fakeClaimer.id
+                            ? `, hơn nữa đêm qua mình còn soi ra ${nameOf(foundWolves[0])} là Sói`
+                            : '';
+                        return finalize(`Đừng tin ${nameOf(fakeClaimer)}, đó là SÓI FAKE TIÊN TRI! Mình mới là Tiên Tri thật${cleanNote}${wolfExtra}. Treo thẳng ${fakeClaimer.name} đi!${protectCall}`);
+                    }
+                    if (foundWolves.length > 0) {
+                        const targetWolf = foundWolves[0];
+                        brain.suspicion[targetWolf.id] = Math.max(brain.suspicion[targetWolf.id] || 0, 82);
+                        brain.wolfConfirmedBySeer[targetWolf.id] = bot.id;
+                        brain.credibility[bot.id] = (brain.credibility[bot.id] || 0) + (foundCleans.length > 0 ? 18 : 12);
+                        return finalize(`Mình chính là Tiên Tri thật! Đêm qua mình soi ${nameOf(targetWolf)} ra PHE SÓI${cleanNote}. Mọi người dồn phiếu treo ${targetWolf.name} ngay!${protectCall}`);
+                    }
                 }
 
-                // Tiên Tri đang ẩn mình (chưa lộ): khéo léo dẫn hướng vào Sói hoặc bênh Dân sạch
+                // Tiên Tri đang ẩn mình (chưa muốn lộ vì không có Bảo Vệ hoặc mới Ngày 1)
                 if (foundWolves.length > 0 && !mustReveal) {
                     const hiddenWolf = foundWolves[0];
-                    brain.suspicion[hiddenWolf.id] = Math.max(brain.suspicion[hiddenWolf.id] || 0, 32);
+                    brain.suspicion[hiddenWolf.id] = Math.max(brain.suspicion[hiddenWolf.id] || 0, 34);
                     const stealthOptions = [
-                        `Mình để ý ${seatOf(hiddenWolf.id)} ${hiddenWolf.name} từ đầu ván hơi lảng tránh, mọi người thử ép hỏi ${hiddenWolf.name} xem phản ứng sao.`,
-                        `Khoan tin ${seatOf(hiddenWolf.id)} ${hiddenWolf.name} vội nhé, trực giác mình thấy ${hiddenWolf.name} đang cố giấu gì đó — sáng nay test thử ${hiddenWolf.name} đi.`
+                        `Mình để ý ${nameOf(hiddenWolf)} phản ứng hơi bất thường, mọi người thử hỏi kỹ ${hiddenWolf.name} xem vai trò sao.`,
+                        `Khoan tin ${nameOf(hiddenWolf)} vội nhé, cảm giác ${hiddenWolf.name} đang cố giấu gì đó — sáng nay kiểm tra ${hiddenWolf.name} đi.`
                     ];
                     return finalize(pickFreshBotLine(stealthOptions, brain));
                 }
-
-                if (foundCleans.length > 0 && (!recentEvent || !recentEvent.mentionedIds?.includes(bot.id))) {
+                if (foundCleans.length > 0 && recentEvent?.mentionedIds?.includes(foundCleans[0].id) && recentEvent.intent === 'accuse') {
                     const c = foundCleans[0];
-                    if (Math.random() < 0.55) {
-                        return finalize(`Mình cảm giác ${seatOf(c.id)} ${c.name} chơi khá thật, mọi người khoan dồn vào ${c.name} mà để ý mấy người ít nói hơn.`);
+                    return finalize(`Khoan treo ${nameOf(c)} vội mọi người ơi, mình có cảm giác rất rõ ${c.name} là phe Dân, đừng để Sói lái phiếu!`);
+                }
+            }
+
+            // 2. CHIẾN THUẬT QUẢN GẤU (Đọc bearGrowl thật -> Cân nhắc ẩn mình hay báo 2 ghế kề cạnh!)
+            if (bot.role?.id === 'quan_gau' && !bot.skillStripped && brain?.bearInfo?.tamerId === bot.id && brain.bearInfo.night === nightCount) {
+                const nbs = (brain.bearInfo.neighborIds || []).map(id => alive.find(p => p.id === id)).filter(Boolean);
+                if (brain.bearInfo.growl && nbs.length > 0) {
+                    const nbText = nbs.map(nameOf).join(' và ');
+                    nbs.forEach(nb => { brain.suspicion[nb.id] = Math.max(brain.suspicion[nb.id] || 0, 32); });
+                    const shouldClaimBear = hasProtection || nightCount >= 2 || mySuspicion >= 30 || alive.length <= 8;
+                    if (shouldClaimBear && brain.claimedRoles[bot.id] !== 'quan_gau') {
+                        brain.claimedRoles[bot.id] = 'quan_gau';
+                        brain.credibility[bot.id] = (brain.credibility[bot.id] || 0) + 25;
+                        if (hasLivingBodyguard && !brain.needsProtectIds.includes(bot.id)) brain.needsProtectIds.push(bot.id);
+                        const bgNote = hasLivingBodyguard ? ' Bảo Vệ nhớ để ý che cho mình nếu cần nhé!' : '';
+                        return finalize(`Mình là Quản Gấu! Sáng nay Gấu vừa GẦM ngay chỗ mình — nghĩa là giữa ${nbText} CHẮC CHẮN có ít nhất 1 con Sói! Hai bạn tự biện minh đi!${bgNote}`);
+                    } else if (!recentEvent) {
+                        // Chưa có Bảo Vệ / Ngày 1 muốn giấu vai -> chỉ đặt nghi vấn khéo 2 người kề cạnh
+                        return finalize(`Sáng nay thấy có tiếng Gấu gầm, mình đang nghi khu vực quanh ${nbText} có vấn đề, hai bạn lên tiếng xem sao.`);
                     }
                 }
             }
 
-            // 2. Biện minh trực tiếp như người thật khi bị gọi tên / bị tố là Sói
+            // 3. CHIẾN THUẬT THÁM TỬ & CÁO & PHÙ THỦY (Dùng thông tin đêm thật)
+            if (bot.role?.id === 'tham_tu' && !bot.skillStripped) {
+                const diffPair = (brain?.detectiveFindings?.[bot.id] || []).find(f => !f.same && alive.some(p => p.id === f.idA) && alive.some(p => p.id === f.idB));
+                if (diffPair && (!recentEvent || recentEvent.mentionedIds?.includes(bot.id))) {
+                    const pA = alive.find(p => p.id === diffPair.idA);
+                    const pB = alive.find(p => p.id === diffPair.idB);
+                    if (pA && pB) {
+                        brain.suspicion[pA.id] = Math.max(brain.suspicion[pA.id] || 0, 28);
+                        brain.suspicion[pB.id] = Math.max(brain.suspicion[pB.id] || 0, 28);
+                        if (hasProtection || nightCount >= 2 || mySuspicion >= 30) {
+                            brain.claimedRoles[bot.id] = 'tham_tu';
+                            return finalize(`Mình là Thám Tử! Đêm qua mình soi ${nameOf(pA)} và ${nameOf(pB)} ra KHÁC PHE nhau — chắc chắn 1 trong 2 người là Sói/Phe 3! Mọi người ép cung cả hai đi.`);
+                        }
+                        return finalize(`Mình thấy giữa ${nameOf(pA)} và ${nameOf(pB)} có sự mâu thuẫn rất rõ, ít nhất 1 trong 2 người đang nói dối.`);
+                    }
+                }
+            }
+            if (bot.role?.id === 'cao' && !bot.skillStripped) {
+                const hotTrio = (brain?.foxFindings?.[bot.id] || []).find(f => f.hasWolf && f.ids.filter(id => alive.some(p => p.id === id)).length >= 2);
+                if (hotTrio && !recentEvent && (hasProtection || nightCount >= 2)) {
+                    const trioAlive = hotTrio.ids.map(id => alive.find(p => p.id === id)).filter(Boolean);
+                    trioAlive.forEach(x => { brain.suspicion[x.id] = Math.max(brain.suspicion[x.id] || 0, 26); });
+                    return finalize(`Mình là Cáo, đêm qua đánh hơi cụm (${trioAlive.map(nameOf).join(', ')}) CÓ MÙI SÓI! Mọi người khoanh vùng 3 người này lại.`);
+                }
+            }
+            if (bot.role?.id === 'phu_thuy' && !bot.skillStripped && recentEvent?.intent === 'accuse') {
+                const savedList = brain?.witchSaved?.[bot.id] || [];
+                const savedTarget = savedList.find(s => recentEvent.mentionedIds?.includes(s.targetId));
+                if (savedTarget) {
+                    const tp = alive.find(p => p.id === savedTarget.targetId);
+                    if (tp) {
+                        brain.suspicion[tp.id] = Math.min(brain.suspicion[tp.id] || 0, 5);
+                        return finalize(`Khoan treo ${nameOf(tp)}! Mình có thông tin chắc chắn ${tp.name} từng bị Sói cắn ban đêm, gần như chắc chắn là phe Dân đấy!`);
+                    }
+                }
+            }
+
+            // 4. CHIẾN THUẬT SÓI FAKE VAI TIÊN TRI (Chủ động cướp bàn hoặc phản công Tiên Tri thật!)
+            if (botIsWolf) {
+                const alreadyFakeSeer = (brain?.fakeSeerWolves || []).includes(bot.id);
+                const anyLivingFakeSeer = (brain?.fakeSeerWolves || []).some(id => alive.some(p => p.id === id));
+                const realSeerClaimed = others.find(p => (brain?.claimedSeers || []).includes(p.id) && !isWolfFaction(p));
+
+                const buildOrGetFakeStory = (preferWolfTarget = null) => {
+                    if (!brain.fakeSeerStories[bot.id]) {
+                        const cleanCand = nonWolves.find(p => p.id !== preferWolfTarget?.id) || others[0];
+                        const wolfCand = preferWolfTarget || nonWolves.find(p => p.id !== cleanCand?.id) || others[0];
+                        brain.fakeSeerStories[bot.id] = { fakeCleanId: cleanCand?.id, fakeWolfId: wolfCand?.id };
+                    }
+                    return brain.fakeSeerStories[bot.id];
+                };
+
+                // Nếu Sói đang đóng giả Tiên Tri và bị phản biện/tố lại -> tiếp tục bảo vệ vỏ bọc cực gắt!
+                if (alreadyFakeSeer && recentEvent && (recentEvent.mentionedIds?.includes(bot.id) || recentEvent.intent === 'seer_wolf')) {
+                    const story = buildOrGetFakeStory(recentEvent.sender);
+                    const fakeClean = alive.find(p => p.id === story.fakeCleanId);
+                    const rival = recentEvent.sender;
+                    brain.credibility[bot.id] = (brain.credibility[bot.id] || 0) + 12;
+                    if (!brain.needsProtectIds.includes(bot.id)) brain.needsProtectIds.push(bot.id);
+                    const cleanStr = fakeClean ? ` Mình đã báo ${nameOf(fakeClean)} sạch từ trước, còn ${rival.name} mới nhảy ra nhận vơ để cứu bồ!` : '';
+                    return finalize(`Cả làng tỉnh táo lên! ${nameOf(rival)} đang cố tình giả Tiên Tri để treo mình đấy!${cleanStr} Bảo Vệ nhớ tin đúng người và giữ mình đêm nay!`);
+                }
+
+                // Chưa có Sói nào fake Tiên Tri:
+                // (a) Phản công khi bị Tiên Tri thật tố hoặc đồng đội bị Tiên Tri thật tố
+                // (b) Hoặc chủ động cướp bàn ở Ngày 1-2 khi chưa ai nhận Tiên Tri (35% cơ hội)
+                const isDirectSeerHit = recentEvent && recentEvent.intent === 'seer_wolf' && (recentEvent.mentionedIds?.includes(bot.id) || recentEvent.mentionedIds?.some(id => isWolfFaction(players.find(p => p.id === id))));
+                const canProactiveFake = !recentEvent && !anyLivingFakeSeer && (brain?.claimedSeers || []).length === 0 && nightCount <= 2 && Math.random() < 0.35;
+
+                if (!anyLivingFakeSeer && ((isDirectSeerHit && Math.random() < 0.65) || canProactiveFake)) {
+                    brain.fakeSeerWolves.push(bot.id);
+                    if (!brain.claimedSeers.includes(bot.id)) brain.claimedSeers.push(bot.id);
+                    if (!brain.needsProtectIds.includes(bot.id)) brain.needsProtectIds.push(bot.id);
+                    brain.claimedRoles[bot.id] = 'tien_tri';
+                    const targetVictim = isDirectSeerHit ? recentEvent.sender : (realSeerClaimed || pickHighestSuspicion(nonWolves, brain, true) || nonWolves[0]);
+                    const story = buildOrGetFakeStory(targetVictim);
+                    const fakeClean = alive.find(p => p.id === story.fakeCleanId);
+                    const fakeWolf = alive.find(p => p.id === story.fakeWolfId) || targetVictim;
+                    if (fakeWolf) {
+                        brain.suspicion[fakeWolf.id] = Math.max(brain.suspicion[fakeWolf.id] || 0, 70);
+                        brain.wolfConfirmedBySeer[fakeWolf.id] = bot.id;
+                    }
+                    brain.credibility[bot.id] = (brain.credibility[bot.id] || 0) + (canProactiveFake ? 34 : 26);
+                    const cleanStr = fakeClean ? ` (trước đó mình soi ${nameOf(fakeClean)} là Dân sạch)` : '';
+                    const bgStr = hasLivingBodyguard ? ' Bảo Vệ đêm nay nhớ che cho mình nhé!' : '';
+                    if (isDirectSeerHit && recentEvent.sender) {
+                        return finalize(`Khoan đã mọi người, ${nameOf(recentEvent.sender)} nhận vơ đấy! Chính mình mới là Tiên Tri thật${cleanStr}, đêm qua mình soi chính ${nameOf(fakeWolf)} ra Sói! Đừng để nó dắt mũi treo oan Dân!${bgStr}`);
+                    }
+                    return finalize(`Mình xin lên tiếng nhận Tiên Tri luôn cho làng có hướng chơi! Đêm qua mình soi ${nameOf(fakeWolf)} là PHE SÓI${cleanStr}. Mọi người dồn phiếu treo ${fakeWolf.name} đi!${bgStr}`);
+                }
+            }
+
+            // 5. BIỆN MINH TRỰC TIẾP NHƯ NGƯỜI THẬT KHI BỊ GỌI TÊN / TỐ LÀ SÓI
             if (recentEvent && recentEvent.sender && recentEvent.mentionedIds?.includes(bot.id) &&
-                (recentEvent.intent === 'accuse' || recentEvent.intent === 'seer_wolf')) {
-                const { sender, intent } = recentEvent;
+                (recentEvent.intent === 'accuse' || recentEvent.intent === 'seer_wolf' || recentEvent.intent === 'role_claim')) {
+                const { sender } = recentEvent;
                 const altTarget = pickHighestSuspicion(
                     (botIsWolf && nonWolves.length ? nonWolves : others).filter(p => p.id !== sender.id),
                     brain
                 ) || others.find(p => p.id !== sender.id) || others[0];
-                const altLabel = `${seatOf(altTarget.id)} ${altTarget.name}`;
+                const altLabel = nameOf(altTarget);
 
                 if (botIsWolf) {
-                    // Sói bị dồn nặng hoặc bị Tiên Tri chỉ mặt -> có thể phản công nhận vơ Tiên Tri giả!
-                    if (intent === 'seer_wolf' && !brain.fakeSeerWolves.includes(bot.id) && Math.random() < 0.45) {
-                        brain.fakeSeerWolves.push(bot.id);
-                        if (!brain.claimedSeers.includes(bot.id)) brain.claimedSeers.push(bot.id);
-                        const fakeClean = nonWolves.find(p => p.id !== sender.id) || altTarget;
-                        return finalize(`Khoan đã mọi người, ${sender.name} nhận vơ đấy! Chính mình mới là Tiên Tri, đêm qua soi ${seatOf(fakeClean.id)} ${fakeClean.name} là Dân sạch còn ${sender.name} đang giả dạng để cướp vai!`);
-                    }
                     const tpl = pickFreshBotLine(BOT_DEFEND_WOLF_LINES, brain);
                     return finalize(tpl.replace(/\{accuser\}/g, sender.name).replace(/\{alt\}/g, altLabel));
                 } else {
-                    // Dân giữ chức năng quan trọng bị ép sát -> nhá vai để làng không treo nhầm
-                    const keyTownRoles = ['phu_thuy', 'bao_ve', 'tho_san', 'cai_nguc', 'tham_tu', 'ki_si'];
-                    if (keyTownRoles.includes(bot.role?.id) && (myAccusedCount >= 2 || mySuspicion >= 48)) {
-                        const roleHint = bot.role?.id === 'bao_ve' ? 'giữ khiên che cho làng'
+                    const keyTownRoles = ['phu_thuy', 'bao_ve', 'tho_san', 'cai_nguc', 'tham_tu', 'ki_si', 'quan_gau'];
+                    if (keyTownRoles.includes(bot.role?.id) && (myAccusedCount >= 2 || mySuspicion >= 45)) {
+                        const roleHint = bot.role?.id === 'bao_ve' ? 'giữ khiên bảo vệ làng'
                             : bot.role?.id === 'phu_thuy' ? 'còn bình cứu/độc cho Dân'
-                            : 'có kỹ năng đấm Sói ban đêm/ngày';
+                            : bot.role?.id === 'quan_gau' ? 'cầm Gấu kiểm tra 2 ghế kề cạnh'
+                            : 'có kỹ năng hỗ trợ phe Dân';
                         if (bot.role?.id !== 'bao_ve' && hasLivingBodyguard && !brain.needsProtectIds.includes(bot.id)) {
                             brain.needsProtectIds.push(bot.id);
                         }
-                        return finalize(`Khoan treo mình ${sender.name} ơi! Mình đang giữ vai trò ${roleHint} đấy, đừng đẩy vote nhầm kẻo tối nay cả làng hối không kịp!`);
+                        return finalize(`Khoan treo mình ${sender.name} ơi! Mình đang giữ vai trò ${roleHint} đấy, đừng đẩy vote nhầm kẻo tối nay cả làng thua thiệt!`);
                     }
                     const tpl = pickFreshBotLine(BOT_DEFEND_TOWN_LINES, brain);
                     return finalize(tpl.replace(/\{accuser\}/g, sender.name).replace(/\{alt\}/g, altLabel));
                 }
             }
 
-            // 3. Phản ứng khi người khác bị tố trong chat
-            if (recentEvent && recentEvent.sender && (recentEvent.intent === 'accuse' || recentEvent.intent === 'seer_wolf') && recentEvent.mentionedIds?.length > 0) {
+            // 6. PHẢN ỨNG KHI NGƯỜI KHÁC BỊ TỐ HOẶC CÓ 2 TIÊN TRI ĐỐI ĐẦU (Chấm điểm uy tín, KHÔNG gian lận!)
+            if (recentEvent && recentEvent.sender && (recentEvent.intent === 'accuse' || recentEvent.intent === 'seer_wolf' || recentEvent.intent === 'role_claim') && recentEvent.mentionedIds?.length > 0) {
                 const { sender, mentionedIds, intent } = recentEvent;
                 const targetObj = alive.find(p => p.id === mentionedIds[0]);
+                const aliveSeers = (brain?.claimedSeers || []).filter(id => alive.some(p => p.id === id));
+
+                // Nếu bàn đang có 2 Tiên Tri đấu nhau -> Dân thật suy luận theo điểm uy tín (credibility)!
+                if (!botIsWolf && aliveSeers.length >= 2) {
+                    const trustedId = getMostCredibleSeerId(players, brain);
+                    const untrustedId = aliveSeers.find(id => id !== trustedId);
+                    const trustedP = alive.find(p => p.id === trustedId);
+                    const untrustedP = alive.find(p => p.id === untrustedId);
+                    if (trustedP && untrustedP) {
+                        brain.suspicion[untrustedP.id] = Math.max(brain.suspicion[untrustedP.id] || 0, 58);
+                        return finalize(`Có 2 người nhận Tiên Tri rồi! Nghe lập luận thì mình thấy ${nameOf(trustedP)} đáng tin hơn, đề xuất sáng nay test treo ${nameOf(untrustedP)} trước để xác minh!`);
+                    }
+                }
+
                 if (targetObj && targetObj.id !== bot.id) {
                     const altTarget = pickHighestSuspicion(
                         (botIsWolf && nonWolves.length ? nonWolves : others).filter(p => p.id !== sender.id && p.id !== targetObj.id),
                         brain
                     ) || others[0];
                     if (botIsWolf && isWolfFaction(targetObj)) {
-                        // Đồng đội bị tố chưa quá nặng -> đánh lạc hướng; nếu nặng quá (>= 75) thì Sói khôn im lặng hoặc giả vờ nghi ngờ nhẹ
                         if ((brain?.suspicion?.[targetObj.id] || 0) >= 75) {
-                            return finalize(`Mình thấy vụ ${targetObj.name} hơi căng thật, nhưng khoan chắc chắn 100%, nghe ${targetObj.name} nói nốt đã.`);
+                            return finalize(`Vụ ${targetObj.name} nghe cũng hơi căng, nhưng khoan chốt 100%, nghe ${targetObj.name} giải thích thêm đã.`);
                         }
                         const tpl = pickFreshBotLine(BOT_WOLF_DEFLECT_LINES, brain);
-                        return finalize(tpl.replace(/\{caller\}/g, sender.name).replace(/\{target\}/g, targetObj.name).replace(/\{alt\}/g, `${seatOf(altTarget.id)} ${altTarget.name}`));
+                        return finalize(tpl.replace(/\{caller\}/g, sender.name).replace(/\{target\}/g, targetObj.name).replace(/\{alt\}/g, nameOf(altTarget)));
                     }
-                    if (!botIsWolf && (intent === 'seer_wolf' || Math.random() < 0.72)) {
+                    if (!botIsWolf && (intent === 'seer_wolf' || intent === 'role_claim' || Math.random() < 0.72)) {
                         const tpl = pickFreshBotLine(BOT_AGREE_LINES, brain);
-                        return finalize(tpl.replace(/\{caller\}/g, sender.name).replace(/\{target\}/g, `${seatOf(targetObj.id)} ${targetObj.name}`));
+                        return finalize(tpl.replace(/\{caller\}/g, sender.name).replace(/\{target\}/g, nameOf(targetObj)));
                     }
                 }
             }
 
-            // 4. Bot bị dồn nghi ngờ cao đầu ngày mới -> tự lên tiếng biện minh trước
+            // 7. Bot bị dồn nghi ngờ cao đầu ngày mới -> tự lên tiếng biện minh trước
             if (mySuspicion >= 38 && !recentEvent) {
                 const alt = pickHighestSuspicion(botIsWolf && nonWolves.length ? nonWolves : others, brain) || others[0];
-                return finalize(`Hôm qua mình bị kéo phiếu oan quá, mình khẳng định mình chơi cho phe Dân. Mọi người thử soi lại ${seatOf(alt.id)} ${alt.name} đi!`);
+                return finalize(`Hôm qua mình bị kéo phiếu oan quá, mình khẳng định mình chơi cho phe Dân. Mọi người thử soi lại ${nameOf(alt)} đi!`);
             }
 
-            // 5. Sói chủ động né cho đồng đội nếu đồng đội bị tố, còn bàn yên ắng thì im lặng hoặc hỏi mở chung chung
+            // 8. Sói né cho đồng đội nếu đồng đội bị tố, còn bàn yên ắng thì im lặng
             if (botIsWolf) {
                 const exposedMate = others.find(p => isWolfFaction(p) && (brain?.suspicion?.[p.id] || 0) >= 55);
                 const scapegoat = pickHighestSuspicion(nonWolves.length ? nonWolves : others, brain, false);
                 if (exposedMate && scapegoat && (brain?.suspicion?.[exposedMate.id] || 0) < 75 && Math.random() < 0.5) {
-                    return finalize(`Khoan kết luận ${exposedMate.name} vội mọi người ơi, mình thấy ${seatOf(scapegoat.id)} ${scapegoat.name} mới có biểu hiện dẫn dắt phe Sói.`);
+                    return finalize(`Khoan kết luận ${exposedMate.name} vội mọi người ơi, mình thấy ${nameOf(scapegoat)} mới có biểu hiện dẫn dắt phe Sói.`);
                 }
                 if (scapegoat && (brain?.suspicion?.[scapegoat.id] || 0) >= 25) {
                     const tpl = pickFreshBotLine(BOT_DAY_LINES, brain);
-                    return finalize(tpl.replace(/\{target\}/g, `${seatOf(scapegoat.id)} ${scapegoat.name}`));
+                    return finalize(tpl.replace(/\{target\}/g, nameOf(scapegoat)));
                 }
-                // Không có thông tin gì -> không tự bịa tên chỉ bừa
                 return recentEvent?.allowQuietOpener ? finalize(pickFreshBotLine(BOT_QUIET_OPENERS, brain)) : null;
             }
 
-            // 6. Phe Dân: Bảo Vệ nhắc khéo khi đã có Tiên Tri lộ vai, hoặc chốt theo nghi ngờ thực sự (>= 25)
-            if (bot.role?.id === 'bao_ve' && !bot.skillStripped && (brain?.seerRevealedIds || []).length > 0 && Math.random() < 0.4) {
-                return finalize('Tiên Tri đã lên tiếng rõ ràng rồi, mọi người cứ dồn chuẩn phiếu ban ngày, đêm để phần giữ người có người lo!');
+            // 9. Phe Dân: Bảo Vệ xác nhận nhẹ (giấu tên) khi có Tiên Tri đáng tin, hoặc chốt theo nghi ngờ thực sự (>= 25)
+            const trustedSeerId = getMostCredibleSeerId(players, brain);
+            if (bot.role?.id === 'bao_ve' && !bot.skillStripped && trustedSeerId && Math.random() < 0.45) {
+                return finalize('Mọi người cứ tập trung chốt chuẩn ban ngày, còn phần bảo vệ người cầm thông tin đêm nay để có người lo!');
             }
             const topSus = pickHighestSuspicion(others, brain, false);
             if (topSus && (brain?.suspicion?.[topSus.id] || 0) >= 35) {
-                return finalize(`Tình hình này ${seatOf(topSus.id)} ${topSus.name} đang nhiều nghi vấn nhất, sáng nay mình ủng hộ tập trung kiểm tra ${topSus.name}!`);
+                return finalize(`Tình hình này ${nameOf(topSus)} đang nhiều nghi vấn nhất, sáng nay mình ủng hộ tập trung kiểm tra ${topSus.name}!`);
             }
             if (topSus && (brain?.suspicion?.[topSus.id] || 0) >= 25) {
                 const tpl = pickFreshBotLine(BOT_DAY_LINES, brain);
-                return finalize(tpl.replace(/\{target\}/g, `${seatOf(topSus.id)} ${topSus.name}`));
+                return finalize(tpl.replace(/\{target\}/g, nameOf(topSus)));
             }
-            // Chưa có bất kỳ thông tin hay nghi vấn nào -> giữ im lặng (trừ 1 bot mở lời hỏi chung chung nếu được chỉ định)
             return recentEvent?.allowQuietOpener ? finalize(pickFreshBotLine(BOT_QUIET_OPENERS, brain)) : null;
         };
 
@@ -2658,7 +2865,8 @@
                 if (mode === 'DISCUSS') {
                     instruction = `Bạn điều khiển các Bot trong game Ma Sói tiếng Việt (Ngày ${nightCount}). Hãy tạo tối đa 1-2 câu chat thật sự cần thiết và KHÔNG chat nhảm/không chỉ mặt đoán bừa:
 - Nếu cả bàn chưa có manh mối nào (tất cả suspicionScore < 25, không có Tiên Tri cần nói, chưa ai tố cáo): trả về mảng rỗng {"messages":[]} hoặc tối đa 1 bot hỏi mở chung chung kiểu "Chưa có thông tin gì thì cứ phiếu trắng nhé", TUYỆT ĐỐI không chỉ tên đoán mò.
-- Nếu bot là Tiên Tri (roleId='tien_tri'): nếu shouldRevealNow=false thì TUYỆT ĐỐI ẩn mình (không tự nhận Tiên Tri); nếu shouldRevealNow=true thì lộ vai tố đích danh Sói và kêu gọi Bảo Vệ che cho mình đêm nay.
+- Nếu bot là Tiên Tri (roleId='tien_tri'): cân nhắc sống còn xem còn Bảo Vệ hay không; nếu shouldRevealNow=false thì TUYỆT ĐỐI ẩn mình (không tự nhận Tiên Tri); nếu shouldRevealNow=true thì lộ vai tố đích danh Sói (kèm người sạch để lấy uy tín) và kêu gọi Bảo Vệ che cho mình đêm nay.
+- Nếu bot là Sói: có thể chủ động đóng giả Tiên Tri (dựng 1 người sạch + chỉ mặt 1 Dân hoặc Tiên Tri thật là Sói và gọi Bảo Vệ che cho mình) để lừa cả làng và tranh uy tín!
 - Nếu bot bị nghi ngờ (beingSuspected=true): biện minh hợp lý, hỏi ngược bằng chứng hoặc lái sang người khác.
 - Không gian lận thông tin ngoài botsBrief. Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 } else if (mode === 'REPLY') {
@@ -2791,11 +2999,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 let pool = alive;
                 if (step.effect === 'protect') {
                     pool = alive.filter(p => p.id !== gameState?.lastProtectedId && p.role?.id !== 'co_be');
+                    const bestSeerId = getMostCredibleSeerId(players, botBrain);
                     const needProtect = (botBrain?.needsProtectIds || []).filter(id => alive.some(p => p.id === id));
-                    const priority = pool.find(p => needProtect.includes(p.id))
+                    const priority = (bestSeerId ? pool.find(p => p.id === bestSeerId) : null)
+                        || pool.find(p => needProtect.includes(p.id))
                         || pool.find(p => claimedSeers.includes(p.id))
                         || pool.find(p => p.id === botPlayer.id);
-                    if (priority && Math.random() < 0.88) return { actionType: 'choose_1', targetId: priority.id };
+                    if (priority) return { actionType: 'choose_1', targetId: priority.id };
                 } else if (step.effect === 'see') {
                     const scanned = botBrain?.seerFindings?.[botPlayer.id] || {};
                     const unScanned = others.filter(p => !scanned[p.id]);
@@ -2861,7 +3071,14 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 return null;
             }
 
-            // Phe Dân: chỉ vote khi có mục tiêu nghi ngờ thực sự (>= 20); chưa có thông tin thì BỎ PHIẾU TRẮNG (null)
+            // Phe Dân: nếu có 2 người tranh vai Tiên Tri -> vote người có điểm uy tín thấp hơn (Sói fake hoàn toàn có thể thắng kèo nếu thuyết phục hơn!)
+            const aliveSeers = (botBrain?.claimedSeers || []).filter(id => pool.some(p => p.id === id));
+            if (aliveSeers.length >= 2) {
+                const bestId = getMostCredibleSeerId(players, botBrain);
+                const suspectSeer = aliveSeers.find(id => id !== bestId);
+                if (suspectSeer) return suspectSeer;
+            }
+            // Chỉ vote khi có mục tiêu nghi ngờ thực sự (>= 20); chưa có thông tin thì BỎ PHIẾU TRẮNG (null)
             const nonClean = pool.filter(p => !(botBrain?.cleanConfirmedBySeer?.[p.id]));
             if (nonClean.length > 0) pool = nonClean;
             const topSus = pickHighestSuspicion(pool, botBrain, false);
@@ -7032,56 +7249,72 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         });
                     }
 
-                    // V2.3: Bot đọc & phản hồi trực tiếp khi Người thật nhắn vào chat chung Ban Ngày!
-                    if (channel === 'all' && senderPlayer && !isBotPlayer(senderPlayer) && st.phase === 'DAY') {
+                    // V2.6.2: Bot đọc & phản biện thông minh cả khi Người thật nhắn LẪN khi Bot khác tố cáo/nhận vai (có giới hạn nhịp chống spam)!
+                    if (channel === 'all' && senderPlayer && st.phase === 'DAY') {
+                        const senderIsBot = isBotPlayer(senderPlayer);
+                        if (senderIsBot) {
+                            botBrainRef.current.dayMsgCount = (botBrainRef.current.dayMsgCount || 0) + 1;
+                        }
                         const parsed = parseChatForBotBrain(botBrainRef.current, senderPlayer, text, st.players);
                         const nowMs = Date.now();
-                        const hasMentionedBot = parsed.mentionedIds.some(id => st.players.some(p => p.id === id && isBotPlayer(p)));
-                        const cooldownMs = hasMentionedBot ? 2600 : 5200;
-                        if (nowMs - (botBrainRef.current.lastHumanReplyAt || 0) >= cooldownMs) {
-                            botBrainRef.current.lastHumanReplyAt = nowMs;
-                            const aliveBots = st.players.filter(p => p.isAlive && isBotPlayer(p) && st.gameState.mutedDayTargetId !== p.id);
-                            if (aliveBots.length > 0) {
-                                // Ưu tiên bot bị gọi tên/tố cáo lên tiếng biện minh, hạn chế bot ngoài lề nhảy vào spam
-                                const mentionedBots = aliveBots.filter(b => parsed.mentionedIds.includes(b.id));
-                                const seerWithInfo = aliveBots.filter(b => b.role?.id === 'tien_tri' && !mentionedBots.includes(b) && shouldSeerBotReveal(b, st.players, botBrainRef.current, st.nightCount, { sender: senderPlayer, ...parsed }));
-                                const otherBots = shuffleArray(aliveBots.filter(b => !mentionedBots.includes(b) && !seerWithInfo.includes(b)));
-                                const maxResponders = (mentionedBots.length > 0 || parsed.intent === 'seer_wolf') ? 2 : 1;
-                                const responders = [...mentionedBots, ...seerWithInfo, ...otherBots].slice(0, Math.min(maxResponders, aliveBots.length));
-                                (async () => {
-                                    let geminiMsgs = null;
-                                    if (geminiApiKey) {
-                                        const res = await callGeminiBotBrain(geminiApiKey, 'REPLY', {
-                                            players: st.players,
-                                            gameState: st.gameState,
-                                            nightCount: st.nightCount,
-                                            dayStage: st.dayStage,
-                                            chatMessages: [...(st.chatMessages || []), newChatItem],
-                                            botBrain: botBrainRef.current,
-                                            targetBots: responders,
-                                            recentHumanText: `${senderName}: ${text}`
-                                        });
-                                        if (res && Array.isArray(res.messages) && res.messages.length > 0) {
-                                            geminiMsgs = res.messages;
-                                            setGeminiStatus('ok');
-                                        } else {
-                                            setGeminiStatus('fallback');
-                                        }
-                                    }
-                                    responders.forEach((bot, idx) => {
-                                        setTimeout(() => {
-                                            const cur = hostStateRef.current;
-                                            if (cur.phase !== 'DAY') return;
-                                            const gMsg = geminiMsgs ? geminiMsgs.find(x => Number(x.botId) === bot.id) : null;
-                                            const replyTxt = (gMsg && String(gMsg.text || '').trim())
-                                                || generateLocalBotDayLine(bot, cur.players, cur.gameState, botBrainRef.current, cur.nightCount, { sender: senderPlayer, ...parsed });
-                                            if (replyTxt && hostMessageHandlerRef.current) {
-                                                hostMessageHandlerRef.current({ type: 'CHAT', token: bot.peerToken, channel: 'all', text: replyTxt });
-                                            }
-                                        }, 1100 + idx * 1400);
-                                    });
-                                })();
+                        const aliveBots = st.players.filter(p => p.isAlive && isBotPlayer(p) && p.id !== senderPlayer.id && st.gameState.mutedDayTargetId !== p.id);
+
+                        const hasMentionedBot = parsed.mentionedIds.some(id => aliveBots.some(b => b.id === id));
+                        const isHighStakesEvent = parsed.intent === 'seer_wolf' || parsed.intent === 'role_claim' || parsed.intent === 'accuse';
+
+                        let shouldRespond = false;
+                        if (!senderIsBot) {
+                            const cooldownMs = hasMentionedBot ? 2400 : 5000;
+                            if (nowMs - (botBrainRef.current.lastHumanReplyAt || 0) >= cooldownMs) {
+                                botBrainRef.current.lastHumanReplyAt = nowMs;
+                                shouldRespond = true;
                             }
+                        } else if (isHighStakesEvent && (botBrainRef.current.dayMsgCount || 0) < 7 && nowMs - (botBrainRef.current.lastBotDebateAt || 0) >= 2400) {
+                            botBrainRef.current.lastBotDebateAt = nowMs;
+                            shouldRespond = true;
+                        }
+
+                        if (shouldRespond && aliveBots.length > 0) {
+                            // Ưu tiên: (1) Bot bị gọi tên/tố cáo tự biện minh, (2) Tiên Tri thật bật lại nếu có Sói fake nhận vai, (3) Bot khác đánh giá uy tín
+                            const mentionedBots = aliveBots.filter(b => parsed.mentionedIds.includes(b.id));
+                            const seerCounter = aliveBots.filter(b => b.role?.id === 'tien_tri' && !mentionedBots.includes(b) && shouldSeerBotReveal(b, st.players, botBrainRef.current, st.nightCount, { sender: senderPlayer, ...parsed }, st.gameState));
+                            const otherBots = shuffleArray(aliveBots.filter(b => !mentionedBots.includes(b) && !seerCounter.includes(b)));
+                            const maxResponders = senderIsBot ? 1 : ((mentionedBots.length > 0 || parsed.intent === 'seer_wolf') ? 2 : 1);
+                            const responders = [...seerCounter, ...mentionedBots, ...otherBots].slice(0, Math.min(maxResponders, aliveBots.length));
+                            (async () => {
+                                let geminiMsgs = null;
+                                if (geminiApiKey) {
+                                    const res = await callGeminiBotBrain(geminiApiKey, 'REPLY', {
+                                        players: st.players,
+                                        gameState: st.gameState,
+                                        nightCount: st.nightCount,
+                                        dayStage: st.dayStage,
+                                        chatMessages: [...(st.chatMessages || []), newChatItem],
+                                        botBrain: botBrainRef.current,
+                                        targetBots: responders,
+                                        recentHumanText: `${senderName}: ${text}`
+                                    });
+                                    if (res && Array.isArray(res.messages) && res.messages.length > 0) {
+                                        geminiMsgs = res.messages;
+                                        setGeminiStatus('ok');
+                                    } else {
+                                        setGeminiStatus('fallback');
+                                    }
+                                }
+                                responders.forEach((bot, idx) => {
+                                    setTimeout(() => {
+                                        const cur = hostStateRef.current;
+                                        if (cur.phase !== 'DAY') return;
+                                        if (senderIsBot && (botBrainRef.current.dayMsgCount || 0) >= 8) return;
+                                        const gMsg = geminiMsgs ? geminiMsgs.find(x => Number(x.botId) === bot.id) : null;
+                                        const replyTxt = (gMsg && String(gMsg.text || '').trim())
+                                            || generateLocalBotDayLine(bot, cur.players, cur.gameState, botBrainRef.current, cur.nightCount, { sender: senderPlayer, ...parsed });
+                                        if (replyTxt && hostMessageHandlerRef.current) {
+                                            hostMessageHandlerRef.current({ type: 'CHAT', token: bot.peerToken, channel: 'all', text: replyTxt });
+                                        }
+                                    }, (senderIsBot ? 2000 : 1200) + idx * 1800);
+                                });
+                            })();
                         }
                     }
                     return;
@@ -7324,6 +7557,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             });
                         }
                     } else if (msg.actionType === 'witch_potion') {
+                        if (msg.heal && isBotPlayer(senderPlayer) && st.nightData?.wolfKillId !== null && st.nightData?.wolfKillId !== undefined) {
+                            if (!botBrainRef.current.witchSaved[senderPlayer.id]) botBrainRef.current.witchSaved[senderPlayer.id] = [];
+                            botBrainRef.current.witchSaved[senderPlayer.id].push({ targetId: st.nightData.wolfKillId, night: st.nightCount });
+                        }
                         setNightData(prev => ({
                             ...prev,
                             witchHeal: !!msg.heal,
@@ -7391,6 +7628,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     return isWolfFaction(x) ? 'Sói' : (x.faction || x.role?.type || 'Dân');
                                 };
                                 const same = effSide(pA) === effSide(pB);
+                                if (isBotPlayer(senderPlayer)) {
+                                    if (!botBrainRef.current.detectiveFindings[senderPlayer.id]) botBrainRef.current.detectiveFindings[senderPlayer.id] = [];
+                                    botBrainRef.current.detectiveFindings[senderPlayer.id].push({ idA: pA.id, idB: pB.id, same, night: st.nightCount });
+                                }
                                 const resTxt = `Đêm ${st.nightCount} • Thám Tử: ${pA.name} & ${pB.name} — ${same ? 'CÙNG PHE' : 'KHÁC PHE'}`;
                                 if (st.roomCode && !isBotToken(senderToken)) {
                                     publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, hint: resTxt });
@@ -7483,6 +7724,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 const right = aliveList[(idx + 1) % aliveList.length];
                                 const trio = [left, aliveList[idx], right];
                                 const hasW = trio.some(x => isWolfFaction(x) && !(x.role?.id === 'soi_em' && hasAliveSoiAnh(st.players)));
+                                if (isBotPlayer(senderPlayer)) {
+                                    if (!botBrainRef.current.foxFindings[senderPlayer.id]) botBrainRef.current.foxFindings[senderPlayer.id] = [];
+                                    botBrainRef.current.foxFindings[senderPlayer.id].push({ ids: trio.map(x => x.id), hasWolf: hasW, night: st.nightCount });
+                                }
                                 const resTxt = `Đêm ${st.nightCount} • Cụm (${trio.map(x => x.name).join(', ')}): ${hasW ? 'CÓ SÓI 🐺' : 'KHÔNG CÓ SÓI (Mất kỹ năng)'}`;
                                 if (st.roomCode && !isBotToken(senderToken)) {
                                     publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, targetId: tid, hint: resTxt });
@@ -7675,12 +7920,25 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const livingBots = players.filter(p => p.isAlive && isBotPlayer(p) && gameState.mutedDayTargetId !== p.id);
                 if (livingBots.length === 0) return;
 
-                // Chỉ chọn bot thực sự có lý do nói chuyện; nếu cả bàn chưa có thông tin gì thì tối đa 1 bot hỏi mở chung chung (không chat linh tinh)
-                const seerBots = livingBots.filter(b => b.role?.id === 'tien_tri' && Object.keys(botBrainRef.current?.seerFindings?.[b.id] || {}).length > 0);
-                const suspectBots = livingBots.filter(b => !seerBots.includes(b) && (botBrainRef.current?.suspicion?.[b.id] || 0) >= 30);
-                const maxTableSus = Math.max(0, ...players.filter(p => p.isAlive).map(p => botBrainRef.current?.suspicion?.[p.id] || 0));
-                const restBots = shuffleArray(livingBots.filter(b => !seerBots.includes(b) && !suspectBots.includes(b)));
-                let speakers = [...seerBots, ...suspectBots];
+                // Chọn các bot thực sự có thông tin hoặc vai trò chiến thuật: Quản Gấu gầm, Tiên Tri (có Sói hoặc cần bật), Thám Tử/Cáo có manh mối, Sói định fake vai, hoặc người bị nghi
+                const brainNow = botBrainRef.current;
+                const infoBots = livingBots.filter(b => {
+                    if (b.role?.id === 'quan_gau' && !b.skillStripped && brainNow?.bearInfo?.tamerId === b.id && brainNow.bearInfo.growl && brainNow.bearInfo.night === nightCount) return true;
+                    if (b.role?.id === 'tien_tri' && !b.skillStripped) {
+                        const f = brainNow?.seerFindings?.[b.id] || {};
+                        return Object.values(f).some(x => x?.isWolf) || shouldSeerBotReveal(b, players, brainNow, nightCount, null, gameState);
+                    }
+                    if (b.role?.id === 'tham_tu' && !b.skillStripped && (brainNow?.detectiveFindings?.[b.id] || []).some(x => !x.same)) return true;
+                    if (b.role?.id === 'cao' && !b.skillStripped && (brainNow?.foxFindings?.[b.id] || []).some(x => x.hasWolf)) return true;
+                    return false;
+                });
+                const suspectBots = livingBots.filter(b => !infoBots.includes(b) && (brainNow?.suspicion?.[b.id] || 0) >= 30);
+                // Cho phép 1 con Sói có cơ hội chủ động mở kèo fake Tiên Tri nếu chưa ai fake
+                const wolfProactive = livingBots.filter(b => !infoBots.includes(b) && !suspectBots.includes(b) && isWolfFaction(b) && (brainNow?.fakeSeerWolves || []).length === 0 && nightCount <= 2).slice(0, 1);
+                const maxTableSus = Math.max(0, ...players.filter(p => p.isAlive).map(p => brainNow?.suspicion?.[p.id] || 0));
+                const restBots = shuffleArray(livingBots.filter(b => !infoBots.includes(b) && !suspectBots.includes(b) && !wolfProactive.includes(b)));
+
+                let speakers = [...infoBots, ...suspectBots, ...wolfProactive];
                 const isQuietMorning = speakers.length === 0 && maxTableSus < 25;
                 if (isQuietMorning) {
                     speakers = restBots.slice(0, 1);
@@ -8101,6 +8359,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     setPhase('GAME_OVER');
                     return;
                 }
+
+                const bearTamerAlive = res.players.find(p => p.isAlive && p.role?.id === 'quan_gau' && !p.skillStripped);
+                botBrainRef.current.bearInfo = bearTamerAlive
+                    ? { night: nightCount, growl: !!res.bearGrowl, tamerId: bearTamerAlive.id, neighborIds: getAliveNeighbors(res.players, bearTamerAlive.id).map(x => x.id) }
+                    : null;
+                botBrainRef.current.dayMsgCount = 0;
+                botBrainRef.current.lastDayTracked = nightCount;
 
                 const report = {
                     nightCount,
