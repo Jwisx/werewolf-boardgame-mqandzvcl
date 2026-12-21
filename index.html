@@ -4257,9 +4257,38 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             }, [panelView, totalChatCount, currentChatCh]);
 
-            if (!isOpen) return null;
             const st = txState || createInitialTxState();
             const myKey = normalizeWalletKey(myName);
+            const isResultRevealed = st.stage === 'RESULT' && (squeezeMode ? (bowlRevealedRound === st.roundId) : (autoOpenDoneRound === st.roundId));
+            const visibleHistory = (st.stage === 'RESULT' && !isResultRevealed)
+                ? (st.history || []).filter(h => h.roundId !== st.roundId)
+                : (st.history || []);
+            const recentBeads = visibleHistory.slice(-24);
+            const myPayoutObj = (Array.isArray(st.lastPayouts) && myKey)
+                ? st.lastPayouts.find(p => normalizeWalletKey(p.name) === myKey)
+                : null;
+
+            // Tính tiền thắng của riêng mình ở phiên hiện tại để bắn hiệu ứng +TIỀN nảy lên giữa màn hình (đặt TRÊN early return để tuân thủ Rules of Hooks!)
+            useEffect(() => {
+                if (!isOpen) return;
+                if (isResultRevealed && myPayoutObj && myPayoutObj.delta > 0 && lastFloatRoundRef.current !== st.roundId) {
+                    lastFloatRoundRef.current = st.roundId;
+                    setFloatingWin({ key: `${st.roundId}-${Date.now()}`, amount: myPayoutObj.delta });
+                    const tid = setTimeout(() => setFloatingWin(null), 2500);
+                    return () => clearTimeout(tid);
+                }
+            }, [isOpen, isResultRevealed, st.roundId, myPayoutObj?.delta]);
+
+            // Tự động cuộn dải cầu đen/trắng về sát bên phải để hạt mới nhất luôn hiện ngay trước mắt
+            useEffect(() => {
+                if (!isOpen) return;
+                const el = beadTrackRef.current;
+                if (el) {
+                    el.scrollLeft = el.scrollWidth;
+                }
+            }, [isOpen, recentBeads.length, visibleHistory.length]);
+
+            if (!isOpen) return null;
             const betsObj = st.bets || {};
             const allBets = Object.values(betsObj);
             const myBet = myKey ? betsObj[myKey] : null;
@@ -4272,8 +4301,6 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const xiuCnt = countBySide('XIU');
             const baoCnt = countBySide('BAO');
             const canBet = st.stage === 'BETTING' && myBalance > 0;
-
-            const isResultRevealed = st.stage === 'RESULT' && (squeezeMode ? (bowlRevealedRound === st.roundId) : (autoOpenDoneRound === st.roundId));
             const isTaiWin = isResultRevealed && st.resultSide === 'TAI';
             const isXiuWin = isResultRevealed && st.resultSide === 'XIU';
             const isBaoWin = isResultRevealed && st.resultSide === 'BAO';
@@ -4344,35 +4371,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             };
 
             const diceList = st.dice || [4, 3, 2];
-            // Chỉ hiện hạt cầu của phiên hiện tại SAU KHI bát đã mở hẳn (tránh lộ kết quả khi đang nặn!)
-            const visibleHistory = (st.stage === 'RESULT' && !isResultRevealed)
-                ? (st.history || []).filter(h => h.roundId !== st.roundId)
-                : (st.history || []);
-            const recentBeads = visibleHistory.slice(-24);
             const displayBalance = (st.stage === 'RESULT' && !isResultRevealed)
                 ? (typeof preResultBalanceRef.current === 'number' ? preResultBalanceRef.current : myBalance)
                 : myBalance;
-
-            // Tính tiền thắng của riêng mình ở phiên hiện tại để bắn hiệu ứng +TIỀN nảy lên giữa màn hình
-            const myPayoutObj = (Array.isArray(st.lastPayouts) && myKey)
-                ? st.lastPayouts.find(p => normalizeWalletKey(p.name) === myKey)
-                : null;
-            useEffect(() => {
-                if (isResultRevealed && myPayoutObj && myPayoutObj.delta > 0 && lastFloatRoundRef.current !== st.roundId) {
-                    lastFloatRoundRef.current = st.roundId;
-                    setFloatingWin({ key: `${st.roundId}-${Date.now()}`, amount: myPayoutObj.delta });
-                    const tid = setTimeout(() => setFloatingWin(null), 2500);
-                    return () => clearTimeout(tid);
-                }
-            }, [isResultRevealed, st.roundId, myPayoutObj?.delta]);
-
-            // Tự động cuộn dải cầu đen/trắng về sát bên phải để hạt mới nhất luôn hiện ngay trước mắt
-            useEffect(() => {
-                const el = beadTrackRef.current;
-                if (el) {
-                    el.scrollLeft = el.scrollWidth;
-                }
-            }, [isOpen, recentBeads.length, visibleHistory.length]);
 
             return (
                 <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
@@ -8377,6 +8378,20 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 if (Object.keys(rewardMapPatch).length > 0) {
                     setWalletRewardsByToken(prev => ({ ...prev, ...rewardMapPatch }));
                 }
+                const acc = activeAccountRef.current;
+                if (acc) {
+                    const accNk = normalizeWalletKey(acc.displayName || acc.username);
+                    let hostBonus = 0;
+                    rewardList.forEach(item => {
+                        if (!item || !item.amount || item.amount <= 0) return;
+                        if (normalizeWalletKey(item.name) === accNk || (item.token && item.token === hostPlayerTokenRef.current)) {
+                            hostBonus += Math.floor(item.amount);
+                        }
+                    });
+                    if (hostBonus > 0) {
+                        syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + hostBonus }, true);
+                    }
+                }
             };
 
             const handleTxPlaceBet = (playerName, side, rawAmount) => {
@@ -8471,7 +8486,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const displayN = acc.displayName || acc.username;
                 const userKey = normalizeWalletKey(displayN);
                 const curBet = (globalTxBetsRef.current[info.roundId] || {})[userKey];
-                const nextAmt = (curBet && curBet.side === side) ? (curBet.amount + amt) : amt;
+                // Không cho đặt 2 cửa ngược nhau trong cùng 1 phiên để tránh mất tiền cược cửa cũ
+                if (curBet && curBet.side !== side) return;
+                const nextAmt = curBet ? (curBet.amount + amt) : amt;
 
                 // Trừ tiền trực tiếp khỏi ví tài khoản cá nhân
                 syncAccountUpdate({ ...acc, balance: Math.max(0, (acc.balance || 0) - amt) }, true);
@@ -8510,22 +8527,18 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             };
 
-            // V2.9.0: Tự động cộng thưởng Ma Sói từ bất kỳ phòng nào thẳng vào ví tài khoản cá nhân (chống mất tiền khi sang phòng khác!)
-            const claimedRewardIdsRef = useRef(new Set());
+            // V2.9.1: Tự động cộng thưởng Ma Sói từ bất kỳ phòng nào (myWalletReward: { amount, reason, ts }) thẳng vào ví tài khoản cá nhân
+            const claimedRewardTsRef = useRef(0);
             useEffect(() => {
                 const acc = activeAccountRef.current;
-                const rws = playerRoomState?.myWalletRewards || playerRoomState?.walletRewards || [];
-                if (!acc || !Array.isArray(rws) || rws.length === 0) return;
-                let bonus = 0;
-                rws.forEach(r => {
-                    if (!r || !r.id || claimedRewardIdsRef.current.has(r.id)) return;
-                    claimedRewardIdsRef.current.add(r.id);
-                    if (Number(r.amount) > 0) bonus += Number(r.amount);
-                });
+                const rw = playerRoomState?.myWalletReward;
+                if (!acc || !rw || !rw.ts || rw.ts <= claimedRewardTsRef.current) return;
+                claimedRewardTsRef.current = rw.ts;
+                const bonus = Math.floor(Number(rw.amount) || 0);
                 if (bonus > 0) {
                     syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + bonus }, true);
                 }
-            }, [playerRoomState?.myWalletRewards, playerRoomState?.walletRewards]);
+            }, [playerRoomState?.myWalletReward?.ts]);
 
             // Connection state (Host & Player)
             const [hostConnStatus, setHostConnStatus] = useState('disconnected'); // connecting | connected | disconnected
@@ -15289,6 +15302,12 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         players.forEach(p => pushLb(p.name, String(p.peerToken || '').startsWith('bot_')));
                         hostLb.sort((a, b) => b.balance - a.balance);
                         return (
+                            <>
+                            <TaiXiuFloatingBubble
+                                onClick={() => setTxModalOpen(true)}
+                                timeLeft={txState?.timeLeft || 30}
+                                stage={txState?.stage || 'BETTING'}
+                            />
                             <TaiXiuModal
                                 isOpen={txModalOpen}
                                 onClose={() => setTxModalOpen(false)}
@@ -15314,6 +15333,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 activeChatChannel={activeChatChannel}
                                 setActiveChatChannel={setActiveChatChannel}
                             />
+                            </>
                         );
                     })()}
 
