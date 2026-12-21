@@ -6292,6 +6292,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             globalTxState = null,
             accountBalance = null,
             accountName = '',
+            onClaimWalletReward = null,
             txHouseAuthed = false,
             onHouseLogin = null,
             onHouseLogout = null,
@@ -6717,6 +6718,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const rw = roomState?.myWalletReward;
                 if (!rw || !rw.ts || rw.ts === lastWalletRewardTsRef.current) return;
                 lastWalletRewardTsRef.current = rw.ts;
+                if (typeof onClaimWalletReward === 'function') {
+                    onClaimWalletReward(rw);
+                }
                 setWalletToast(rw);
                 const tid = setTimeout(() => setWalletToast(null), 4200);
                 return () => clearTimeout(tid);
@@ -8823,18 +8827,24 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }));
             }, [txModalOpen]);
 
-            // V2.9.1: Tự động cộng thưởng Ma Sói từ bất kỳ phòng nào (myWalletReward: { amount, reason, ts }) thẳng vào ví tài khoản cá nhân
-            const claimedRewardTsRef = useRef(0);
-            useEffect(() => {
+            // V2.9.9: Cộng thưởng Ma Sói chắc chắn 100% vào ví tài khoản cá nhân (chống trùng theo key ts_amount_reason, không bị lệch đồng hồ)
+            const claimedRewardKeysRef = useRef(new Set());
+            const claimPlayerWalletReward = (rw) => {
                 const acc = activeAccountRef.current;
-                const rw = playerRoomState?.myWalletReward;
-                if (!acc || !rw || !rw.ts || rw.ts <= claimedRewardTsRef.current) return;
-                claimedRewardTsRef.current = rw.ts;
+                if (!acc || !rw || !rw.ts) return;
                 const bonus = Math.floor(Number(rw.amount) || 0);
-                if (bonus > 0) {
-                    syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + bonus }, true);
+                if (bonus <= 0) return;
+                const key = `${rw.ts}_${bonus}_${rw.reason || ''}`;
+                if (claimedRewardKeysRef.current.has(key)) return;
+                claimedRewardKeysRef.current.add(key);
+                syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + bonus }, true);
+            };
+            useEffect(() => {
+                if (appMode !== 'PLAYER') return;
+                if (playerRoomState?.myWalletReward) {
+                    claimPlayerWalletReward(playerRoomState.myWalletReward);
                 }
-            }, [playerRoomState?.myWalletReward?.ts]);
+            }, [appMode, playerRoomState?.myWalletReward?.ts, playerRoomState?.myWalletReward?.amount]);
 
             // Connection state (Host & Player)
             const [hostConnStatus, setHostConnStatus] = useState('disconnected'); // connecting | connected | disconnected
@@ -9809,7 +9819,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 : prev.activeNightTurn;
                             return {
                                 ...prev,
-                                myPrivateHint: msg.reveal ? prev.myPrivateHint : (msg.hint || prev.myPrivateHint),
+                                myPrivateHint: msg.hint || prev.myPrivateHint,
                                 myPrivateHistory: nextHist,
                                 activeNightTurn: nextTurn,
                                 lastSeerReveal: msg.reveal || prev.lastSeerReveal || null,
@@ -10906,7 +10916,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         else if (step.effect === 'boss_extra_kill') setNightData(prev => ({ ...prev, bossExtraKillId: tid }));
                         else if (step.effect === 'white_wolf_kill') setNightData(prev => ({ ...prev, whiteWolfKillId: tid }));
                         else if (step.effect === 'strip_skill') setNightData(prev => ({ ...prev, stripSkillId: tid, fireStripId: tid }));
-                        else if (step.effect === 'shaman_hex') setNightData(prev => ({ ...prev, shamanHexId: tid }));
+                        else if (step.effect === 'shaman_hex') {
+                            if (isWolfFaction(target) || tid === st.gameState?.lastShamanHexId) return;
+                            setNightData(prev => ({ ...prev, shamanHexId: tid }));
+                        }
                         else if (step.effect === 'little_wolf_kill') setNightData(prev => ({ ...prev, littleWolfKillId: tid }));
                         else if (step.effect === 'wild_model') setGameState(prev => ({ ...prev, wildModelId: tid }));
                         else if (step.effect === 'shadow_target') setGameState(prev => ({ ...prev, shadowTargetId: tid }));
@@ -11947,6 +11960,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 if ((phase !== 'DAY' && phase !== 'NIGHT') || players.length === 0 || winResult) return;
                 const win = evaluateWinCondition(players, gameState);
                 if (win) {
+                    if (appMode === 'HOST') {
+                        awardWalletEntries(computeWinEconomyRewards(players, win, gameState));
+                    }
                     setNightRunning(false);
                     setDiscussRunning(false);
                     setVoteRunning(false);
@@ -12825,6 +12841,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         globalTxState={txState}
                         accountBalance={activeAccount?.balance ?? WALLET_INITIAL_BALANCE}
                         accountName={activeAccount?.displayName || activeAccount?.username || ''}
+                        onClaimWalletReward={claimPlayerWalletReward}
                         txHouseAuthed={txHouseAuthed}
                         onHouseLogin={(u, p) => {
                             const ok = verifyHouseDealerLogin(u, p);
