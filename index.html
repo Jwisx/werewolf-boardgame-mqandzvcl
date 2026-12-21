@@ -4987,6 +4987,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         setErr('Mã PIN xác nhận không khớp.');
                         return;
                     }
+                    if (typeof verifyHouseDealerLogin === 'function' && verifyHouseDealerLogin(normUser, cleanPin)) {
+                        setErr('Tài khoản Admin đã tồn tại! Hãy chuyển sang tab Đăng nhập.');
+                        return;
+                    }
                     if (accounts[normUser]) {
                         setErr('Tài khoản này đã tồn tại trên máy. Hãy chuyển sang Đăng nhập!');
                         return;
@@ -5009,6 +5013,30 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     accounts[normUser] = newAcc;
                     saveLocalAccounts(accounts);
                     onAuthSuccess(newAcc, true);
+                    return;
+                }
+
+                // V2.9.4: Cho phép dùng thẳng acc Admin (Nhà Cái SHA-256) đăng nhập ngay từ cổng ngoài -> tự mở khóa Bẻ Cầu!
+                if (typeof verifyHouseDealerLogin === 'function' && verifyHouseDealerLogin(normUser, cleanPin)) {
+                    let adminAcc = accounts[normUser] || null;
+                    if (!adminAcc && lookupRemoteAccount) {
+                        setBusy(true);
+                        try { adminAcc = await lookupRemoteAccount(normUser); } catch {}
+                        setBusy(false);
+                    }
+                    const nextAdmin = adminAcc && adminAcc.username
+                        ? { ...adminAcc, pinHash, isAdmin: true, updatedAt: Date.now() }
+                        : {
+                            username: normUser,
+                            pinHash,
+                            displayName: '',
+                            balance: WALLET_INITIAL_BALANCE,
+                            isAdmin: true,
+                            updatedAt: Date.now()
+                        };
+                    accounts[normUser] = nextAdmin;
+                    saveLocalAccounts(accounts);
+                    onAuthSuccess(nextAdmin, true);
                     return;
                 }
 
@@ -8340,7 +8368,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     globalMqttRef.current = null;
                 };
             }, []);
-            const [txHouseAuthed, setTxHouseAuthed] = useState(false);
+            const [txHouseAuthed, setTxHouseAuthed] = useState(() => !!(loadActiveAccount()?.isAdmin));
             const [txRigMode, setTxRigMode] = useState(null); // null | 'TAI' | 'XIU' | 'BAO'
             const txRigModeRef = useRef(null);
             useEffect(() => { txRigModeRef.current = txRigMode; }, [txRigMode]);
@@ -12431,7 +12459,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 return (
                     <AuthGateModal
                         lookupRemoteAccount={lookupRemoteAccount}
-                        onAuthSuccess={(acc) => {
+                        onAuthSuccess={(acc, isAdmin = false) => {
+                            if (isAdmin || acc?.isAdmin) {
+                                setTxHouseAuthed(true);
+                            }
                             syncAccountUpdate(acc, true);
                         }}
                     />
@@ -12492,6 +12523,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         onLogout={() => {
                             saveActiveAccount(null);
                             setActiveAccount(null);
+                            setTxHouseAuthed(false);
+                            setTxRigMode(null);
                             setTxModalOpen(false);
                         }}
                     />
