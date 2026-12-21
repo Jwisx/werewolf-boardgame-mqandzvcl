@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.5.5 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.7 - Ma Sói Online & Offline</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -75,7 +75,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.6.2';
+        const APP_VERSION = '2.7.0';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -1898,7 +1898,8 @@
                 viewerToken = null,
                 maxLynchToday = 1,
                 maidTakeover = false,
-                anonymousMode = false
+                anonymousMode = false,
+                hostRoleMode = 'PLAYER'
             } = ctx;
 
             const onlineSet = new Set(onlineTokens || []);
@@ -2211,9 +2212,11 @@
                     token: m.token,
                     name: m.name,
                     seatNumber: idx + 1,
-                    online: (m.isManual || m.isBot) ? true : onlineSet.has(m.token),
+                    online: (m.isManual || m.isBot || m.isHostMember) ? true : onlineSet.has(m.token),
                     isManual: !!m.isManual,
                     isBot: !!m.isBot,
+                    isHostMember: !!m.isHostMember,
+                    isGM: !!(m.isHostMember && hostRoleMode === 'GM'),
                     isSelf: m.token === viewerToken
                 })) : [],
                 publicPlayers,
@@ -3189,11 +3192,18 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 if (!parsed) return DEFAULT_TIMER_CONFIG;
                 return {
                     discussSec: clampTimerSeconds(parsed.discussSec, DEFAULT_TIMER_CONFIG.discussSec),
-                    voteSec: clampTimerSeconds(parsed.voteSec, DEFAULT_TIMER_CONFIG.voteSec)
+                    voteSec: clampTimerSeconds(parsed.voteSec, DEFAULT_TIMER_CONFIG.voteSec),
+                    nightSec: clampTimerSeconds(parsed.nightSec, DEFAULT_TIMER_CONFIG.nightSec)
                 };
             } catch {
                 return DEFAULT_TIMER_CONFIG;
             }
+        };
+
+        // V2.7: Danh sách người tham gia chia bài (khi Host chọn chế độ Quản Trò thì Host giữ chỗ nhưng không nhận bài)
+        const getActiveLobbyPlayers = (members = [], hostRoleMode = 'PLAYER') => {
+            if (!Array.isArray(members)) return [];
+            return hostRoleMode === 'GM' ? members.filter(m => !m.isHostMember) : members;
         };
 
         const playTimerBeep = () => {
@@ -3696,7 +3706,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
         const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting, createError, isCheckingRoom, onClearCreateError }) => {
             const [joinCode, setJoinCode] = useState(initialCode || '');
-            const [playerName, setPlayerName] = useState(savedPlayerSession?.name || '');
+            const [playerName, setPlayerName] = useState(() => {
+                if (savedPlayerSession?.name) return savedPlayerSession.name;
+                try { return localStorage.getItem('wolfmaster_host_name') || ''; } catch { return ''; }
+            });
             const [customRoomCode, setCustomRoomCode] = useState('');
             const [createModalOpen, setCreateModalOpen] = useState(false);
             const customRoomInputRef = useRef(null);
@@ -3719,7 +3732,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const handleCreateSubmit = (e) => {
                 e.preventDefault();
                 if (isConnecting || isCheckingRoom) return;
-                onCreateRoom(customRoomCode);
+                const hostDisplay = playerName.trim();
+                try { if (hostDisplay) localStorage.setItem('wolfmaster_host_name', hostDisplay); } catch {}
+                onCreateRoom(customRoomCode, hostDisplay);
             };
 
             const handleJoinSubmit = (e) => {
@@ -3981,7 +3996,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             setActiveChatChannel,
             unreadChatCount,
             myName,
-            p2pConnected = false
+            p2pConnected = false,
+            isHostAsPlayer = false,
+            onSwitchToHostGM = null,
+            onHostBackToLobby = null
         }) => {
 
             const [selectedTargets, setSelectedTargets] = useState([]);
@@ -4014,6 +4032,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 });
             };
             const [lastWordsPopup, setLastWordsPopup] = useState(null);
+            const [lastWordsDismissed, setLastWordsDismissed] = useState(false);
+            const [lastWordsStartedAt, setLastWordsStartedAt] = useState(0);
             const [localLastWordsLeft, setLocalLastWordsLeft] = useState(0);
             const prevSfxPhaseRef = useRef('');
             // V2.1.3: Giao diện Online kiểu Wolvesville + Tiên Tri lật bài 4s ngay trong ô + Cặp Đôi thấy vai nhau
@@ -4365,15 +4385,17 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 prevSfxPhaseRef.current = sig;
             }, [phase, dayStage, roomState?.nightCount, sfxEnabled]);
 
-            // V2.4: Đồng hồ & Popup Lời Trăn Trối 15 giây
+            // V2.7: Đồng hồ & Popup Lời Trăn Trối 15 giây realtime (giữ suốt 15s cho dân sống, người bị treo chat trực tiếp)
             useEffect(() => {
                 if (phase === 'DAY' && dayStage === 'LAST_WORDS' && roomState?.lastWordsTarget) {
                     setLocalLastWordsLeft(roomState.lastWordsLeft || 15);
                     setLastWordsPopup(roomState.lastWordsTarget);
-                    const hideTid = setTimeout(() => setLastWordsPopup(null), 4500);
-                    return () => clearTimeout(hideTid);
+                    setLastWordsDismissed(false);
+                    setLastWordsStartedAt(Date.now() - 2000);
                 } else {
                     setLastWordsPopup(null);
+                    setLastWordsDismissed(false);
+                    setLastWordsStartedAt(0);
                     setLocalLastWordsLeft(0);
                 }
             }, [phase, dayStage, roomState?.lastWordsTarget?.id]);
@@ -4652,28 +4674,69 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         </div>
                     )}
 
-                    {/* V2.4: POPUP LỜI TRĂN TRỐI 15 GIÂY */}
-                    {lastWordsPopup && (
-                        <div
-                            onClick={() => setLastWordsPopup(null)}
-                            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
-                        >
-                            <div className="w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b from-red-950 via-slate-950 to-black border-2 border-red-400/90 text-center space-y-3 shadow-[0_0_45px_rgba(239,68,68,0.5)]">
-                                <div className="mx-auto w-12 h-12 rounded-2xl bg-red-500/20 border border-red-400/60 flex items-center justify-center text-red-300">
-                                    <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                                    </svg>
+                    {/* V2.7: POPUP LỜI TRĂN TRỐI 15 GIÂY REALTIME (HIỆN GIỮA MÀN HÌNH CHO DÂN CÒN SỐNG) */}
+                    {lastWordsPopup && !lastWordsDismissed && !(myPlayer && myPlayer.id === lastWordsPopup.id) && (() => {
+                        const targetMsgs = (roomState?.chatMessages || []).filter(m =>
+                            m && m.channel === 'all' && !m.isSystem &&
+                            (m.senderId === lastWordsPopup.id || m.senderName === lastWordsPopup.name) &&
+                            (!lastWordsStartedAt || !m.ts || m.ts >= lastWordsStartedAt)
+                        ).slice(-8);
+                        return (
+                            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                                <div className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-red-950/95 via-slate-950 to-black border-2 border-red-400/90 shadow-[0_0_50px_rgba(239,68,68,0.5)] overflow-hidden">
+                                    <div className="px-4 py-3 bg-red-950/70 border-b border-red-500/40 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <span className="w-8 h-8 rounded-xl bg-red-500/25 border border-red-400/60 flex items-center justify-center text-red-300 shrink-0">
+                                                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                                </svg>
+                                            </span>
+                                            <div className="min-w-0">
+                                                <div className="text-[10px] font-black uppercase tracking-[0.18em] text-red-300">Lời Trăn Trối</div>
+                                                <div className="text-xs font-black text-white truncate">{lastWordsPopup.name}</div>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                            <span className="px-2 py-0.5 rounded-lg bg-red-600/90 text-white font-mono text-xs font-black">
+                                                {localLastWordsLeft}s
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setLastWordsDismissed(true)}
+                                                title="Thu gọn"
+                                                className="w-7 h-7 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-gray-300 text-xs font-black flex items-center justify-center"
+                                            >
+                                                ✕
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div className="p-4 space-y-2.5">
+                                        <p className="text-[11px] text-red-200/90 leading-snug text-center">
+                                            <b>{lastWordsPopup.name}</b> đã bị treo cổ. Chat tổng tạm khóa để cả làng lắng nghe lời trăn trối:
+                                        </p>
+                                        <div className="min-h-[110px] max-h-52 overflow-y-auto rounded-2xl bg-slate-950/90 border border-red-500/30 p-3 space-y-2">
+                                            {targetMsgs.length === 0 ? (
+                                                <div className="h-24 flex flex-col items-center justify-center text-center gap-1.5">
+                                                    <span className="w-2 h-2 rounded-full bg-red-400 animate-ping" />
+                                                    <span className="text-xs text-slate-400 italic">Đang chờ {lastWordsPopup.name} viết lời trăn trối...</span>
+                                                </div>
+                                            ) : (
+                                                targetMsgs.map((m, i) => (
+                                                    <div key={m.id || i} className="px-3 py-2 rounded-xl bg-red-950/45 border border-red-500/35 text-left">
+                                                        <div className="flex items-center justify-between gap-2 mb-0.5">
+                                                            <span className="text-[11px] font-black text-amber-300">{lastWordsPopup.name}</span>
+                                                            {m.time && <span className="text-[9px] text-slate-500 font-mono">{m.time}</span>}
+                                                        </div>
+                                                        <div className="text-[13px] font-semibold text-white leading-snug break-words">{m.text}</div>
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
                                 </div>
-                                <div className="text-[11px] font-black uppercase tracking-[0.2em] text-red-300">Lời Trăn Trối ({localLastWordsLeft}s)</div>
-                                <p className="text-sm font-black text-white leading-relaxed">
-                                    {myPlayer && myPlayer.id === lastWordsPopup.id
-                                        ? 'Bạn đã bị treo cổ và có 15 giây viết lời trăn trối đến người bạn muốn chửi nhất=))'
-                                        : `${lastWordsPopup.name} đã bị treo cổ và muốn nói lời trăn trối nên toàn bộ dân sẽ bị khoá chat để nghe ${lastWordsPopup.name} trăn trối`}
-                                </p>
-                                <div className="text-[11px] text-gray-400">Chạm để đóng và xem khung chat</div>
                             </div>
-                        </div>
-                    )}
+                        );
+                    })()}
 
                     {/* V2.6.3: POPUP KẾT QUẢ SOI CHO THÁM TỬ / HỒ LY / CÔ GÁI DIGAN */}
                     {scanPopup && (
@@ -4942,6 +5005,28 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
+                            {isHostAsPlayer && onSwitchToHostGM && (
+                                <button
+                                    type="button"
+                                    onClick={onSwitchToHostGM}
+                                    title="Chuyển sang góc nhìn Quản Trò"
+                                    className="px-2 h-7 rounded-lg bg-amber-950/90 hover:bg-amber-900 border border-amber-400/70 text-amber-200 text-[10px] font-black inline-flex items-center gap-1 shrink-0 transition"
+                                >
+                                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-amber-300" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M2 18h20l-2-10-5 4-3-6-3 6-5-4-2 10z" />
+                                    </svg>
+                                    <span>Quản Trò</span>
+                                </button>
+                            )}
+                            {isHostAsPlayer && phase === 'GAME_OVER' && onHostBackToLobby && (
+                                <button
+                                    type="button"
+                                    onClick={onHostBackToLobby}
+                                    className="px-2 h-7 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-400 text-white text-[10px] font-black shrink-0"
+                                >
+                                    Ván mới
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={toggleSfx}
@@ -5015,17 +5100,31 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                             return (
                                                 <div
                                                     key={m.token}
-                                                    className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center relative aspect-square ${
-                                                        m.isSelf ? 'bg-red-950/50 border-red-500' : 'bg-gray-800/80 border-gray-700'
+                                                    className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 text-center relative aspect-square ${
+                                                        m.isGM
+                                                            ? 'bg-gradient-to-b from-amber-950/75 to-slate-950 border-amber-400 shadow-[0_0_18px_rgba(251,191,36,0.28)]'
+                                                            : m.isSelf
+                                                                ? 'bg-red-950/50 border-red-500'
+                                                                : 'bg-gray-800/80 border-gray-700'
                                                     }`}
                                                 >
                                                     <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{idx + 1}</span>
                                                     <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${m.online ? 'bg-emerald-400' : 'bg-gray-500'}`} />
-                                                    <div className="w-11 h-11 rounded-full bg-gray-700/80 border border-gray-500 flex items-center justify-center text-lg font-black text-white">
-                                                        {m.name.slice(0, 1).toUpperCase()}
+                                                    <div className={`w-11 h-11 rounded-full border-2 flex items-center justify-center text-lg font-black text-white ${
+                                                        m.isGM ? 'bg-amber-900/90 border-amber-300 text-amber-100' : 'bg-gray-700/80 border-gray-500'
+                                                    }`}>
+                                                        {m.isGM ? (
+                                                            <svg viewBox="0 0 24 24" className="w-5 h-5 text-amber-300" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                                                <path d="M2 18h20l-2-10-5 4-3-6-3 6-5-4-2 10z" />
+                                                            </svg>
+                                                        ) : m.name.slice(0, 1).toUpperCase()}
                                                     </div>
-                                                    <div className="mt-1.5 text-xs font-black text-white truncate max-w-full">{m.name}</div>
-                                                    {m.isSelf && <span className="text-[9px] text-amber-300 font-bold">(Bạn)</span>}
+                                                    <div className={`mt-1.5 text-xs font-black truncate max-w-full ${m.isGM ? 'text-amber-200' : 'text-white'}`}>{m.name}</div>
+                                                    {m.isGM ? (
+                                                        <span className="mt-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/25 border border-amber-400/70 text-[9px] text-amber-200 font-black uppercase">Quản Trò</span>
+                                                    ) : m.isSelf ? (
+                                                        <span className="text-[9px] text-amber-300 font-bold">(Bạn)</span>
+                                                    ) : null}
                                                 </div>
                                             );
                                         })}
@@ -5804,6 +5903,18 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 <div ref={inlineChatEndRef} />
                             </div>
 
+                            {/* V2.7: BANNER ĐẾM NGƯỢC CHO NGƯỜI BỊ TREO CỔ VIẾT LỜI TRĂN TRỐI KHÔNG BỊ CHE */}
+                            {phase === 'DAY' && dayStage === 'LAST_WORDS' && myPlayer && roomState?.lastWordsTarget && myPlayer.id === roomState.lastWordsTarget.id && (
+                                <div className="px-3 py-1.5 bg-red-950/95 border-t border-red-500/70 flex items-center justify-between gap-2 shrink-0 animate-pulse">
+                                    <span className="text-[11px] font-black text-red-100 truncate">
+                                        Bạn bị treo cổ! Hãy viết lời trăn trối ngay bên dưới
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-md bg-red-600 text-white font-mono text-xs font-black shrink-0">
+                                        {localLastWordsLeft}s
+                                    </span>
+                                </div>
+                            )}
+
                             {/* THANH NHẬP CHAT + NÚT LÁ BÀI VẼ SVG GÓC DƯỚI BÊN TRÁI */}
                             <form
                                 onSubmit={(e) => {
@@ -5919,6 +6030,22 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const [nightLeft, setNightLeft] = useState(() => loadSavedTimers().nightSec || 60);
             const [autoPilot, setAutoPilot] = useState(true);
             const [copyFeedback, setCopyFeedback] = useState('');
+            // V2.7: Host chế độ Player <-> Quản Trò + đổi tên + Unified Host Online UI
+            const [hostRoleMode, setHostRoleMode] = useState('PLAYER'); // 'PLAYER' | 'GM'
+            const [hostPlayerToken] = useState(() => 'host_' + getOrCreateDeviceId());
+            const hostPlayerTokenRef = useRef(hostPlayerToken);
+            const [hostLocalPrivateOverlay, setHostLocalPrivateOverlay] = useState(null);
+            const [hostInspectPlayerId, setHostInspectPlayerId] = useState(null);
+            const [hostInspectRenameDraft, setHostInspectRenameDraft] = useState('');
+            const [hostRoleGuideOpen, setHostRoleGuideOpen] = useState(false);
+            const [hostRoleGuideTab, setHostRoleGuideTab] = useState('match'); // 'match' | 'all'
+            const [hostRoleGuideSearch, setHostRoleGuideSearch] = useState('');
+            const [hostInlineChatDraft, setHostInlineChatDraft] = useState('');
+            const [hostLastWordsDismissed, setHostLastWordsDismissed] = useState(false);
+            const [hostLastWordsStartedAt, setHostLastWordsStartedAt] = useState(0);
+            const [editingLobbyToken, setEditingLobbyToken] = useState(null);
+            const [editingLobbyName, setEditingLobbyName] = useState('');
+            const hostChatEndRef = useRef(null);
 
             // Connection state (Host & Player)
             const [hostConnStatus, setHostConnStatus] = useState('disconnected'); // connecting | connected | disconnected
@@ -6086,19 +6213,26 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 return () => clearTimeout(tid);
             }, [nightIntroPopup]);
 
-            // Lưu cấu hình thời gian vào localStorage
+            // Lưu cấu hình thời gian (Đêm, Thảo luận, Bỏ phiếu) vào localStorage
             const updateTimerConfig = (patch, syncInputs = false) => {
                 setTimerConfig(prev => {
+                    const prevNight = prev.nightSec || nightSecConfig || DEFAULT_TIMER_CONFIG.nightSec;
                     const next = {
                         discussSec: patch.discussSec !== undefined ? clampTimerSeconds(patch.discussSec, prev.discussSec) : prev.discussSec,
-                        voteSec: patch.voteSec !== undefined ? clampTimerSeconds(patch.voteSec, prev.voteSec) : prev.voteSec
+                        voteSec: patch.voteSec !== undefined ? clampTimerSeconds(patch.voteSec, prev.voteSec) : prev.voteSec,
+                        nightSec: patch.nightSec !== undefined ? clampTimerSeconds(patch.nightSec, prevNight) : prevNight
                     };
                     try { localStorage.setItem(STORAGE_TIMERS_KEY, JSON.stringify(next)); } catch {}
                     if (patch.discussSec !== undefined && !discussRunning) setDiscussLeft(next.discussSec);
                     if (patch.voteSec !== undefined && !voteRunning) setVoteLeft(next.voteSec);
+                    if (patch.nightSec !== undefined) {
+                        setNightSecConfig(next.nightSec);
+                        if (phase !== 'NIGHT') setNightLeft(next.nightSec);
+                    }
                     if (syncInputs) {
                         setDiscussInput(String(next.discussSec));
                         setVoteInput(String(next.voteSec));
+                        setNightCustomInput(String(next.nightSec));
                     }
                     return next;
                 });
@@ -6110,6 +6244,17 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 setDiscussLeft(cfg.discussSec);
                 setVoteLeft(cfg.voteSec);
             };
+
+            // V2.7: Reset trạng thái popup Lời Trăn Trối trên màn Quản Trò khi có người bị treo cổ mới
+            useEffect(() => {
+                if (phase === 'DAY' && dayStage === 'LAST_WORDS' && lastWordsTarget) {
+                    setHostLastWordsDismissed(false);
+                    setHostLastWordsStartedAt(Date.now() - 2000);
+                } else {
+                    setHostLastWordsDismissed(false);
+                    setHostLastWordsStartedAt(0);
+                }
+            }, [phase, dayStage, lastWordsTarget?.id]);
 
             // V2.0: Chạy đếm ngược Thảo luận & Vote theo mốc giờ thực Date.now() (chống trôi giờ trên iPhone khi chuyển tab)
             useEffect(() => {
@@ -6441,6 +6586,15 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
             const publishToClient = (code, token, payload) => {
                 if (!code || !token) return;
+                if (token === hostPlayerTokenRef.current) {
+                    if (payload && payload.type === 'PRIVATE_RESULT' && (payload.reveal || payload.scanPopup)) {
+                        setHostLocalPrivateOverlay(prev => ({
+                            lastSeerReveal: payload.reveal || prev?.lastSeerReveal || null,
+                            lastScanPopup: payload.scanPopup || prev?.lastScanPopup || null
+                        }));
+                    }
+                    return;
+                }
                 const dc = hostRtcDcsRef.current.get(token);
                 if (dc && dc.readyState === 'open' && payload?.type !== 'RTC_ANSWER') {
                     try {
@@ -6486,6 +6640,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 maidTakeover: !!st.maidTakeover,
                 lastWordsTarget: st.lastWordsTarget || null,
                 lastWordsLeft: st.lastWordsLeft || 0,
+                hostRoleMode: st.hostRoleMode || 'PLAYER',
                 logs: st.logs || [],
                 anonymousMode: !!st.anonymousMode
             });
@@ -6686,7 +6841,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 setTimeout(() => finish(false, ''), 6000);
             });
 
-            const createHostRoom = async (customCode = '') => {
+            const createHostRoom = async (customCode = '', hostDisplayName = '') => {
                 setCreateRoomError('');
                 const cleanCustom = typeof customCode === 'string'
                     ? customCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16)
@@ -6706,11 +6861,26 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     }
                 }
 
+                let savedHostName = '';
+                try { savedHostName = localStorage.getItem('wolfmaster_host_name') || ''; } catch {}
+                const finalHostName = (typeof hostDisplayName === 'string' && hostDisplayName.trim())
+                    ? hostDisplayName.trim().slice(0, 24)
+                    : (savedHostName.trim().slice(0, 24) || 'Chủ Phòng');
+                try { localStorage.setItem('wolfmaster_host_name', finalHostName); } catch {}
+
                 destroyRelay();
                 seenMsgIdsRef.current.clear();
                 const code = cleanCustom || generateRoomCode(5);
                 setRoomCode(code);
-                setLobbyMembers([]);
+                setHostRoleMode('PLAYER');
+                setHostLocalPrivateOverlay(null);
+                setHostInspectPlayerId(null);
+                setLobbyMembers([{
+                    token: hostPlayerToken,
+                    name: finalHostName,
+                    isHostMember: true,
+                    joinedAt: Date.now()
+                }]);
                 setChatMessages([]);
                 setPrivateHints({});
                 setNightSubmissions({});
@@ -7115,32 +7285,49 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             };
 
             const handleKickLobbyMember = (token) => {
+                if (token === hostPlayerToken) return; // Không kick chính Host
                 publishToClient(roomCode, token, { type: 'KICKED' });
                 lastSeenRef.current.delete(token);
                 setOnlineTokens(getActiveOnlineTokens());
                 setLobbyMembers(prev => prev.filter(m => m.token !== token));
             };
 
-            // V2.5: Tự động sinh bộ bài cân bằng khớp số người trong phòng chờ khi bật Auto-Deck
+            // V2.7: Host tự đổi tên bất kỳ người chơi nào trong sảnh hoặc đang trong ván
+            const handleRenameLobbyMember = (token, rawName) => {
+                const clean = String(rawName || '').trim().slice(0, 24);
+                if (!clean || !token) return;
+                setLobbyMembers(prev => prev.map(m => m.token === token ? { ...m, name: clean } : m));
+                setPlayers(prev => prev.map(p => p.peerToken === token ? { ...p, name: clean } : p));
+                if (token === hostPlayerToken) {
+                    try { localStorage.setItem('wolfmaster_host_name', clean); } catch {}
+                }
+            };
+
+            // V2.5 + V2.7: Tự động sinh bộ bài cân bằng khớp số người CHƠI (trừ Host nếu Host đang ở chế độ Quản Trò)
+            const activeLobbyPlayers = useMemo(
+                () => getActiveLobbyPlayers(lobbyMembers, hostRoleMode),
+                [lobbyMembers, hostRoleMode]
+            );
+
             useEffect(() => {
                 if (appMode !== 'HOST' || phase !== 'HOST_LOBBY' || !autoDeckMode) return;
-                if (lobbyMembers.length < 3) {
+                if (activeLobbyPlayers.length < 3) {
                     if (deck.length > 0) setDeck([]);
                     return;
                 }
-                if (deck.length !== lobbyMembers.length) {
-                    const nextAuto = generateBalancedAutoDeck(lobbyMembers.length, lastDeckSigRef.current);
+                if (deck.length !== activeLobbyPlayers.length) {
+                    const nextAuto = generateBalancedAutoDeck(activeLobbyPlayers.length, lastDeckSigRef.current);
                     setDeck(nextAuto);
                 }
-            }, [appMode, phase, autoDeckMode, lobbyMembers.length]);
+            }, [appMode, phase, autoDeckMode, activeLobbyPlayers.length]);
 
-            // Dọn các vai chỉ định không còn hợp lệ nếu bộ bài thay đổi hoặc người chơi bị kick
+            // Dọn các vai chỉ định không còn hợp lệ nếu bộ bài thay đổi, đổi chế độ GM, hoặc người chơi bị kick
             useEffect(() => {
                 if (appMode !== 'HOST' || phase !== 'HOST_LOBBY') return;
                 setPinnedRolesByToken(prev => {
                     const keys = Object.keys(prev || {});
                     if (keys.length === 0) return prev;
-                    const memberTokens = new Set(lobbyMembers.map(m => m.token));
+                    const memberTokens = new Set(activeLobbyPlayers.map(m => m.token));
                     const counts = {};
                     deck.forEach(c => { counts[c.id] = (counts[c.id] || 0) + 1; });
                     const used = {};
@@ -7157,12 +7344,12 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     });
                     return changed ? next : prev;
                 });
-            }, [appMode, phase, lobbyMembers, deck]);
+            }, [appMode, phase, activeLobbyPlayers, deck]);
 
             const handleRerollAutoDeck = () => {
-                if (lobbyMembers.length < 3) return;
+                if (activeLobbyPlayers.length < 3) return;
                 const curSig = getDeckSignature(deck);
-                const fresh = generateBalancedAutoDeck(lobbyMembers.length, curSig || lastDeckSigRef.current);
+                const fresh = generateBalancedAutoDeck(activeLobbyPlayers.length, curSig || lastDeckSigRef.current);
                 setAutoDeckMode(true);
                 setDeck(fresh);
             };
@@ -7177,35 +7364,38 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             };
 
             const startHostRandomGame = () => {
-                if (lobbyMembers.length < 3) {
-                    setBanner({ type: 'warn', text: 'Cần ít nhất 3 người chơi trong phòng để bắt đầu!' });
+                const playMembers = getActiveLobbyPlayers(lobbyMembers, hostRoleMode);
+                if (playMembers.length < 3) {
+                    setBanner({ type: 'warn', text: 'Cần ít nhất 3 người chơi (không tính Quản Trò) để bắt đầu!' });
                     return;
                 }
                 let effectiveDeck = deck;
-                if (autoDeckMode && effectiveDeck.length !== lobbyMembers.length) {
-                    effectiveDeck = generateBalancedAutoDeck(lobbyMembers.length, lastDeckSigRef.current);
+                if (autoDeckMode && effectiveDeck.length !== playMembers.length) {
+                    effectiveDeck = generateBalancedAutoDeck(playMembers.length, lastDeckSigRef.current);
                     setDeck(effectiveDeck);
                 }
-                if (effectiveDeck.length !== lobbyMembers.length) {
-                    setBanner({ type: 'warn', text: `Số lá bài đang chọn (${effectiveDeck.length}) phải bằng số người trong phòng (${lobbyMembers.length})!` });
+                if (effectiveDeck.length !== playMembers.length) {
+                    setBanner({ type: 'warn', text: `Số lá bài đang chọn (${effectiveDeck.length}) phải bằng số người chơi (${playMembers.length})!` });
                     return;
                 }
+                setHostLocalPrivateOverlay(null);
+                setHostInspectPlayerId(null);
                 const assignedRoles = assignFairRolesWithPins(
-                    lobbyMembers,
+                    playMembers,
                     effectiveDeck,
                     pinnedRolesByToken,
                     lastRoleByTokenRef.current
                 );
                 // Lưu lịch sử vai ván này & chữ ký bộ bài để ván sau chống lặp vai & đổi bộ bài mới
                 const nextLastMap = { ...(lastRoleByTokenRef.current || {}) };
-                lobbyMembers.forEach((m, idx) => {
+                playMembers.forEach((m, idx) => {
                     const rObj = assignedRoles[idx];
                     if (rObj) nextLastMap[m.token] = { roleId: rObj.id, faction: rObj.type };
                 });
                 lastRoleByTokenRef.current = nextLastMap;
                 lastDeckSigRef.current = getDeckSignature(effectiveDeck);
 
-                const seatedPlayers = lobbyMembers.map((m, i) => {
+                const seatedPlayers = playMembers.map((m, i) => {
                     const rObj = assignedRoles[i];
                     return {
                         id: i,
@@ -7263,7 +7453,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
                     privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
                     autoPilot, nightIntroPopup, maxLynchToday, maidTakeover, lynchDoneCount,
-                    lastWordsTarget, lastWordsLeft, logs, anonymousMode
+                    lastWordsTarget, lastWordsLeft, logs, anonymousMode, hostRoleMode, hostPlayerToken
                 };
             }, [
                 roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
@@ -7271,7 +7461,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
                 privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
                 autoPilot, nightIntroPopup, maxLynchToday, maidTakeover, lynchDoneCount,
-                lastWordsTarget, lastWordsLeft, logs, anonymousMode
+                lastWordsTarget, lastWordsLeft, logs, anonymousMode, hostRoleMode, hostPlayerToken
             ]);
 
             // Chỉ broadcast STATE_SYNC khi có thay đổi trạng thái thật (BỎ nightLeft/discussLeft/voteLeft để hết nghẽn mạng!)
@@ -7284,7 +7474,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 nightData, gameState, dayStage, ballots, morningReport, winResult,
                 discussRunning, voteRunning, privateHints,
                 privateHistory, nightSubmissions, wolfBallots, nightSubStage,
-                autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens, maxLynchToday, maidTakeover, lastWordsTarget, anonymousMode
+                autoPilot, nightIntroPopup, timerSyncNonce, onlineTokens, maxLynchToday, maidTakeover, lastWordsTarget, anonymousMode, hostRoleMode
             ]);
 
             // Host incoming message processor (always reads freshest hostStateRef)
@@ -8389,12 +8579,14 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 setMaxLynchToday(1);
                 setScanResult(null);
                 setShowTableManager(false);
-                const seatSource = appMode === 'HOST' && lobbyMembers.length > 0 ? lobbyMembers : null;
+                const activeReplayMembers = appMode === 'HOST' ? getActiveLobbyPlayers(lobbyMembers, hostRoleMode) : [];
+                const seatSource = appMode === 'HOST' && activeReplayMembers.length > 0 ? activeReplayMembers : null;
                 setPrivateHints({});
                 setNightSubmissions({});
+                setHostLocalPrivateOverlay(null);
                 let nextDeckForReplay = deck;
-                if (appMode === 'HOST' && autoDeckMode && lobbyMembers.length >= 3) {
-                    nextDeckForReplay = generateBalancedAutoDeck(lobbyMembers.length, lastDeckSigRef.current);
+                if (appMode === 'HOST' && autoDeckMode && activeReplayMembers.length >= 3) {
+                    nextDeckForReplay = generateBalancedAutoDeck(activeReplayMembers.length, lastDeckSigRef.current);
                     setDeck(nextDeckForReplay);
                 }
                 setPlayers(nextDeckForReplay.map((_, i) => ({
@@ -8597,7 +8789,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     return updated;
                 });
                 setPlayers(nextPlayers);
-                if (patch.name !== undefined) persistPlayerNames(nextPlayers);
+                if (patch.name !== undefined) {
+                    persistPlayerNames(nextPlayers);
+                    const editedP = nextPlayers.find(x => x.id === playerId);
+                    if (editedP?.peerToken) {
+                        setLobbyMembers(prev => prev.map(m => m.token === editedP.peerToken ? { ...m, name: editedP.name } : m));
+                    }
+                }
                 syncNightStepsIfNeeded(nextPlayers, gameState);
             };
 
@@ -9631,6 +9829,43 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 phase === 'DAY' ? (dayStage === 'VOTE' ? 'bg-day-vote' : 'bg-day-discuss') :
                 'bg-setup';
 
+            // V2.7: Host đang tham gia chơi như 1 Player trong cùng 1 tab (0ms local snapshot, giữ nguyên kết nối Host)
+            const hostIsInMatch = appMode === 'HOST' && (phase === 'NIGHT' || phase === 'DAY' || phase === 'GAME_OVER');
+            const hostHasSeatedPlayer = useMemo(
+                () => players.some(p => p.peerToken === hostPlayerToken),
+                [players, hostPlayerToken]
+            );
+            const hostIsPlayingNow = hostIsInMatch && hostRoleMode === 'PLAYER' && hostHasSeatedPlayer;
+            const hostLocalRoomState = useMemo(() => {
+                if (!hostIsPlayingNow) return null;
+                const snap = buildSnapshotForToken({
+                    roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
+                    nightData, gameState, dayStage, ballots, morningReport, winResult,
+                    discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
+                    privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
+                    autoPilot, nightIntroPopup, maxLynchToday, maidTakeover,
+                    lastWordsTarget, lastWordsLeft, logs, anonymousMode, hostRoleMode
+                }, onlineTokens, hostPlayerToken, false);
+                if (hostLocalPrivateOverlay) {
+                    const nowTs = Date.now();
+                    if (hostLocalPrivateOverlay.lastSeerReveal && (nowTs - hostLocalPrivateOverlay.lastSeerReveal.ts) < 5500) {
+                        snap.lastSeerReveal = hostLocalPrivateOverlay.lastSeerReveal;
+                    }
+                    if (hostLocalPrivateOverlay.lastScanPopup && (nowTs - hostLocalPrivateOverlay.lastScanPopup.ts) < 9000) {
+                        snap.lastScanPopup = hostLocalPrivateOverlay.lastScanPopup;
+                    }
+                }
+                return snap;
+            }, [
+                hostIsPlayingNow, roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
+                nightData, gameState, dayStage, ballots, morningReport, winResult,
+                discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
+                privateHistory, nightSubmissions, wolfBallots, nightSubStage, nightLeft,
+                autoPilot, nightIntroPopup, maxLynchToday, maidTakeover,
+                lastWordsTarget, lastWordsLeft, logs, anonymousMode, hostRoleMode, onlineTokens,
+                hostPlayerToken, hostLocalPrivateOverlay
+            ]);
+
             // ================== RENDER MÀN HÌNH HOME / PLAYER ==================
             if (appMode === 'HOME') {
                 return (
@@ -9697,11 +9932,51 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 );
             }
 
+            // V2.7: Host đang chơi ở chế độ Player trong cùng tab (Host engine + Bot AI + MQTT vẫn chạy nền 100%)
+            if (hostIsPlayingNow && hostLocalRoomState) {
+                const hostSelfMember = lobbyMembers.find(m => m.token === hostPlayerToken);
+                const dispatchHostAsPlayer = (payload) => {
+                    if (hostMessageHandlerRef.current) {
+                        hostMessageHandlerRef.current({ ...payload, token: hostPlayerToken });
+                    }
+                };
+                return (
+                    <PlayerRoomView
+                        roomState={hostLocalRoomState}
+                        connStatus={hostConnStatus === 'connected' ? 'connected' : 'connecting'}
+                        onReconnect={() => connectHostRelay(roomCode)}
+                        onRequestSync={() => broadcastToClients({ forceHost: true })}
+                        onLeaveRoom={() => {
+                            if (window.confirm('Đóng phòng online và quay về màn hình chính?')) handleLeaveRoom();
+                        }}
+                        onSendNightAction={(payload) => dispatchHostAsPlayer({ type: 'NIGHT_ACTION', ...payload })}
+                        onSendVote={(targetId, cancel = false) => dispatchHostAsPlayer({ type: 'CAST_VOTE', targetId, cancel })}
+                        onSendDayAction={(payload) => dispatchHostAsPlayer({ type: 'DAY_ACTION', ...payload })}
+                        onSendPendingAction={(payload) => dispatchHostAsPlayer({ type: 'PENDING_ACTION', ...payload })}
+                        onSendChat={(channel, text, clientMsgId) => dispatchHostAsPlayer({ type: 'CHAT', channel, text, clientMsgId })}
+                        chatOpen={chatOpen}
+                        setChatOpen={setChatOpen}
+                        activeChatChannel={activeChatChannel}
+                        setActiveChatChannel={setActiveChatChannel}
+                        unreadChatCount={unreadChatCount}
+                        myName={hostSelfMember?.name || 'Chủ Phòng'}
+                        p2pConnected={true}
+                        isHostAsPlayer={true}
+                        onSwitchToHostGM={() => setHostRoleMode('GM')}
+                        onHostBackToLobby={() => { setPhase('HOST_LOBBY'); setWinResult(null); setBanner(null); }}
+                    />
+                );
+            }
+
             // ================== RENDER MÀN HÌNH CHÍNH (OFFLINE & HOST) ==================
+            const useUnifiedHostMatchUI = appMode === 'HOST' && (phase === 'NIGHT' || phase === 'DAY' || phase === 'GAME_OVER');
             return (
-                <div className="max-w-xl mx-auto px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative">
+                <div className={useUnifiedHostMatchUI
+                    ? 'max-w-xl mx-auto h-[100dvh] flex flex-col font-sans relative overflow-hidden'
+                    : 'max-w-xl mx-auto px-4 safe-top-wrap min-h-screen flex flex-col font-sans relative'
+                }>
                     <div className={`bg-theme-layer ${bgThemeClass}`} />
-                    <div className="flex items-center justify-between mb-3 gap-2">
+                    {!useUnifiedHostMatchUI && <div className="flex items-center justify-between mb-3 gap-2">
                         <button
                             type="button"
                             onClick={() => {
@@ -9750,10 +10025,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </button>
                             )}
                         </div>
-                    </div>
+                    </div>}
 
                     {/* THANH MÃ PHÒNG ONLINE CHO CHỦ PHÒNG */}
-                    {appMode === 'HOST' && (
+                    {appMode === 'HOST' && !useUnifiedHostMatchUI && (
                         <div className="mb-3 p-2.5 rounded-2xl bg-slate-950/85 border border-amber-500/60 flex flex-wrap items-center justify-between gap-2 shadow-lg">
                             <div className="flex items-center gap-2">
                                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
@@ -9920,9 +10195,46 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         <input type="checkbox" checked={bluffMode} onChange={toggleBluffMode} className="w-4 h-4 accent-red-600" />
                                     </label>
 
-                                    {/* Cài đặt bộ đếm thời gian Thảo luận & Vote (nhập trực tiếp, không nút mũi tên) */}
+                                    {/* V2.7: Cài đặt đầy đủ 3 bộ đếm thời gian (Ban Đêm, Thảo luận, Vote treo cổ) */}
                                     <div className="p-3 rounded-xl bg-blue-950/30 border border-blue-800 space-y-3">
-                                        <p className="text-xs font-bold text-blue-300 inline-flex items-center gap-1.5"><IconHourglass className="w-3.5 h-3.5" /><span>Cài đặt bộ đếm thời gian (tự lưu):</span></p>
+                                        <p className="text-xs font-bold text-blue-300 inline-flex items-center gap-1.5"><IconHourglass className="w-3.5 h-3.5" /><span>Cài đặt thời gian Đêm / Thảo luận / Vote (tự lưu):</span></p>
+
+                                        <div className="space-y-1.5 pb-2 border-b border-blue-900/50">
+                                            <div className="flex items-center justify-between text-xs">
+                                                <span className="text-indigo-200 font-bold">Thời gian Ban Đêm (giây):</span>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-xs font-mono text-indigo-300 font-bold">{formatTimer(nightSecConfig)}</span>
+                                                    <input
+                                                        type="text"
+                                                        inputMode="numeric"
+                                                        placeholder="VD: 60"
+                                                        value={nightCustomInput}
+                                                        onChange={(e) => {
+                                                            const clean = e.target.value.replace(/\D/g, '');
+                                                            setNightCustomInput(clean);
+                                                            if (clean !== '' && parseInt(clean, 10) >= 10) {
+                                                                updateTimerConfig({ nightSec: clean }, false);
+                                                            }
+                                                        }}
+                                                        onBlur={() => updateTimerConfig({ nightSec: nightCustomInput }, true)}
+                                                        className="w-24 p-2 bg-gray-800 rounded-lg text-sm font-bold text-white border border-gray-600 focus:border-indigo-400 focus:outline-none text-center"
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div className="flex gap-1.5">
+                                                {[{ sec: 30, label: '30s' }, { sec: 45, label: '45s' }, { sec: 60, label: '1p' }, { sec: 90, label: '90s' }].map(opt => (
+                                                    <button
+                                                        key={opt.sec}
+                                                        type="button"
+                                                        onClick={() => updateTimerConfig({ nightSec: opt.sec }, true)}
+                                                        className={`flex-1 py-1.5 rounded-lg text-xs font-bold border ${nightSecConfig === opt.sec ? 'bg-indigo-700 border-indigo-400 text-white' : 'bg-gray-800 border-gray-700 text-gray-300'}`}
+                                                    >
+                                                        {opt.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
                                         <div className="space-y-1.5">
                                             <div className="flex items-center justify-between text-xs">
                                                 <span className="text-gray-300">🗣️ Thảo luận (giây):</span>
@@ -10300,16 +10612,17 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
                     {/* MÀN HÌNH 1.5: PHÒNG CHỜ Ô VUÔNG ONLINE (CHỦ PHÒNG) */}
                     {phase === 'HOST_LOBBY' && appMode === 'HOST' && (() => {
+                        const playCount = activeLobbyPlayers.length;
                         const totalSlots = autoDeckMode
-                            ? Math.max(lobbyMembers.length, 3)
-                            : Math.max(deck.length, lobbyMembers.length);
+                            ? Math.max(lobbyMembers.length, hostRoleMode === 'GM' ? 4 : 3)
+                            : Math.max(deck.length + (hostRoleMode === 'GM' ? 1 : 0), lobbyMembers.length);
                         const slotIndices = Array.from({ length: totalSlots }, (_, i) => i);
                         const wolfInDeck = deck.filter(c => c.type === 'Sói').length;
                         const thirdInDeck = deck.filter(c => c.type === 'Phe 3').length;
                         const villInDeck = Math.max(0, deck.length - wolfInDeck - thirdInDeck);
-                        const offlineRealCount = lobbyMembers.filter(m => !m.isBot && !m.isManual && !onlineTokens.includes(m.token)).length;
-                        const readyToStart = lobbyMembers.length >= 3 && (autoDeckMode || lobbyMembers.length === deck.length) && offlineRealCount === 0;
-                        const tooMany = !autoDeckMode && lobbyMembers.length > deck.length;
+                        const offlineRealCount = lobbyMembers.filter(m => !m.isBot && !m.isManual && !m.isHostMember && !onlineTokens.includes(m.token)).length;
+                        const readyToStart = playCount >= 3 && (autoDeckMode || playCount === deck.length) && offlineRealCount === 0;
+                        const tooMany = !autoDeckMode && playCount > deck.length;
                         const deckSummaryCounts = {};
                         deck.forEach(c => { deckSummaryCounts[c.id] = (deckSummaryCounts[c.id] || 0) + 1; });
                         const pinnedUsedCounts = {};
@@ -10344,6 +10657,52 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         </button>
                                     </div>
 
+                                    {/* V2.7: CHUYỂN CHẾ ĐỘ PLAYER <-> QUẢN TRÒ + CÀI ĐẶT THỜI GIAN TRƯỚC KHI VÀO VÁN */}
+                                    <div className="pt-2.5 border-t border-white/10 space-y-2 text-left">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="text-xs font-black text-white">Vai trò của bạn trong phòng</div>
+                                                <div className="text-[10px] text-slate-400">
+                                                    {hostRoleMode === 'PLAYER'
+                                                        ? 'Chơi cùng mọi người (vẫn giữ ván chạy tự động & chọn được bài cho mình).'
+                                                        : 'Ngồi ghế Quản Trò nổi bật để giám sát toàn bàn, không nhận bài.'}
+                                                </div>
+                                            </div>
+                                            <div className="flex rounded-xl bg-slate-950 border border-slate-700 p-0.5 shrink-0">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setHostRoleMode('PLAYER')}
+                                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black transition ${hostRoleMode === 'PLAYER' ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+                                                >
+                                                    Player
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setHostRoleMode('GM')}
+                                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black transition inline-flex items-center gap-1 ${hostRoleMode === 'GM' ? 'bg-amber-500 text-black shadow' : 'text-slate-400 hover:text-white'}`}
+                                                >
+                                                    <svg viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                                                        <path d="M2 18h20l-2-10-5 4-3-6-3 6-5-4-2 10z" />
+                                                    </svg>
+                                                    <span>Quản Trò</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowTableManager(true)}
+                                            className="w-full px-3 py-2 rounded-xl bg-blue-950/50 hover:bg-blue-900/60 border border-blue-500/45 flex items-center justify-between gap-2 text-left transition"
+                                        >
+                                            <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-blue-200">
+                                                <IconHourglass className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                                                <span>Cài đặt thời gian Đêm / Thảo luận / Vote</span>
+                                            </span>
+                                            <span className="text-[10px] font-mono font-bold text-amber-300 shrink-0">
+                                                {nightSecConfig}s • {timerConfig.discussSec}s • {timerConfig.voteSec}s
+                                            </span>
+                                        </button>
+                                    </div>
+
                                     {/* V2.5: BỘ BÀI TỰ ĐỘNG / TÙY CHỈNH */}
                                     <div className="pt-2.5 space-y-2 border-t border-white/10 text-left">
                                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-300">
@@ -10370,7 +10729,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                                 {autoDeckMode ? (
                                                     <button
                                                         type="button"
-                                                        disabled={lobbyMembers.length < 3}
+                                                        disabled={playCount < 3}
                                                         onClick={handleRerollAutoDeck}
                                                         className="px-2.5 py-1 rounded-lg bg-indigo-900/90 hover:bg-indigo-800 disabled:opacity-40 border border-indigo-400/60 text-[11px] font-bold text-indigo-100"
                                                     >
@@ -10456,7 +10815,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <div>
                                             <h3 className="text-xs font-black text-white uppercase tracking-wider">
-                                                Ghế Chờ ({lobbyMembers.length}{autoDeckMode ? ' người' : `/${deck.length}`})
+                                                Ghế Chờ ({playCount} chơi{hostRoleMode === 'GM' ? ' + 1 Quản Trò' : ''}{autoDeckMode ? '' : ` / ${deck.length} lá`})
                                             </h3>
                                             <p className="text-[10px] text-slate-400">
                                                 {pinnedTotalCount > 0
@@ -10515,42 +10874,99 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                                     </div>
                                                 );
                                             }
-                                            const isOnline = m.isBot || m.isManual || onlineTokens.includes(m.token);
-                                            const pinnedRoleId = (pinnedRolesByToken && pinnedRolesByToken[m.token]) || '';
+                                            const isHostGM = !!(m.isHostMember && hostRoleMode === 'GM');
+                                            const isHostPlayer = !!(m.isHostMember && hostRoleMode === 'PLAYER');
+                                            const isOnline = m.isBot || m.isManual || m.isHostMember || onlineTokens.includes(m.token);
+                                            const pinnedRoleId = isHostGM ? '' : ((pinnedRolesByToken && pinnedRolesByToken[m.token]) || '');
+                                            const isEditingThis = editingLobbyToken === m.token;
                                             return (
-                                                <div key={m.token} className={`flex flex-col items-center justify-between p-2.5 rounded-2xl border-2 text-center relative min-h-[126px] shadow-md ${
-                                                    pinnedRoleId
-                                                        ? 'border-amber-400/90 bg-amber-950/30'
-                                                        : m.isBot
-                                                            ? 'border-indigo-500/80 bg-indigo-950/60'
-                                                            : isOnline
-                                                                ? 'border-emerald-600/80 bg-gray-800/90'
-                                                                : 'border-red-700/70 bg-red-950/30 opacity-80'
+                                                <div key={m.token} className={`flex flex-col items-center justify-between p-2.5 rounded-2xl border-2 text-center relative min-h-[132px] shadow-md ${
+                                                    isHostGM
+                                                        ? 'border-amber-400 bg-gradient-to-b from-amber-950/75 to-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.25)]'
+                                                        : pinnedRoleId
+                                                            ? 'border-amber-400/90 bg-amber-950/30'
+                                                            : isHostPlayer
+                                                                ? 'border-emerald-400 bg-emerald-950/35'
+                                                                : m.isBot
+                                                                    ? 'border-indigo-500/80 bg-indigo-950/60'
+                                                                    : isOnline
+                                                                        ? 'border-emerald-600/80 bg-gray-800/90'
+                                                                        : 'border-red-700/70 bg-red-950/30 opacity-80'
                                                 }`}>
                                                     <span className="absolute top-1.5 left-2 text-[10px] font-black text-gray-400">#{idx + 1}</span>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleKickLobbyMember(m.token)}
-                                                        title="Kick khỏi phòng"
-                                                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-900/90 hover:bg-red-600 text-white text-[10px] font-black flex items-center justify-center shadow"
-                                                    >
-                                                        ✕
-                                                    </button>
-                                                    <div className="flex flex-col items-center pt-1">
+                                                    <div className="absolute top-1 right-1 flex items-center gap-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setEditingLobbyToken(m.token);
+                                                                setEditingLobbyName(m.name);
+                                                            }}
+                                                            title="Đổi tên"
+                                                            className="w-5 h-5 rounded-full bg-slate-800/90 hover:bg-blue-600 text-slate-200 flex items-center justify-center shadow border border-slate-600"
+                                                        >
+                                                            <svg viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                                                                <path d="M12 20h9" />
+                                                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                                                            </svg>
+                                                        </button>
+                                                        {!m.isHostMember && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleKickLobbyMember(m.token)}
+                                                                title="Kick khỏi phòng"
+                                                                className="w-5 h-5 rounded-full bg-red-900/90 hover:bg-red-600 text-white text-[10px] font-black flex items-center justify-center shadow"
+                                                            >
+                                                                ✕
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex flex-col items-center pt-1 w-full">
                                                         <div className="relative">
                                                             <div className={`w-10 h-10 rounded-full border-2 flex items-center justify-center text-base font-black text-white ${
-                                                                m.isBot ? 'bg-indigo-900 border-indigo-400' : isOnline ? 'bg-emerald-950 border-emerald-400' : 'bg-gray-900 border-red-500'
+                                                                isHostGM
+                                                                    ? 'bg-amber-900 border-amber-300 text-amber-200'
+                                                                    : m.isBot ? 'bg-indigo-900 border-indigo-400' : isOnline ? 'bg-emerald-950 border-emerald-400' : 'bg-gray-900 border-red-500'
                                                             }`}>
-                                                                {m.isBot ? 'AI' : m.name.slice(0, 1).toUpperCase()}
+                                                                {isHostGM ? (
+                                                                    <svg viewBox="0 0 24 24" className="w-5 h-5 text-amber-300" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                                                        <path d="M2 18h20l-2-10-5 4-3-6-3 6-5-4-2 10z" />
+                                                                    </svg>
+                                                                ) : m.isBot ? 'AI' : m.name.slice(0, 1).toUpperCase()}
                                                             </div>
                                                             <span className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-gray-900 ${isOnline ? 'bg-emerald-400' : 'bg-red-500'}`} />
                                                         </div>
-                                                        <div className="mt-1 text-xs font-black text-white truncate max-w-[110px]">{m.name}</div>
-                                                        <div className={`text-[9px] font-bold ${m.isBot ? 'text-indigo-300' : isOnline ? 'text-emerald-300' : 'text-red-300'}`}>
-                                                            {m.isBot ? 'Bot AI' : isOnline ? 'Online' : 'Offline (Ảo)'}
+                                                        {isEditingThis ? (
+                                                            <form
+                                                                onSubmit={(e) => {
+                                                                    e.preventDefault();
+                                                                    handleRenameLobbyMember(m.token, editingLobbyName);
+                                                                    setEditingLobbyToken(null);
+                                                                }}
+                                                                className="mt-1.5 flex items-center gap-1 w-full"
+                                                            >
+                                                                <input
+                                                                    type="text"
+                                                                    autoFocus
+                                                                    maxLength={24}
+                                                                    value={editingLobbyName}
+                                                                    onChange={(e) => setEditingLobbyName(e.target.value)}
+                                                                    onKeyDown={(e) => { if (e.key === 'Escape') setEditingLobbyToken(null); }}
+                                                                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-slate-950 border border-blue-400 text-[11px] font-bold text-white outline-none"
+                                                                />
+                                                                <button type="submit" className="px-1.5 py-0.5 rounded bg-blue-600 text-[10px] font-black text-white shrink-0">Lưu</button>
+                                                            </form>
+                                                        ) : (
+                                                            <div className={`mt-1 text-xs font-black truncate max-w-[110px] ${isHostGM ? 'text-amber-200' : 'text-white'}`}>{m.name}</div>
+                                                        )}
+                                                        <div className={`text-[9px] font-bold ${isHostGM ? 'text-amber-300' : isHostPlayer ? 'text-emerald-300' : m.isBot ? 'text-indigo-300' : isOnline ? 'text-emerald-300' : 'text-red-300'}`}>
+                                                            {isHostGM ? 'QUẢN TRÒ' : isHostPlayer ? 'Bạn (Chủ phòng)' : m.isBot ? 'Bot AI' : isOnline ? 'Online' : 'Offline (Ảo)'}
                                                         </div>
                                                     </div>
-                                                    {uniqueDeckRoleIds.length > 0 && (
+                                                    {isHostGM ? (
+                                                        <div className="mt-1.5 w-full py-1 rounded-lg bg-amber-500/20 border border-amber-400/60 text-[10px] font-black text-amber-200 uppercase tracking-wide">
+                                                            Quản Trò
+                                                        </div>
+                                                    ) : uniqueDeckRoleIds.length > 0 && (
                                                         <select
                                                             value={pinnedRoleId}
                                                             onChange={(e) => handlePinRoleForMember(m.token, e.target.value)}
@@ -10642,7 +11058,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     }`}
                                 >
                                     {readyToStart
-                                        ? `BẮT ĐẦU GAME (${lobbyMembers.length} người${pinnedTotalCount > 0 ? ` • ${pinnedTotalCount} chỉ định` : ' • Random công bằng'})`
+                                        ? `BẮT ĐẦU GAME (${playCount} người${hostRoleMode === 'GM' ? ' • Bạn làm Quản Trò' : ' • Bạn vào chơi'}${pinnedTotalCount > 0 ? ` • ${pinnedTotalCount} chỉ định` : ''})`
                                         : offlineRealCount > 0
                                             ? `Có ${offlineRealCount} acc Offline — Bấm "Dọn ${offlineRealCount} ảo" trước`
                                             : tooMany
@@ -10794,8 +11210,526 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         </div>
                     )}
 
-                    {/* MÀN HÌNH 3: BAN ĐÊM */}
-                    {phase === 'NIGHT' && appMode === 'HOST' && (() => {
+                    {/* V2.7: GIAO DIỆN QUẢN TRÒ ONLINE ĐỒNG BỘ HOÀN TOÀN VỚI GIAO DIỆN PLAYER */}
+                    {useUnifiedHostMatchUI && (() => {
+                        const activeTasks = phase === 'NIGHT'
+                            ? getAllActiveSimultaneousTasks(players, gameState, nightData, nightCount, nightSubStage, wolfBallots, nightSubmissions)
+                            : [];
+                        const doneCount = activeTasks.filter(({ task }) => !!task.mySubmission).length;
+                        const submittedIdSet = new Set(activeTasks.filter(({ task }) => !!task.mySubmission).map(({ player }) => player.id));
+                        const bittenP = nightData.wolfKillId !== null && nightData.wolfKillId !== undefined
+                            ? players.find(p => p.id === nightData.wolfKillId) : null;
+                        const voteCountById = {};
+                        (ballots || []).forEach(b => {
+                            if (b.targetId !== null && b.targetId !== undefined) {
+                                voteCountById[b.targetId] = (voteCountById[b.targetId] || 0) + (b.weight || 1);
+                            }
+                        });
+                        const hostChatCh = ['all', 'wolves', 'lovers', 'brothers', 'dead'].includes(activeChatChannel) ? activeChatChannel : 'all';
+                        const visibleHostChats = (chatMessages || []).filter(m => m && m.channel === hostChatCh).slice(-60);
+                        const inspectedP = hostInspectPlayerId !== null ? players.find(p => p.id === hostInspectPlayerId) : null;
+
+                        const matchRoleMap = {};
+                        players.forEach(p => {
+                            if (p.role) {
+                                if (!matchRoleMap[p.role.id]) matchRoleMap[p.role.id] = { role: p.role, count: 0 };
+                                matchRoleMap[p.role.id].count += 1;
+                            }
+                        });
+                        const matchRolesList = Object.values(matchRoleMap);
+                        const filteredAllRoles = RolesDB.filter(r => {
+                            if (!hostRoleGuideSearch.trim()) return true;
+                            const q = hostRoleGuideSearch.trim().toLowerCase();
+                            return r.name.toLowerCase().includes(q) || (r.desc || '').toLowerCase().includes(q) || (r.type || '').toLowerCase().includes(q);
+                        });
+
+                        const curCountdown = phase === 'NIGHT'
+                            ? nightLeft
+                            : (dayStage === 'LAST_WORDS' ? lastWordsLeft : (dayStage === 'VOTE' ? voteLeft : discussLeft));
+
+                        return (
+                            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                                {/* TOP BAR 1 DÒNG ĐỒNG BỘ VỚI PLAYER */}
+                                <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 shrink-0 bg-slate-950/90 backdrop-blur-md border-b border-white/10">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (window.confirm('Đóng phòng online và quay về màn hình chính?')) handleLeaveRoom();
+                                            }}
+                                            title="Đóng phòng"
+                                            className="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-gray-300 text-xs font-black flex items-center justify-center shrink-0"
+                                        >
+                                            ✕
+                                        </button>
+                                        <span className={`w-2 h-2 rounded-full shrink-0 ${hostConnStatus === 'connected' ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' : 'bg-amber-400 animate-pulse'}`} />
+                                        <span className="text-xs font-black text-white truncate">
+                                            {phase === 'NIGHT'
+                                                ? `Đêm ${nightCount}${nightSubStage === 'INIT' ? ' (1A)' : ''}`
+                                                : phase === 'DAY'
+                                                    ? `Ngày ${nightCount} • ${dayStage === 'LAST_WORDS' ? 'Trăn trối' : dayStage === 'VOTE' ? 'Bỏ phiếu' : 'Thảo luận'}`
+                                                    : 'Kết thúc'}
+                                        </span>
+                                        {(phase === 'NIGHT' || phase === 'DAY') && (
+                                            <span className={`px-1.5 py-0.5 rounded-md font-mono text-xs font-black border shrink-0 ${
+                                                phase === 'NIGHT' ? 'bg-indigo-950/90 border-indigo-400/70 text-indigo-200' :
+                                                dayStage === 'VOTE' ? 'bg-red-950/90 border-red-400/70 text-red-200' :
+                                                'bg-amber-950/90 border-amber-400/70 text-amber-200'
+                                            }`}>
+                                                {formatTimer(curCountdown)}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        {hostHasSeatedPlayer && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setHostRoleMode('PLAYER')}
+                                                title="Quay lại góc nhìn Player"
+                                                className="px-2 h-7 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-400 text-white text-[10px] font-black shrink-0"
+                                            >
+                                                Player
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setAutoPilot(v => !v)}
+                                            title={autoPilot ? 'Đang chạy tự động (bấm để chuyển tay)' : 'Đang tạm dừng tự động'}
+                                            className={`px-2 h-7 rounded-lg text-[10px] font-black border shrink-0 ${autoPilot ? 'bg-amber-950/90 border-amber-400/70 text-amber-200' : 'bg-slate-800 border-slate-600 text-slate-300'}`}
+                                        >
+                                            {autoPilot ? 'Auto' : 'Tay'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => { setHostRoleGuideTab('match'); setHostRoleGuideOpen(true); }}
+                                            title="Sổ tay chức năng 47 lá bài"
+                                            className="px-2 h-7 rounded-lg bg-indigo-950/90 hover:bg-indigo-900 border border-indigo-400/70 text-indigo-200 text-[10px] font-black shrink-0"
+                                        >
+                                            Sổ bài
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowTableManager(true)}
+                                            title="Quản lý bàn & thời gian"
+                                            className="px-2 h-7 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-amber-200 text-[10px] font-black shrink-0"
+                                        >
+                                            Bàn
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* THANH TRẠNG THÁI + ĐIỀU KHIỂN NHANH QUẢN TRÒ */}
+                                <div className="px-2.5 py-1.5 bg-slate-950/75 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                                    <div className="min-w-0 flex-1 text-[11px] font-bold text-slate-200 truncate">
+                                        {phase === 'NIGHT' ? (
+                                            <span>
+                                                Tiến độ đêm: <b className="text-emerald-300">{doneCount}/{activeTasks.length}</b>
+                                                {bittenP && nightSubStage === 'MAIN' ? <> • Sói cắn: <b className="text-red-300">{bittenP.name}</b></> : ''}
+                                            </span>
+                                        ) : phase === 'DAY' ? (
+                                            <span>
+                                                {dayStage === 'LAST_WORDS' && lastWordsTarget
+                                                    ? <span className="text-red-300">Lời trăn trối: <b>{lastWordsTarget.name}</b> ({lastWordsLeft}s)</span>
+                                                    : morningReport
+                                                        ? <span>{morningReport.summary || 'Cả làng đang thảo luận'}</span>
+                                                        : 'Cả làng đang thảo luận'}
+                                            </span>
+                                        ) : (
+                                            <span className="text-amber-300 font-black">
+                                                {winResult ? `${winResult.winner} — ${winResult.reason}` : 'Ván chơi kết thúc'}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        {phase === 'NIGHT' && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    if (nightSubStage === 'INIT') {
+                                                        setNightSubStage('MAIN');
+                                                        setNightLeft(nightSecConfig);
+                                                    } else {
+                                                        resolveNight();
+                                                    }
+                                                }}
+                                                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[10px] font-black uppercase"
+                                            >
+                                                {nightSubStage === 'INIT' ? 'Vào Đêm' : 'Chốt Đêm'}
+                                            </button>
+                                        )}
+                                        {phase === 'DAY' && dayStage === 'DISCUSS' && (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setDiscussRunning(false); setDayStage('VOTE'); }}
+                                                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-black uppercase"
+                                            >
+                                                Vào Vote
+                                            </button>
+                                        )}
+                                        {phase === 'DAY' && dayStage === 'VOTE' && (
+                                            <button
+                                                type="button"
+                                                onClick={startNextNight}
+                                                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black uppercase"
+                                            >
+                                                Qua Đêm
+                                            </button>
+                                        )}
+                                        {phase === 'GAME_OVER' && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={replaySameDeck}
+                                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase"
+                                                >
+                                                    Chơi lại
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { setPhase('HOST_LOBBY'); setWinResult(null); setBanner(null); }}
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[10px] font-black uppercase"
+                                                >
+                                                    Về sảnh
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* LƯỚI 4 CỘT NGƯỜI CHƠI (Y HỆT PLAYER UI NHƯNG HIỆN ĐẦY ĐỦ ẢNH BÀI & TRẠNG THÁI QUẢN TRÒ) */}
+                                <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2">
+                                    <div className="grid grid-cols-4 gap-1.5">
+                                        {players.map((p, idx) => {
+                                            const isBot = String(p.peerToken || '').startsWith('bot_');
+                                            const isOnline = isBot || !p.peerToken || p.peerToken === hostPlayerToken || onlineTokens.includes(p.peerToken);
+                                            const isWolfBite = phase === 'NIGHT' && nightData.wolfKillId === p.id;
+                                            const isProtected = phase === 'NIGHT' && (nightData.protectedId === p.id || nightData.jailTargetId === p.id);
+                                            const isPoisoned = phase === 'NIGHT' && nightData.witchPoisonId === p.id;
+                                            const isHHTarget = gameState.headhunterTargetId === p.id;
+                                            const isMayor = gameState.mayorId === p.id;
+                                            const isLover = Array.isArray(gameState.lovers) && gameState.lovers.includes(p.id);
+                                            const isSubmitted = phase === 'NIGHT' && submittedIdSet.has(p.id);
+                                            const votes = phase === 'DAY' ? (voteCountById[p.id] || 0) : 0;
+                                            const ringCls = !p.isAlive
+                                                ? 'border-slate-700/80 bg-slate-950/80 opacity-55 grayscale'
+                                                : p.faction === 'Sói'
+                                                    ? 'border-red-500/85 bg-red-950/30'
+                                                    : p.faction === 'Phe 3'
+                                                        ? 'border-amber-400/85 bg-amber-950/30'
+                                                        : 'border-emerald-500/75 bg-slate-900/85';
+                                            return (
+                                                <button
+                                                    key={p.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setHostInspectPlayerId(p.id);
+                                                        setHostInspectRenameDraft(p.name);
+                                                    }}
+                                                    className={`relative rounded-xl border-2 p-1 flex flex-col items-center text-center transition active:scale-95 overflow-hidden ${ringCls}`}
+                                                >
+                                                    <span className="absolute top-1 left-1 px-1 rounded bg-black/75 text-[9px] font-black text-slate-300 z-10">
+                                                        {idx + 1}
+                                                    </span>
+                                                    <span className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full z-10 ${isOnline ? 'bg-emerald-400' : 'bg-red-500'}`} />
+                                                    <div className="relative w-full aspect-square rounded-lg overflow-hidden bg-slate-950 border border-white/10">
+                                                        <img
+                                                            src={p.role?.img || CARD_BACK_IMG}
+                                                            alt={p.role?.name || ''}
+                                                            className="w-full h-full object-cover"
+                                                        />
+                                                        {!p.isAlive && (
+                                                            <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                                                                <span className="px-1.5 py-0.5 rounded bg-red-900/90 border border-red-400 text-[9px] font-black text-white uppercase">Chết</span>
+                                                            </div>
+                                                        )}
+                                                        <div className="absolute bottom-0.5 inset-x-0.5 flex flex-wrap justify-center gap-0.5">
+                                                            {isWolfBite && <span className="px-1 rounded bg-red-600/95 text-[8px] font-black text-white">Cắn</span>}
+                                                            {isProtected && <span className="px-1 rounded bg-blue-600/95 text-[8px] font-black text-white">BV</span>}
+                                                            {isPoisoned && <span className="px-1 rounded bg-purple-600/95 text-[8px] font-black text-white">Độc</span>}
+                                                            {isSubmitted && <span className="px-1 rounded bg-emerald-600/95 text-[8px] font-black text-white">OK</span>}
+                                                            {votes > 0 && <span className="px-1 rounded bg-red-600 text-[8px] font-black text-white">{votes} phiếu</span>}
+                                                            {isHHTarget && <span className="px-1 rounded bg-amber-500 text-[8px] font-black text-black">SĐN</span>}
+                                                            {isMayor && <span className="px-1 rounded bg-yellow-400 text-[8px] font-black text-black">TL</span>}
+                                                            {isLover && <span className="px-1 rounded bg-pink-500 text-[8px] font-black text-white">Đôi</span>}
+                                                            {p.skillStripped && <span className="px-1 rounded bg-slate-700 text-[8px] font-black text-slate-200">Mất SK</span>}
+                                                        </div>
+                                                    </div>
+                                                    <div className="mt-1 w-full truncate text-[10px] font-black text-white leading-tight">
+                                                        {p.name}
+                                                    </div>
+                                                    <div className={`w-full truncate text-[9px] font-bold leading-tight ${
+                                                        p.faction === 'Sói' ? 'text-red-300' : p.faction === 'Phe 3' ? 'text-amber-300' : 'text-emerald-300'
+                                                    }`}>
+                                                        {p.role?.name || '?'}
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* KHUNG CHAT ĐA KÊNH CỐ ĐỊNH PHÍA DƯỚI */}
+                                <div className="h-[36vh] min-h-[195px] max-h-[290px] shrink-0 flex flex-col bg-slate-950/90 backdrop-blur-md border-t border-white/15">
+                                    <div className="flex items-center gap-1 px-2 py-1 border-b border-white/10 overflow-x-auto shrink-0">
+                                        {['all', 'wolves', 'lovers', 'brothers', 'dead'].map(ch => (
+                                            <button
+                                                key={ch}
+                                                type="button"
+                                                onClick={() => setActiveChatChannel(ch)}
+                                                className={`px-2.5 py-1 rounded-lg text-[10px] font-black whitespace-nowrap border transition ${
+                                                    hostChatCh === ch
+                                                        ? (ch === 'wolves' ? 'bg-red-700 border-red-400 text-white' : ch === 'dead' ? 'bg-purple-700 border-purple-400 text-white' : 'bg-blue-700 border-blue-400 text-white')
+                                                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                                                }`}
+                                            >
+                                                {CHAT_CHANNEL_META[ch]?.label || ch}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-1.5 space-y-1 text-[12px]">
+                                        {visibleHostChats.length === 0 ? (
+                                            <div className="text-[11px] text-slate-500 italic py-4 text-center">Chưa có tin nhắn nào ở kênh này...</div>
+                                        ) : visibleHostChats.map((m, i) => (
+                                            <div key={m.id || i} className={`leading-snug break-words ${m.isSystem ? 'text-amber-300/90 text-[11px] italic' : 'text-slate-100'}`}>
+                                                {!m.isSystem && (
+                                                    <span className={`font-black mr-1.5 ${m.isHost ? 'text-amber-300' : hostChatCh === 'wolves' ? 'text-red-400' : 'text-sky-300'}`}>
+                                                        {m.senderName}:
+                                                    </span>
+                                                )}
+                                                <span>{m.text}</span>
+                                            </div>
+                                        ))}
+                                        <div ref={hostChatEndRef} />
+                                    </div>
+                                    <form
+                                        onSubmit={(e) => {
+                                            e.preventDefault();
+                                            const txt = hostInlineChatDraft.trim();
+                                            if (!txt) return;
+                                            handleHostSendChat(hostChatCh, txt);
+                                            setHostInlineChatDraft('');
+                                        }}
+                                        className="px-2 py-1.5 border-t border-white/10 flex items-center gap-1.5 shrink-0"
+                                    >
+                                        <button
+                                            type="button"
+                                            onClick={() => { setHostRoleGuideTab('match'); setHostRoleGuideOpen(true); }}
+                                            title="Xem các lá bài & cách hoạt động"
+                                            className="w-9 h-9 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-400/70 flex items-center justify-center shrink-0"
+                                        >
+                                            <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+                                                <rect x="3.5" y="4.5" width="11" height="15" rx="2" transform="rotate(-11 9 12)" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.4" opacity="0.75" />
+                                                <rect x="9" y="3.5" width="11.5" height="16" rx="2.2" transform="rotate(6 14.75 11.5)" fill="#0f172a" stroke="#fbbf24" strokeWidth="1.6" />
+                                                <path d="M14.8 8.3L16.3 11.5L14.8 14.7L13.3 11.5Z" fill="#fbbf24" />
+                                            </svg>
+                                        </button>
+                                        <input
+                                            type="text"
+                                            value={hostInlineChatDraft}
+                                            onChange={(e) => setHostInlineChatDraft(e.target.value)}
+                                            placeholder={`Nhắn với tư cách Quản Trò vào ${CHAT_CHANNEL_META[hostChatCh]?.label || 'phòng'}...`}
+                                            className="flex-1 min-w-0 bg-slate-900 border border-slate-600/80 rounded-xl px-3 py-1.5 text-[15px] text-white placeholder-slate-400 focus:outline-none focus:border-amber-400"
+                                        />
+                                        <button
+                                            type="submit"
+                                            disabled={!hostInlineChatDraft.trim()}
+                                            className="px-3.5 h-9 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-black text-xs font-black shrink-0"
+                                        >
+                                            Gửi
+                                        </button>
+                                    </form>
+                                </div>
+
+                                {/* V2.7: POPUP LỜI TRĂN TRỐI REALTIME TRÊN MÀN QUẢN TRÒ */}
+                                {phase === 'DAY' && dayStage === 'LAST_WORDS' && lastWordsTarget && !hostLastWordsDismissed && (() => {
+                                    const targetMsgs = (chatMessages || []).filter(m =>
+                                        m && m.channel === 'all' && !m.isSystem &&
+                                        (m.senderId === lastWordsTarget.id || m.senderName === lastWordsTarget.name) &&
+                                        (!hostLastWordsStartedAt || !m.ts || m.ts >= hostLastWordsStartedAt)
+                                    ).slice(-8);
+                                    return (
+                                        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                                            <div className="w-full max-w-sm rounded-3xl bg-gradient-to-b from-red-950/95 via-slate-950 to-black border-2 border-red-400/90 shadow-[0_0_50px_rgba(239,68,68,0.5)] overflow-hidden">
+                                                <div className="px-4 py-3 bg-red-950/70 border-b border-red-500/40 flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="text-[10px] font-black uppercase tracking-[0.18em] text-red-300">Lời Trăn Trối</div>
+                                                        <div className="text-xs font-black text-white truncate">{lastWordsTarget.name}</div>
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                        <span className="px-2 py-0.5 rounded-lg bg-red-600/90 text-white font-mono text-xs font-black">{lastWordsLeft}s</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setHostLastWordsDismissed(true)}
+                                                            className="w-7 h-7 rounded-lg bg-slate-900 border border-white/15 text-gray-300 text-xs font-black flex items-center justify-center"
+                                                        >✕</button>
+                                                    </div>
+                                                </div>
+                                                <div className="p-4">
+                                                    <div className="min-h-[110px] max-h-52 overflow-y-auto rounded-2xl bg-slate-950/90 border border-red-500/30 p-3 space-y-2">
+                                                        {targetMsgs.length === 0 ? (
+                                                            <div className="h-24 flex items-center justify-center text-xs text-slate-400 italic">
+                                                                Đang chờ {lastWordsTarget.name} viết lời trăn trối...
+                                                            </div>
+                                                        ) : targetMsgs.map((m, i) => (
+                                                            <div key={m.id || i} className="px-3 py-2 rounded-xl bg-red-950/45 border border-red-500/35">
+                                                                <div className="text-[11px] font-black text-amber-300">{lastWordsTarget.name}</div>
+                                                                <div className="text-[13px] font-semibold text-white break-words">{m.text}</div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
+
+                                {/* V2.7: MODAL XEM CHI TIẾT NGƯỜI CHƠI, CÁCH HOẠT ĐỘNG LÁ BÀI, ĐỔI TÊN & QUYỀN QUẢN TRÒ */}
+                                {inspectedP && (
+                                    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setHostInspectPlayerId(null)}>
+                                        <div className="w-full max-w-sm rounded-3xl bg-slate-950 border-2 border-amber-400/70 overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                                            <div className="p-4 bg-gradient-to-r from-slate-900 to-slate-950 border-b border-white/10 flex items-center gap-3">
+                                                <img src={inspectedP.role?.img || CARD_BACK_IMG} alt="" className="w-16 h-16 rounded-2xl object-cover border-2 border-amber-400/70 shrink-0" />
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-sm font-black text-white truncate">{inspectedP.name}</span>
+                                                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-black ${inspectedP.isAlive ? 'bg-emerald-900 text-emerald-200' : 'bg-red-900 text-red-200'}`}>
+                                                            {inspectedP.isAlive ? 'Sống' : 'Chết'}
+                                                        </span>
+                                                    </div>
+                                                    <div className={`text-xs font-black mt-0.5 ${inspectedP.faction === 'Sói' ? 'text-red-400' : inspectedP.faction === 'Phe 3' ? 'text-amber-300' : 'text-emerald-300'}`}>
+                                                        {inspectedP.role?.name || 'Chưa có vai'} • Phe {inspectedP.faction}
+                                                    </div>
+                                                </div>
+                                                <button type="button" onClick={() => setHostInspectPlayerId(null)} className="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 text-xs font-black">✕</button>
+                                            </div>
+                                            <div className="p-4 space-y-3 max-h-[65vh] overflow-y-auto">
+                                                <div className="p-3 rounded-2xl bg-slate-900/90 border border-slate-700/80 space-y-1">
+                                                    <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">Cách hoạt động lá bài</div>
+                                                    <p className="text-xs text-slate-200 leading-relaxed">{inspectedP.role?.desc || 'Không có mô tả.'}</p>
+                                                </div>
+
+                                                {(privateHints[inspectedP.id] || (privateHistory[inspectedP.id] || []).length > 0) && (
+                                                    <div className="p-3 rounded-2xl bg-indigo-950/40 border border-indigo-500/40 space-y-1">
+                                                        <div className="text-[10px] font-black uppercase tracking-wider text-indigo-300">Thông tin riêng / Lịch sử soi</div>
+                                                        {privateHints[inspectedP.id] && <div className="text-xs text-amber-200 font-bold">{privateHints[inspectedP.id]}</div>}
+                                                        {(privateHistory[inspectedP.id] || []).slice(-4).map((h, i) => (
+                                                            <div key={i} className="text-[11px] text-slate-300">• {h}</div>
+                                                        ))}
+                                                    </div>
+                                                )}
+
+                                                <form
+                                                    onSubmit={(e) => {
+                                                        e.preventDefault();
+                                                        const clean = hostInspectRenameDraft.trim().slice(0, 24);
+                                                        if (clean) handleEditPlayerMidGame(inspectedP.id, { name: clean });
+                                                    }}
+                                                    className="flex items-center gap-1.5"
+                                                >
+                                                    <input
+                                                        type="text"
+                                                        maxLength={24}
+                                                        value={hostInspectRenameDraft}
+                                                        onChange={(e) => setHostInspectRenameDraft(e.target.value)}
+                                                        placeholder="Đổi tên người chơi..."
+                                                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 focus:border-blue-400 text-xs font-bold text-white outline-none"
+                                                    />
+                                                    <button type="submit" className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-black text-white shrink-0">
+                                                        Đổi tên
+                                                    </button>
+                                                </form>
+
+                                                <div className="grid grid-cols-3 gap-1.5 pt-1">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleEditPlayerMidGame(inspectedP.id, { isAlive: !inspectedP.isAlive })}
+                                                        className={`py-2 rounded-xl text-[11px] font-black border ${inspectedP.isAlive ? 'bg-red-950/80 border-red-500 text-red-200' : 'bg-emerald-950/80 border-emerald-500 text-emerald-200'}`}
+                                                    >
+                                                        {inspectedP.isAlive ? 'Cho chết' : 'Hồi sinh'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleEditPlayerMidGame(inspectedP.id, { skillStripped: !inspectedP.skillStripped })}
+                                                        className="py-2 rounded-xl text-[11px] font-black bg-slate-800 border border-slate-600 text-slate-200"
+                                                    >
+                                                        {inspectedP.skillStripped ? 'Mở skill' : 'Tước skill'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setHostInspectPlayerId(null);
+                                                            setRolePickerTarget(inspectedP.id);
+                                                        }}
+                                                        className="py-2 rounded-xl text-[11px] font-black bg-amber-950/80 border border-amber-500 text-amber-200"
+                                                    >
+                                                        Đổi vai
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* V2.7: SỔ TAY 47 LÁ BÀI & CÁCH HOẠT ĐỘNG CHO QUẢN TRÒ */}
+                                {hostRoleGuideOpen && (
+                                    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3" onClick={() => setHostRoleGuideOpen(false)}>
+                                        <div className="w-full max-w-md max-h-[85vh] rounded-3xl bg-slate-950 border-2 border-indigo-400/70 flex flex-col overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                                            <div className="px-4 py-3 bg-slate-900 border-b border-white/10 flex items-center justify-between gap-2">
+                                                <div className="text-sm font-black text-amber-300">Sổ Tay Chức Năng Các Lá Bài</div>
+                                                <button type="button" onClick={() => setHostRoleGuideOpen(false)} className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs font-black text-slate-300">Đóng ✕</button>
+                                            </div>
+                                            <div className="px-3 pt-2.5 pb-2 flex items-center gap-1.5 border-b border-white/10">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setHostRoleGuideTab('match')}
+                                                    className={`flex-1 py-1.5 rounded-xl text-xs font-black border ${hostRoleGuideTab === 'match' ? 'bg-indigo-600 border-indigo-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-400'}`}
+                                                >
+                                                    Trong ván ({matchRolesList.length})
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setHostRoleGuideTab('all')}
+                                                    className={`flex-1 py-1.5 rounded-xl text-xs font-black border ${hostRoleGuideTab === 'all' ? 'bg-indigo-600 border-indigo-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-400'}`}
+                                                >
+                                                    Tất cả ({RolesDB.length} lá)
+                                                </button>
+                                            </div>
+                                            {hostRoleGuideTab === 'all' && (
+                                                <div className="px-3 pt-2">
+                                                    <input
+                                                        type="text"
+                                                        value={hostRoleGuideSearch}
+                                                        onChange={(e) => setHostRoleGuideSearch(e.target.value)}
+                                                        placeholder="Tìm tên lá bài hoặc chức năng..."
+                                                        className="w-full px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-indigo-400"
+                                                    />
+                                                </div>
+                                            )}
+                                            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                                                {(hostRoleGuideTab === 'match' ? matchRolesList.map(x => ({ ...x.role, _cnt: x.count })) : filteredAllRoles).map(r => (
+                                                    <div key={r.id} className="p-2.5 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-start gap-2.5">
+                                                        <img src={r.img || CARD_BACK_IMG} alt={r.name} className="w-12 h-12 rounded-xl object-cover border border-white/15 shrink-0" />
+                                                        <div className="min-w-0 flex-1">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="text-xs font-black text-white truncate">{r.name}{r._cnt > 1 ? ` ×${r._cnt}` : ''}</span>
+                                                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-black shrink-0 ${r.type === 'Sói' ? 'bg-red-950 text-red-300 border border-red-700' : r.type === 'Phe 3' ? 'bg-amber-950 text-amber-300 border border-amber-700' : 'bg-emerald-950 text-emerald-300 border border-emerald-700'}`}>
+                                                                    {r.type}
+                                                                </span>
+                                                            </div>
+                                                            <p className="mt-1 text-[11px] text-slate-300 leading-snug">{r.desc}</p>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })()}
+
+                    {/* MÀN HÌNH 3: BAN ĐÊM (LEGACY HOST - ĐÃ THAY BẰNG UNIFIED UI Ở TRÊN) */}
+                    {false && phase === 'NIGHT' && appMode === 'HOST' && (() => {
                         const activeTasks = getAllActiveSimultaneousTasks(
                             players, gameState, nightData, nightCount, nightSubStage, wolfBallots, nightSubmissions
                         );
@@ -10980,8 +11914,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         </div>
                     )}
 
-                    {/* MÀN HÌNH 4: BAN NGÀY (THẢO LUẬN ➔ VOTE CHẠM TRỰC TIẾP TRÊN VÒNG TRÒN) */}
-                    {phase === 'DAY' && (
+                    {/* MÀN HÌNH 4: BAN NGÀY (OFFLINE) */}
+                    {phase === 'DAY' && !useUnifiedHostMatchUI && (
                         <div className="flex flex-col pb-8">
                             <h2 className={`text-2xl font-black text-center mb-3 tracking-widest flex items-center justify-center gap-2 ${dayStage === 'DISCUSS' ? 'text-white drop-shadow-[0_2px_8px_rgba(3,105,161,0.9)]' : 'text-yellow-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]'}`}>
                                 {dayStage === 'DISCUSS'
@@ -11710,7 +12644,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         </div>
                     )}
 
-                    {appMode === 'HOST' && (
+                    {appMode === 'HOST' && !useUnifiedHostMatchUI && (
                         <ChatDrawer
                             isOpen={chatOpen}
                             onClose={() => setChatOpen(false)}
@@ -11724,8 +12658,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         />
                     )}
 
-                    {/* MÀN HÌNH 5: KẾT THÚC VÁN CHƠI */}
-                    {phase === 'GAME_OVER' && winResult && (
+                    {/* MÀN HÌNH 5: KẾT THÚC VÁN CHƠI (OFFLINE) */}
+                    {phase === 'GAME_OVER' && winResult && !useUnifiedHostMatchUI && (
                         <div className="flex-1 flex flex-col pb-8">
                             <div className={`p-6 rounded-2xl border-2 text-center mb-5 shadow-2xl ${
                                 winResult.code === 'WOLF_WIN' ? 'bg-red-950/80 border-red-600' :
