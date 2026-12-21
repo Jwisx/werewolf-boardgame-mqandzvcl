@@ -88,7 +88,14 @@
         }
         .tx-win-glow { animation: txWinGlow 1s ease-in-out infinite; }
         .tx-dice-pop { animation: txDicePop 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+        @keyframes txWinFloat {
+            0% { opacity: 0; transform: translate(-50%, 10px) scale(0.75); }
+            18% { opacity: 1; transform: translate(-50%, -8px) scale(1.12); }
+            70% { opacity: 1; transform: translate(-50%, -34px) scale(1.0); }
+            100% { opacity: 0; transform: translate(-50%, -62px) scale(0.92); }
+        }
         .tx-bowl-auto-open { animation: txBowlAutoOpen 1.25s cubic-bezier(0.22, 0.8, 0.32, 1) forwards; }
+        .tx-win-float { animation: txWinFloat 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
         .tx-bead-tai {
             background: radial-gradient(circle at 32% 28%, #64748b 0%, #1e293b 42%, #020617 100%);
             box-shadow: inset 0 1px 2px rgba(255,255,255,0.45), 0 1px 3px rgba(0,0,0,0.85);
@@ -3433,6 +3440,112 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             lastPayouts: []
         });
 
+        // ================== V2.9.0: GLOBAL 24/7 TÀI XỈU ENGINE & ACCOUNT WALLET ==================
+        const TX_GLOBAL_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
+        const TX_GLOBAL_BET_MS = 30000;
+        const TX_GLOBAL_RESULT_MS = 10000;
+        const TX_GLOBAL_PERIOD_MS = TX_GLOBAL_BET_MS + TX_GLOBAL_RESULT_MS; // 40s
+        const TX_GLOBAL_MQTT_TOPIC = 'wolfmaster/v29/taixiu/global';
+        const TX_GLOBAL_RIG_TOPIC = 'wolfmaster/v29/taixiu/rig';
+        const TX_GLOBAL_BET_TOPIC = 'wolfmaster/v29/taixiu/bets';
+        const WM_ACCOUNTS_KEY = 'wolfmaster_accounts_v29';
+        const WM_ACTIVE_ACC_KEY = 'wolfmaster_active_account_v29';
+        const WM_ACC_SALT = 'wm_acc_v29_pin_salt_7e1b';
+        const WM_ACC_MQTT_PREFIX = 'wolfmaster/v29/accounts/';
+
+        const wmHashPin = (username, pin) => {
+            const u = String(username || '').trim().toLowerCase();
+            const p = String(pin || '').trim();
+            return sha256HexSync(`${WM_ACC_SALT}|${u}|${p}`);
+        };
+        const wmNormalizeUser = (u) => String(u || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+
+        const loadLocalAccounts = () => {
+            try {
+                const raw = localStorage.getItem(WM_ACCOUNTS_KEY);
+                const parsed = raw ? JSON.parse(raw) : {};
+                return (parsed && typeof parsed === 'object') ? parsed : {};
+            } catch {
+                return {};
+            }
+        };
+        const saveLocalAccounts = (map) => {
+            try { localStorage.setItem(WM_ACCOUNTS_KEY, JSON.stringify(map || {})); } catch {}
+        };
+        const loadActiveAccount = () => {
+            try {
+                const raw = localStorage.getItem(WM_ACTIVE_ACC_KEY);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                return (parsed && parsed.username) ? parsed : null;
+            } catch {
+                return null;
+            }
+        };
+        const saveActiveAccount = (acc) => {
+            try {
+                if (acc && acc.username) {
+                    localStorage.setItem(WM_ACTIVE_ACC_KEY, JSON.stringify(acc));
+                } else {
+                    localStorage.removeItem(WM_ACTIVE_ACC_KEY);
+                }
+            } catch {}
+        };
+
+        // PRNG tất định theo roundId -> mọi máy trên toàn cầu tự tính ra ĐÚNG 1 bộ xúc xắc 24/7 không cần server
+        const txDetRand = (roundId, salt) => {
+            let x = (Number(roundId) * 374761393 + Number(salt) * 668265263) >>> 0;
+            x = Math.imul(x ^ (x >>> 13), 1274126177) >>> 0;
+            x = (x ^ (x >>> 16)) >>> 0;
+            return (x % 6) + 1;
+        };
+        const rollGlobalDeterministicDice = (roundId, rigMode = null) => {
+            if (rigMode === 'BAO') {
+                const v = txDetRand(roundId, 91);
+                return [v, v, v];
+            }
+            if (rigMode === 'TAI') {
+                for (let s = 1; s < 30; s++) {
+                    const d = [txDetRand(roundId, s * 3 + 1), txDetRand(roundId, s * 3 + 2), txDetRand(roundId, s * 3 + 3)];
+                    if (classifyTaiXiu(d) === 'TAI') return d;
+                }
+                return [4, 5, 3];
+            }
+            if (rigMode === 'XIU') {
+                for (let s = 1; s < 30; s++) {
+                    const d = [txDetRand(roundId, s * 3 + 1), txDetRand(roundId, s * 3 + 2), txDetRand(roundId, s * 3 + 3)];
+                    if (classifyTaiXiu(d) === 'XIU') return d;
+                }
+                return [2, 3, 2];
+            }
+            return [txDetRand(roundId, 11), txDetRand(roundId, 23), txDetRand(roundId, 37)];
+        };
+
+        const getGlobalTxRoundInfo = (nowMs = Date.now()) => {
+            const delta = Math.max(0, nowMs - TX_GLOBAL_EPOCH_MS);
+            const roundId = Math.floor(delta / TX_GLOBAL_PERIOD_MS) + 1;
+            const elapsed = delta % TX_GLOBAL_PERIOD_MS;
+            const stage = elapsed < TX_GLOBAL_BET_MS ? 'BETTING' : 'RESULT';
+            const timeLeft = stage === 'BETTING'
+                ? Math.max(1, Math.ceil((TX_GLOBAL_BET_MS - elapsed) / 1000))
+                : Math.max(1, Math.ceil((TX_GLOBAL_PERIOD_MS - elapsed) / 1000));
+            return { roundId, stage, timeLeft, elapsed };
+        };
+
+        const buildGlobalTxHistory = (currentRoundId, stage, count = 100, rigByRound = {}) => {
+            const lastCompleted = stage === 'RESULT' ? currentRoundId : (currentRoundId - 1);
+            const start = Math.max(1, lastCompleted - count + 1);
+            const arr = [];
+            for (let r = start; r <= lastCompleted; r++) {
+                const rig = rigByRound && rigByRound[r] ? rigByRound[r] : null;
+                const dice = rollGlobalDeterministicDice(r, rig);
+                const sum = dice[0] + dice[1] + dice[2];
+                const side = classifyTaiXiu(dice);
+                arr.push({ roundId: r, dice, sum, side });
+            }
+            return arr;
+        };
+
         const SEER_ROLE_IDS = ['tien_tri', 'tien_tri_tap_su', 'tien_tri_hao_quang'];
 
         // Tính toàn bộ thưởng tiền ảo sau mỗi Đêm Ma Sói
@@ -4066,6 +4179,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const [autoOpenDoneRound, setAutoOpenDoneRound] = useState(0);
             const [bowlOffset, setBowlOffset] = useState({ x: 0, y: 0 });
             const [isDraggingBowl, setIsDraggingBowl] = useState(false);
+            const [floatingWin, setFloatingWin] = useState(null); // { key, amount }
+            const lastFloatRoundRef = useRef(0);
+            const preResultBalanceRef = useRef(myBalance);
+            const beadTrackRef = useRef(null);
             const dragStartRef = useRef(null);
             const dishRef = useRef(null);
 
@@ -4108,7 +4225,14 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             }, [txState?.stage, txState?.roundId, squeezeMode]);
 
-            // Chế độ Nặn bát: chỉ tự mở khi đồng hồ chuẩn từ Host (txState.timeLeft) về <= 1s — KHÔNG dùng localLeft cũ để tránh race condition mở vụt ở giây 0!
+            // Ghi lại số dư ví TRƯỚC khi mở bát để giấu tiền thưởng cho tới lúc mở hẳn bát
+            useEffect(() => {
+                if (txState?.stage === 'BETTING') {
+                    preResultBalanceRef.current = myBalance;
+                }
+            }, [txState?.stage, txState?.roundId, myBalance]);
+
+            // Chế độ Nặn bát: chỉ tự mở khi đồng hồ chuẩn về <= 1s
             useEffect(() => {
                 if (txState?.stage === 'RESULT' && squeezeMode && typeof txState.timeLeft === 'number' && txState.timeLeft <= 1) {
                     setBowlRevealedRound(txState.roundId || 0);
@@ -4183,7 +4307,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             };
 
-            // Kéo bát để nặn xúc xắc (touch + chuột mượt trên iOS/Android/PC)
+            // Kéo bát để nặn xúc xắc (KHÔNG tự bung khi mới hé 2 viên — kéo soi thoải mái cả 3 góc, chỉ bung khi kéo tuột >= 88% rồi thả tay!)
             const handleBowlPointerDown = (e) => {
                 if (st.stage !== 'RESULT' || isResultRevealed) return;
                 e.preventDefault();
@@ -4199,13 +4323,6 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const dx = e.clientX - dragStartRef.current.x;
                 const dy = e.clientY - dragStartRef.current.y;
                 setBowlOffset({ x: dx, y: dy });
-                const dishSize = dishRef.current ? dishRef.current.offsetWidth : 100;
-                const dist = Math.hypot(dx, dy);
-                if (dist >= dishSize * 0.48) {
-                    setIsDraggingBowl(false);
-                    dragStartRef.current = null;
-                    setBowlRevealedRound(st.roundId);
-                }
             };
             const handleBowlPointerUp = () => {
                 if (!isDraggingBowl) return;
@@ -4213,10 +4330,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 dragStartRef.current = null;
                 const dishSize = dishRef.current ? dishRef.current.offsetWidth : 100;
                 const dist = Math.hypot(bowlOffset.x, bowlOffset.y);
-                if (dist >= dishSize * 0.42) {
+                if (dist >= dishSize * 0.88) {
                     setBowlRevealedRound(st.roundId);
-                } else {
-                    setBowlOffset({ x: 0, y: 0 });
                 }
             };
 
@@ -4229,7 +4344,35 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             };
 
             const diceList = st.dice || [4, 3, 2];
-            const recentBeads = (st.history || []).slice(-18);
+            // Chỉ hiện hạt cầu của phiên hiện tại SAU KHI bát đã mở hẳn (tránh lộ kết quả khi đang nặn!)
+            const visibleHistory = (st.stage === 'RESULT' && !isResultRevealed)
+                ? (st.history || []).filter(h => h.roundId !== st.roundId)
+                : (st.history || []);
+            const recentBeads = visibleHistory.slice(-24);
+            const displayBalance = (st.stage === 'RESULT' && !isResultRevealed)
+                ? (typeof preResultBalanceRef.current === 'number' ? preResultBalanceRef.current : myBalance)
+                : myBalance;
+
+            // Tính tiền thắng của riêng mình ở phiên hiện tại để bắn hiệu ứng +TIỀN nảy lên giữa màn hình
+            const myPayoutObj = (Array.isArray(st.lastPayouts) && myKey)
+                ? st.lastPayouts.find(p => normalizeWalletKey(p.name) === myKey)
+                : null;
+            useEffect(() => {
+                if (isResultRevealed && myPayoutObj && myPayoutObj.delta > 0 && lastFloatRoundRef.current !== st.roundId) {
+                    lastFloatRoundRef.current = st.roundId;
+                    setFloatingWin({ key: `${st.roundId}-${Date.now()}`, amount: myPayoutObj.delta });
+                    const tid = setTimeout(() => setFloatingWin(null), 2500);
+                    return () => clearTimeout(tid);
+                }
+            }, [isResultRevealed, st.roundId, myPayoutObj?.delta]);
+
+            // Tự động cuộn dải cầu đen/trắng về sát bên phải để hạt mới nhất luôn hiện ngay trước mắt
+            useEffect(() => {
+                const el = beadTrackRef.current;
+                if (el) {
+                    el.scrollLeft = el.scrollWidth;
+                }
+            }, [isOpen, recentBeads.length, visibleHistory.length]);
 
             return (
                 <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
@@ -4503,6 +4646,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
                             {/* DẢI BI SOI CẦU ĐEN (TÀI) / TRẮNG (XỈU) / VÀNG (BÃO) — CHẠM VÀO CŨNG MỞ SOI CẦU */}
                             <button
+                                ref={beadTrackRef}
                                 type="button"
                                 onClick={() => setSoiCauOpen(true)}
                                 title="Chạm để xem Soi Cầu 2 trang"
@@ -4525,6 +4669,20 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     </span>
                                 ))}
                             </button>
+
+                            {/* V2.9.0: HIỆU ỨNG SỐ TIỀN THẮNG CƯỢC NẢY LÊN GIỮA MÀN HÌNH */}
+                            {floatingWin && (
+                                <div
+                                    key={floatingWin.key}
+                                    className="pointer-events-none absolute left-1/2 top-[48%] z-40 tx-win-float whitespace-nowrap"
+                                >
+                                    <div className="px-4 py-1.5 rounded-full bg-black/80 border-2 border-yellow-300 shadow-[0_0_28px_rgba(250,204,21,0.9)]">
+                                        <span className="font-mono text-lg sm:text-2xl font-black text-yellow-300 drop-shadow-[0_2px_6px_rgba(0,0,0,1)]">
+                                            +{formatMoneyDots(floatingWin.amount)}đ
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* GÓC DƯỚI PHẢI: NÚT HÌNH BÀN TAY (CHẾ ĐỘ NẶN / TỰ MỞ BÁT GIỐNG ẢNH MẪU) */}
                             <button
@@ -4557,8 +4715,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/80 border border-amber-400/60 text-xs">
                                     <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24]" />
                                     <span className="text-slate-300 font-bold">Ví:</span>
-                                    <span className={`font-mono font-black ${myBalance > 0 ? 'text-yellow-300' : 'text-red-400'}`}>
-                                        {formatMoneyDots(myBalance)}đ
+                                    <span className={`font-mono font-black ${displayBalance > 0 ? 'text-yellow-300' : 'text-red-400'}`}>
+                                        {formatMoneyDots(displayBalance)}đ
                                     </span>
                                 </div>
                                 <div className="flex items-center gap-1.5">
@@ -4785,10 +4943,308 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         <TaiXiuSoiCauModal
                             isOpen={soiCauOpen}
                             onClose={() => setSoiCauOpen(false)}
-                            history={st.history || []}
+                            history={visibleHistory}
                         />
                     </div>
                 </div>
+            );
+        };
+
+        // V2.9.0: Cổng Đăng nhập / Đăng ký tài khoản ngay khi mở web
+        const AuthGateModal = ({ onAuthSuccess, lookupRemoteAccount }) => {
+            const [tab, setTab] = useState('login'); // 'login' | 'register'
+            const [username, setUsername] = useState('');
+            const [pin, setPin] = useState('');
+            const [pinConfirm, setPinConfirm] = useState('');
+            const [err, setErr] = useState('');
+            const [busy, setBusy] = useState(false);
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setErr('');
+                const normUser = wmNormalizeUser(username);
+                const cleanPin = String(pin || '').trim();
+                if (normUser.length < 3) {
+                    setErr('Tên tài khoản tối thiểu 3 ký tự (chữ không dấu hoặc số).');
+                    return;
+                }
+                if (cleanPin.length < 4 || cleanPin.length > 8) {
+                    setErr('Mã PIN phải từ 4 đến 8 ký tự.');
+                    return;
+                }
+                const accounts = loadLocalAccounts();
+                const pinHash = wmHashPin(normUser, cleanPin);
+
+                if (tab === 'register') {
+                    if (cleanPin !== String(pinConfirm || '').trim()) {
+                        setErr('Mã PIN xác nhận không khớp.');
+                        return;
+                    }
+                    if (accounts[normUser]) {
+                        setErr('Tài khoản này đã tồn tại trên máy. Hãy chuyển sang Đăng nhập!');
+                        return;
+                    }
+                    setBusy(true);
+                    let remote = null;
+                    try { if (lookupRemoteAccount) remote = await lookupRemoteAccount(normUser); } catch {}
+                    setBusy(false);
+                    if (remote && remote.pinHash) {
+                        setErr('Tài khoản này đã được người khác đăng ký! Hãy chọn tên khác.');
+                        return;
+                    }
+                    const newAcc = {
+                        username: normUser,
+                        pinHash,
+                        displayName: '',
+                        balance: WALLET_INITIAL_BALANCE,
+                        updatedAt: Date.now()
+                    };
+                    accounts[normUser] = newAcc;
+                    saveLocalAccounts(accounts);
+                    onAuthSuccess(newAcc, true);
+                    return;
+                }
+
+                // Đăng nhập
+                let found = accounts[normUser] || null;
+                if (!found && lookupRemoteAccount) {
+                    setBusy(true);
+                    try { found = await lookupRemoteAccount(normUser); } catch {}
+                    setBusy(false);
+                }
+                if (!found || !found.pinHash) {
+                    setErr('Không tìm thấy tài khoản này! Nếu chưa có hãy bấm Đăng ký.');
+                    return;
+                }
+                if (found.pinHash !== pinHash) {
+                    setErr('Sai mã PIN! Vui lòng kiểm tra lại.');
+                    return;
+                }
+                accounts[normUser] = found;
+                saveLocalAccounts(accounts);
+                onAuthSuccess(found, false);
+            };
+
+            return (
+                <div className="min-h-screen w-full flex items-center justify-center p-4 bg-[#07060d] font-sans relative overflow-hidden">
+                    <div className="bg-theme-layer bg-setup" />
+                    <div className="relative z-10 w-full max-w-sm rounded-3xl bg-slate-950/90 border-2 border-amber-500/60 shadow-[0_0_50px_rgba(245,158,11,0.28)] p-5 space-y-4">
+                        <div className="text-center">
+                            <div className="w-14 h-14 mx-auto mb-2 rounded-2xl overflow-hidden border-2 border-red-500/80 shadow-[0_0_20px_rgba(239,68,68,0.45)]">
+                                <img src={getImg('soi_thuong')} alt="WolfMaster" className="w-full h-full object-cover" />
+                            </div>
+                            <h1 className="text-2xl font-black text-red-500 tracking-[0.14em]">WOLF MASTER</h1>
+                            <p className="text-[11px] text-amber-200/80 mt-0.5 font-semibold">Đăng nhập để giữ ví &amp; chơi Ma Sói / Tài Xỉu 24/7</p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-black/70 border border-slate-800">
+                            <button
+                                type="button"
+                                onClick={() => { setTab('login'); setErr(''); }}
+                                className={`py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
+                                    tab === 'login' ? 'bg-amber-400 text-black shadow' : 'text-slate-400 hover:text-white'
+                                }`}
+                            >
+                                Đăng nhập
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setTab('register'); setErr(''); }}
+                                className={`py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
+                                    tab === 'register' ? 'bg-emerald-400 text-black shadow' : 'text-slate-400 hover:text-white'
+                                }`}
+                            >
+                                Đăng ký
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleSubmit} className="space-y-3">
+                            <div>
+                                <label className="block text-[11px] font-black text-slate-300 mb-1 uppercase">Tên tài khoản</label>
+                                <input
+                                    type="text"
+                                    autoComplete="username"
+                                    value={username}
+                                    onChange={(e) => setUsername(e.target.value)}
+                                    placeholder="VD: minh123"
+                                    className="w-full px-3 py-2.5 rounded-xl bg-black/80 border border-slate-700 text-sm text-white outline-none focus:border-amber-400"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-black text-slate-300 mb-1 uppercase">Mã PIN (4–8 ký tự)</label>
+                                <input
+                                    type="password"
+                                    inputMode="numeric"
+                                    autoComplete="current-password"
+                                    value={pin}
+                                    onChange={(e) => setPin(e.target.value)}
+                                    placeholder="Nhập mã PIN..."
+                                    className="w-full px-3 py-2.5 rounded-xl bg-black/80 border border-slate-700 text-sm text-white outline-none focus:border-amber-400"
+                                />
+                            </div>
+                            {tab === 'register' && (
+                                <div>
+                                    <label className="block text-[11px] font-black text-slate-300 mb-1 uppercase">Xác nhận mã PIN</label>
+                                    <input
+                                        type="password"
+                                        inputMode="numeric"
+                                        value={pinConfirm}
+                                        onChange={(e) => setPinConfirm(e.target.value)}
+                                        placeholder="Nhập lại mã PIN..."
+                                        className="w-full px-3 py-2.5 rounded-xl bg-black/80 border border-slate-700 text-sm text-white outline-none focus:border-emerald-400"
+                                    />
+                                </div>
+                            )}
+
+                            {err && (
+                                <div className="p-2 rounded-xl bg-red-950/70 border border-red-500/60 text-[11px] font-bold text-red-200">
+                                    {err}
+                                </div>
+                            )}
+
+                            <button
+                                type="submit"
+                                disabled={busy}
+                                className={`w-full py-2.5 rounded-xl text-sm font-black uppercase tracking-wider shadow-lg active:scale-[0.98] transition disabled:opacity-60 ${
+                                    tab === 'login'
+                                        ? 'bg-gradient-to-b from-amber-300 to-amber-500 text-black'
+                                        : 'bg-gradient-to-b from-emerald-300 to-emerald-500 text-black'
+                                }`}
+                            >
+                                {busy ? 'Đang kiểm tra...' : (tab === 'login' ? 'Đăng nhập' : 'Tạo tài khoản (+200k)')}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            );
+        };
+
+        // V2.9.0: Popup nhập Tên hiển thị ngay sau khi đăng ký / đăng nhập nếu chưa có tên
+        const DisplayNamePopup = ({ username, onSaveName }) => {
+            const [name, setName] = useState('');
+            const [err, setErr] = useState('');
+            const submit = (e) => {
+                e.preventDefault();
+                const clean = name.trim();
+                if (clean.length < 2) {
+                    setErr('Vui lòng nhập tên hiển thị tối thiểu 2 ký tự.');
+                    return;
+                }
+                onSaveName(clean);
+            };
+            return (
+                <div className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 font-sans">
+                    <form onSubmit={submit} className="w-full max-w-sm rounded-3xl bg-slate-950 border-2 border-emerald-400/80 shadow-[0_0_45px_rgba(16,185,129,0.3)] p-5 space-y-4">
+                        <div className="text-center">
+                            <div className="text-xs font-black uppercase tracking-[0.18em] text-emerald-300">Chào mừng {username}</div>
+                            <h2 className="text-lg font-black text-white mt-1">Nhập tên hiển thị của bạn</h2>
+                            <p className="text-[11px] text-slate-400 mt-1">Tên này sẽ dùng chung cho cả Ma Sói lẫn bảng Tài Xỉu 24/7.</p>
+                        </div>
+                        <input
+                            type="text"
+                            autoFocus
+                            maxLength={20}
+                            value={name}
+                            onChange={(e) => { setName(e.target.value); setErr(''); }}
+                            placeholder="VD: Minh, Trang, Chủ Phòng..."
+                            className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-slate-700 text-sm font-bold text-white outline-none focus:border-emerald-400"
+                        />
+                        {err && <div className="text-[11px] font-bold text-red-400">{err}</div>}
+                        <button
+                            type="submit"
+                            className="w-full py-2.5 rounded-xl bg-gradient-to-b from-emerald-300 to-emerald-500 text-black text-sm font-black uppercase tracking-wider shadow-lg active:scale-[0.98] transition"
+                        >
+                            Vào chơi
+                        </button>
+                    </form>
+                </div>
+            );
+        };
+
+        // V2.9.0: Bong bóng Tài Xỉu kéo thả tự do như chat head Messenger (bấm ở đâu cũng mở Sới Toàn Cầu 24/7)
+        const TaiXiuFloatingBubble = ({ onClick, timeLeft = 30, stage = 'BETTING' }) => {
+            const [pos, setPos] = useState({ x: 12, y: 120, side: 'right' });
+            const draggingRef = useRef({ active: false, moved: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+            const btnRef = useRef(null);
+
+            useEffect(() => {
+                try {
+                    const vw = window.innerWidth || 390;
+                    const vh = window.innerHeight || 780;
+                    setPos({ x: vw - 66, y: Math.max(90, Math.min(vh - 160, Math.round(vh * 0.62))), side: 'right' });
+                } catch {}
+            }, []);
+
+            const handlePointerDown = (e) => {
+                e.stopPropagation();
+                if (e.currentTarget.setPointerCapture) {
+                    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+                }
+                draggingRef.current = {
+                    active: true,
+                    moved: false,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: pos.x,
+                    origY: pos.y
+                };
+            };
+            const handlePointerMove = (e) => {
+                if (!draggingRef.current.active) return;
+                const dx = e.clientX - draggingRef.current.startX;
+                const dy = e.clientY - draggingRef.current.startY;
+                if (Math.hypot(dx, dy) > 6) draggingRef.current.moved = true;
+                const vw = window.innerWidth || 390;
+                const vh = window.innerHeight || 780;
+                const nx = Math.max(6, Math.min(vw - 60, draggingRef.current.origX + dx));
+                const ny = Math.max(16, Math.min(vh - 76, draggingRef.current.origY + dy));
+                setPos({ x: nx, y: ny, side: nx < vw / 2 ? 'left' : 'right' });
+            };
+            const handlePointerUp = () => {
+                if (!draggingRef.current.active) return;
+                const wasTap = !draggingRef.current.moved;
+                draggingRef.current.active = false;
+                if (wasTap) {
+                    if (onClick) onClick();
+                    return;
+                }
+                // Tự hút gọn vào mép trái / phải giống Messenger
+                const vw = window.innerWidth || 390;
+                const snapRight = pos.x + 27 >= vw / 2;
+                setPos(p => ({ ...p, x: snapRight ? (vw - 64) : 10, side: snapRight ? 'right' : 'left' }));
+            };
+
+            return (
+                <button
+                    ref={btnRef}
+                    type="button"
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerUp}
+                    title="Mở Sới Tài Xỉu 24/7 (kéo để di chuyển)"
+                    style={{
+                        left: `${pos.x}px`,
+                        top: `${pos.y}px`,
+                        touchAction: 'none',
+                        transition: draggingRef.current.active ? 'none' : 'left 0.22s cubic-bezier(0.22, 1, 0.36, 1)'
+                    }}
+                    className="fixed z-40 w-[54px] h-[54px] rounded-full bg-gradient-to-b from-amber-300 via-amber-500 to-red-900 border-2 border-yellow-100 shadow-[0_0_24px_rgba(245,158,11,0.75)] flex flex-col items-center justify-center cursor-grab active:cursor-grabbing select-none"
+                >
+                    <svg viewBox="0 0 24 24" className="w-6 h-6 text-white drop-shadow" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="4" fill="rgba(255,255,255,0.95)" stroke="#92400e" />
+                        <circle cx="8.5" cy="8.5" r="1.4" fill="#dc2626" stroke="none" />
+                        <circle cx="15.5" cy="8.5" r="1.4" fill="#111827" stroke="none" />
+                        <circle cx="12" cy="12" r="1.4" fill="#dc2626" stroke="none" />
+                        <circle cx="8.5" cy="15.5" r="1.4" fill="#111827" stroke="none" />
+                        <circle cx="15.5" cy="15.5" r="1.4" fill="#dc2626" stroke="none" />
+                    </svg>
+                    <span className={`absolute -bottom-1 px-1.5 py-0.2 rounded-full border border-amber-200 font-mono text-[9px] font-black leading-tight shadow ${
+                        stage === 'RESULT' ? 'bg-red-600 text-white' : 'bg-black text-yellow-300'
+                    }`}>
+                        {stage === 'RESULT' ? 'NẶN' : `${timeLeft}s`}
+                    </span>
+                </button>
             );
         };
 
@@ -5290,12 +5746,16 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             );
         };
 
-        const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting, createError, isCheckingRoom, onClearCreateError }) => {
+        const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting, createError, isCheckingRoom, onClearCreateError, accountUser, onLogout }) => {
             const [joinCode, setJoinCode] = useState(initialCode || '');
             const [playerName, setPlayerName] = useState(() => {
+                if (accountUser?.displayName) return accountUser.displayName;
                 if (savedPlayerSession?.name) return savedPlayerSession.name;
                 try { return localStorage.getItem('wolfmaster_host_name') || ''; } catch { return ''; }
             });
+            useEffect(() => {
+                if (accountUser?.displayName && !playerName) setPlayerName(accountUser.displayName);
+            }, [accountUser?.displayName]);
             const [customRoomCode, setCustomRoomCode] = useState('');
             const [createModalOpen, setCreateModalOpen] = useState(false);
             const customRoomInputRef = useRef(null);
@@ -5343,6 +5803,20 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             WOLF MASTER
                         </h1>
                         <p className="text-xs text-gray-400 mt-1">by mqandzvcl • Version {APP_VERSION}</p>
+                        {accountUser && (
+                            <div className="mt-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/90 border border-amber-400/50 text-xs shadow">
+                                <span className="font-black text-white truncate max-w-[120px]">{accountUser.displayName || accountUser.username}</span>
+                                <span className="text-slate-500">•</span>
+                                <span className="font-mono font-black text-yellow-300">{formatMoneyDots(accountUser.balance)}đ</span>
+                                <button
+                                    type="button"
+                                    onClick={onLogout}
+                                    className="ml-1 px-2 py-0.5 rounded-full bg-slate-800 hover:bg-red-900/80 text-[10px] font-black text-slate-300 hover:text-white transition"
+                                >
+                                    Đăng xuất
+                                </button>
+                            </div>
+                        )}
                     </div>
 
                     {savedPlayerSession && (
@@ -5587,6 +6061,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             onSwitchToHostGM = null,
             onHostBackToLobby = null,
             onPlaceTxBet = null,
+            globalTxState = null,
+            accountBalance = null,
+            accountName = '',
             txHouseAuthed = false,
             onHouseLogin = null,
             onHouseLogout = null,
@@ -6293,13 +6770,20 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         </div>
                     )}
 
+                    {/* V2.9.0: Bong bóng Tài Xỉu kéo thả tự do như Messenger trong mọi phòng */}
+                    <TaiXiuFloatingBubble
+                        onClick={() => setTxModalOpen(true)}
+                        timeLeft={(globalTxState || roomState?.txState)?.timeLeft || 30}
+                        stage={(globalTxState || roomState?.txState)?.stage || 'BETTING'}
+                    />
+
                     {/* V2.8: MODAL SỚI TÀI XỈU ĐỒNG BỘ */}
                     <TaiXiuModal
                         isOpen={txModalOpen}
                         onClose={() => setTxModalOpen(false)}
-                        txState={roomState?.txState}
-                        myBalance={typeof roomState?.myWalletBalance === 'number' ? roomState.myWalletBalance : WALLET_INITIAL_BALANCE}
-                        myName={myName}
+                        txState={globalTxState || roomState?.txState}
+                        myBalance={typeof accountBalance === 'number' ? accountBalance : (typeof roomState?.myWalletBalance === 'number' ? roomState.myWalletBalance : WALLET_INITIAL_BALANCE)}
+                        myName={accountName || myName}
                         leaderboard={roomState?.walletLeaderboard || []}
                         onPlaceBet={onPlaceTxBet}
                         isHost={isHostAsPlayer}
@@ -7713,8 +8197,136 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const walletLedgerRef = useRef(walletLedger);
             useEffect(() => { walletLedgerRef.current = walletLedger; }, [walletLedger]);
             const [walletRewardsByToken, setWalletRewardsByToken] = useState({});
-            const [txState, setTxState] = useState(() => createInitialTxState());
+            // V2.9.0: Tài khoản người chơi bắt buộc + ví lưu vĩnh viễn không bị Host khác reset
+            const [activeAccount, setActiveAccount] = useState(() => loadActiveAccount());
+            const activeAccountRef = useRef(activeAccount);
+            useEffect(() => { activeAccountRef.current = activeAccount; }, [activeAccount]);
+
+            const [txState, setTxState] = useState(() => {
+                const info = getGlobalTxRoundInfo(Date.now());
+                const dice = rollGlobalDeterministicDice(info.roundId, null);
+                return {
+                    roundId: info.roundId,
+                    stage: info.stage,
+                    timeLeft: info.timeLeft,
+                    dice,
+                    resultSum: dice[0] + dice[1] + dice[2],
+                    resultSide: classifyTaiXiu(dice),
+                    bets: {},
+                    history: buildGlobalTxHistory(info.roundId, info.stage, 100, {}),
+                    lastPayouts: []
+                };
+            });
             const [txModalOpen, setTxModalOpen] = useState(false);
+            const [globalTxBetsByRound, setGlobalTxBetsByRound] = useState({});
+            const globalTxBetsRef = useRef({});
+            useEffect(() => { globalTxBetsRef.current = globalTxBetsByRound; }, [globalTxBetsByRound]);
+            const [globalTxRigsByRound, setGlobalTxRigsByRound] = useState({});
+            const globalTxRigsRef = useRef({});
+            useEffect(() => { globalTxRigsRef.current = globalTxRigsByRound; }, [globalTxRigsByRound]);
+            const globalTxSettledRoundRef = useRef(0);
+            const globalMqttRef = useRef(null);
+            const remoteAccountCacheRef = useRef({});
+
+            const syncAccountUpdate = (nextAcc, publishMqtt = true) => {
+                if (!nextAcc || !nextAcc.username) return;
+                const clean = { ...nextAcc, updatedAt: Date.now() };
+                activeAccountRef.current = clean;
+                setActiveAccount(clean);
+                saveActiveAccount(clean);
+                const all = loadLocalAccounts();
+                all[clean.username] = clean;
+                saveLocalAccounts(all);
+                if (publishMqtt && globalMqttRef.current && globalMqttRef.current.connected) {
+                    try {
+                        globalMqttRef.current.publish(
+                            WM_ACC_MQTT_PREFIX + clean.username,
+                            JSON.stringify(clean),
+                            { retain: true, qos: 0 }
+                        );
+                    } catch {}
+                }
+            };
+
+            const lookupRemoteAccount = (normUser) => new Promise((resolve) => {
+                const cached = remoteAccountCacheRef.current[normUser];
+                if (cached) { resolve(cached); return; }
+                const client = globalMqttRef.current;
+                if (!client || !client.connected) { resolve(null); return; }
+                const topic = WM_ACC_MQTT_PREFIX + normUser;
+                let done = false;
+                const timer = setTimeout(() => {
+                    if (done) return;
+                    done = true;
+                    resolve(remoteAccountCacheRef.current[normUser] || null);
+                }, 1200);
+                try {
+                    client.subscribe(topic, { qos: 0 });
+                    const checkIv = setInterval(() => {
+                        if (remoteAccountCacheRef.current[normUser]) {
+                            clearInterval(checkIv);
+                            clearTimeout(timer);
+                            if (!done) { done = true; resolve(remoteAccountCacheRef.current[normUser]); }
+                        }
+                    }, 120);
+                    setTimeout(() => clearInterval(checkIv), 1300);
+                } catch {
+                    clearTimeout(timer);
+                    resolve(null);
+                }
+            });
+
+            // Kết nối MQTT toàn cầu cho Sới Tài Xỉu 24/7 & Tài khoản (độc lập với phòng Ma Sói)
+            useEffect(() => {
+                if (typeof window === 'undefined' || !window.mqtt) return;
+                let disposed = false;
+                const client = window.mqtt.connect(MQTT_BROKERS[0], {
+                    clean: true,
+                    reconnectPeriod: 3500,
+                    connectTimeout: 8000,
+                    clientId: `wm_g_${Math.random().toString(36).slice(2, 10)}`
+                });
+                globalMqttRef.current = client;
+                client.on('connect', () => {
+                    if (disposed) return;
+                    try {
+                        client.subscribe(TX_GLOBAL_BET_TOPIC, { qos: 0 });
+                        client.subscribe(TX_GLOBAL_RIG_TOPIC, { qos: 0 });
+                        const curAcc = activeAccountRef.current;
+                        if (curAcc && curAcc.username) {
+                            client.subscribe(WM_ACC_MQTT_PREFIX + curAcc.username, { qos: 0 });
+                        }
+                    } catch {}
+                });
+                client.on('message', (topic, payload) => {
+                    if (disposed) return;
+                    try {
+                        const data = JSON.parse(payload.toString());
+                        if (topic === TX_GLOBAL_BET_TOPIC && data && data.roundId && data.userKey && data.side && data.amount > 0) {
+                            setGlobalTxBetsByRound(prev => {
+                                const rMap = { ...(prev[data.roundId] || {}) };
+                                rMap[data.userKey] = { name: data.name, side: data.side, amount: data.amount };
+                                return { [data.roundId]: rMap, ...(prev[data.roundId - 1] ? { [data.roundId - 1]: prev[data.roundId - 1] } : {}) };
+                            });
+                        } else if (topic === TX_GLOBAL_RIG_TOPIC && data && data.roundId && data.rigMode) {
+                            setGlobalTxRigsByRound(prev => ({ ...prev, [data.roundId]: data.rigMode }));
+                        } else if (topic.startsWith(WM_ACC_MQTT_PREFIX) && data && data.username && data.pinHash) {
+                            remoteAccountCacheRef.current[data.username] = data;
+                            const cur = activeAccountRef.current;
+                            if (cur && cur.username === data.username && (data.updatedAt || 0) > (cur.updatedAt || 0)) {
+                                activeAccountRef.current = data;
+                                setActiveAccount(data);
+                                saveActiveAccount(data);
+                            }
+                        }
+                    } catch {}
+                });
+                return () => {
+                    disposed = true;
+                    try { client.end(true); } catch {}
+                    globalMqttRef.current = null;
+                };
+            }, []);
             const [txHouseAuthed, setTxHouseAuthed] = useState(false);
             const [txRigMode, setTxRigMode] = useState(null); // null | 'TAI' | 'XIU' | 'BAO'
             const txRigModeRef = useRef(null);
@@ -7795,76 +8407,125 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 });
             };
 
-            // V2.8: Vòng lặp phiên Tài Xỉu đồng bộ 100% trên máy Host (BETTING 15s -> ROLLING 2s -> RESULT 5s)
+            // V2.9.0: Vòng lặp Sới Tài Xỉu Toàn Cầu 24/7 (tất định theo giờ thực: 30s cược / 10s nặn & xem, không bao giờ reset cầu!)
             useEffect(() => {
-                if (appMode !== 'HOST' || !roomCode) return;
-                const tid = setInterval(() => {
-                    setTxState(prev => {
-                        if (!prev) return createInitialTxState();
-                        if (prev.timeLeft > 1) {
-                            return { ...prev, timeLeft: prev.timeLeft - 1 };
+                const tick = () => {
+                    const info = getGlobalTxRoundInfo(Date.now());
+                    const rMap = globalTxRigsRef.current || {};
+                    const rigForRound = rMap[info.roundId] || null;
+                    const dice = rollGlobalDeterministicDice(info.roundId, rigForRound);
+                    const sum = dice[0] + dice[1] + dice[2];
+                    const resSide = classifyTaiXiu(dice);
+                    const roundBets = (globalTxBetsRef.current && globalTxBetsRef.current[info.roundId]) ? globalTxBetsRef.current[info.roundId] : {};
+
+                    // Trả thưởng đúng 1 lần vào ví tài khoản của chính người chơi khi chuyển sang RESULT
+                    const payouts = [];
+                    const acc = activeAccountRef.current;
+                    const accKey = acc ? normalizeWalletKey(acc.displayName || acc.username) : '';
+                    Object.keys(roundBets).forEach(uk => {
+                        const b = roundBets[uk];
+                        if (!b || !b.amount) return;
+                        let netDelta = -b.amount;
+                        let winReturn = 0;
+                        if (resSide === 'BAO' && b.side === 'BAO') {
+                            winReturn = b.amount * 25;
+                            netDelta = b.amount * 24;
+                        } else if (resSide !== 'BAO' && b.side === resSide) {
+                            winReturn = b.amount * 2;
+                            netDelta = b.amount;
                         }
-                        if (prev.stage === 'BETTING' || prev.stage === 'ROLLING') {
-                            const rig = txRigModeRef.current;
-                            const dice = rollTaiXiuDice(rig);
-                            const sum = dice[0] + dice[1] + dice[2];
-                            const resSide = classifyTaiXiu(dice);
-                            if (rig) {
-                                txRigModeRef.current = null;
-                                setTxRigMode(null);
-                            }
-                            const ledger = { ...(walletLedgerRef.current || {}) };
-                            const payouts = [];
-                            let ledgerChanged = false;
-                            Object.keys(prev.bets || {}).forEach(nk => {
-                                const b = prev.bets[nk];
-                                if (!b || !b.amount) return;
-                                let winReturn = 0;
-                                let netDelta = -b.amount;
-                                if (resSide === 'BAO' && b.side === 'BAO') {
-                                    winReturn = b.amount * 25;
-                                    netDelta = b.amount * 24;
-                                } else if (resSide !== 'BAO' && b.side === resSide) {
-                                    winReturn = b.amount * 2;
-                                    netDelta = b.amount;
-                                }
-                                if (winReturn > 0) {
-                                    const cur = Object.prototype.hasOwnProperty.call(ledger, nk) ? ledger[nk] : 0;
-                                    ledger[nk] = cur + winReturn;
-                                    ledgerChanged = true;
-                                }
-                                payouts.push({ name: b.name, side: b.side, amount: b.amount, delta: netDelta });
-                            });
-                            if (ledgerChanged) {
-                                walletLedgerRef.current = ledger;
-                                setWalletLedger(ledger);
-                                saveWalletLedger(ledger);
-                            }
-                            const nextHist = [...(prev.history || []), { roundId: prev.roundId, dice, sum, side: resSide }].slice(-100);
-                            return {
-                                ...prev,
-                                stage: 'RESULT',
-                                timeLeft: 10,
-                                dice,
-                                resultSum: sum,
-                                resultSide: resSide,
-                                history: nextHist,
-                                lastPayouts: payouts
-                            };
+                        payouts.push({ name: b.name, side: b.side, amount: b.amount, delta: netDelta });
+                        if (info.stage === 'RESULT' && globalTxSettledRoundRef.current !== info.roundId && acc && uk === accKey && winReturn > 0) {
+                            globalTxSettledRoundRef.current = info.roundId;
+                            syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + winReturn }, true);
                         }
-                        // RESULT -> sang phiên mới
-                        return {
-                            ...prev,
-                            roundId: (prev.roundId || 1) + 1,
-                            stage: 'BETTING',
-                            timeLeft: 30,
-                            bets: {},
-                            lastPayouts: []
-                        };
                     });
-                }, 1000);
+                    if (info.stage === 'RESULT' && globalTxSettledRoundRef.current !== info.roundId) {
+                        globalTxSettledRoundRef.current = info.roundId;
+                    }
+
+                    setTxState({
+                        roundId: info.roundId,
+                        stage: info.stage,
+                        timeLeft: info.timeLeft,
+                        dice,
+                        resultSum: sum,
+                        resultSide: resSide,
+                        bets: roundBets,
+                        history: buildGlobalTxHistory(info.roundId, info.stage, 100, rMap),
+                        lastPayouts: info.stage === 'RESULT' ? payouts : []
+                    });
+                };
+                tick();
+                const tid = setInterval(tick, 1000);
                 return () => clearInterval(tid);
-            }, [appMode, roomCode]);
+            }, []);
+
+            const handleGlobalPlaceTxBet = (side, amount) => {
+                const acc = activeAccountRef.current;
+                if (!acc) return;
+                const amt = Math.floor(Number(amount) || 0);
+                if (amt <= 0 || amt > (acc.balance || 0)) return;
+                const info = getGlobalTxRoundInfo(Date.now());
+                if (info.stage !== 'BETTING') return;
+                const displayN = acc.displayName || acc.username;
+                const userKey = normalizeWalletKey(displayN);
+                const curBet = (globalTxBetsRef.current[info.roundId] || {})[userKey];
+                const nextAmt = (curBet && curBet.side === side) ? (curBet.amount + amt) : amt;
+
+                // Trừ tiền trực tiếp khỏi ví tài khoản cá nhân
+                syncAccountUpdate({ ...acc, balance: Math.max(0, (acc.balance || 0) - amt) }, true);
+
+                // Cập nhật cục bộ + phát sóng toàn cầu qua MQTT
+                setGlobalTxBetsByRound(prev => ({
+                    ...prev,
+                    [info.roundId]: { ...(prev[info.roundId] || {}), [userKey]: { name: displayN, side, amount: nextAmt } }
+                }));
+                if (globalMqttRef.current && globalMqttRef.current.connected) {
+                    try {
+                        globalMqttRef.current.publish(
+                            TX_GLOBAL_BET_TOPIC,
+                            JSON.stringify({ roundId: info.roundId, userKey, name: displayN, side, amount: nextAmt }),
+                            { qos: 0 }
+                        );
+                    } catch {}
+                }
+            };
+
+            const handleGlobalSetRigMode = (rigMode) => {
+                setTxRigMode(rigMode);
+                if (!txHouseAuthed) return;
+                const info = getGlobalTxRoundInfo(Date.now());
+                if (rigMode) {
+                    setGlobalTxRigsByRound(prev => ({ ...prev, [info.roundId]: rigMode }));
+                    if (globalMqttRef.current && globalMqttRef.current.connected) {
+                        try {
+                            globalMqttRef.current.publish(
+                                TX_GLOBAL_RIG_TOPIC,
+                                JSON.stringify({ roundId: info.roundId, rigMode }),
+                                { qos: 0 }
+                            );
+                        } catch {}
+                    }
+                }
+            };
+
+            // V2.9.0: Tự động cộng thưởng Ma Sói từ bất kỳ phòng nào thẳng vào ví tài khoản cá nhân (chống mất tiền khi sang phòng khác!)
+            const claimedRewardIdsRef = useRef(new Set());
+            useEffect(() => {
+                const acc = activeAccountRef.current;
+                const rws = playerRoomState?.myWalletRewards || playerRoomState?.walletRewards || [];
+                if (!acc || !Array.isArray(rws) || rws.length === 0) return;
+                let bonus = 0;
+                rws.forEach(r => {
+                    if (!r || !r.id || claimedRewardIdsRef.current.has(r.id)) return;
+                    claimedRewardIdsRef.current.add(r.id);
+                    if (Number(r.amount) > 0) bonus += Number(r.amount);
+                });
+                if (bonus > 0) {
+                    syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + bonus }, true);
+                }
+            }, [playerRoomState?.myWalletRewards, playerRoomState?.walletRewards]);
 
             // Connection state (Host & Player)
             const [hostConnStatus, setHostConnStatus] = useState('disconnected'); // connecting | connected | disconnected
@@ -11728,9 +12389,33 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 hostPlayerToken, hostLocalPrivateOverlay, txState, walletLedger, walletRewardsByToken
             ]);
 
+            // ================== V2.9.0: CỔNG TÀI KHOẢN BẮT BUỘC (ĐĂNG KÝ / ĐĂNG NHẬP -> NHẬP TÊN -> VÀO CHƠI) ==================
+            if (!activeAccount) {
+                return (
+                    <AuthGateModal
+                        lookupRemoteAccount={lookupRemoteAccount}
+                        onAuthSuccess={(acc) => {
+                            syncAccountUpdate(acc, true);
+                        }}
+                    />
+                );
+            }
+            if (!activeAccount.displayName || !activeAccount.displayName.trim()) {
+                return (
+                    <DisplayNamePopup
+                        username={activeAccount.username}
+                        onSaveName={(cleanName) => {
+                            try { localStorage.setItem('wolfmaster_host_name', cleanName); } catch {}
+                            syncAccountUpdate({ ...activeAccount, displayName: cleanName }, true);
+                        }}
+                    />
+                );
+            }
+
             // ================== RENDER MÀN HÌNH HOME / PLAYER ==================
             if (appMode === 'HOME') {
                 return (
+                    <>
                     <HomeScreen
                         initialCode={urlRoomCode}
                         savedPlayerSession={savedPlayerRoom}
@@ -11766,7 +12451,38 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         createError={createRoomError}
                         isCheckingRoom={isCheckingRoom}
                         onClearCreateError={() => setCreateRoomError('')}
+                        accountUser={activeAccount}
+                        onLogout={() => {
+                            saveActiveAccount(null);
+                            setActiveAccount(null);
+                            setTxModalOpen(false);
+                        }}
                     />
+                    <TaiXiuFloatingBubble
+                        onClick={() => setTxModalOpen(true)}
+                        timeLeft={txState?.timeLeft || 30}
+                        stage={txState?.stage || 'BETTING'}
+                    />
+                    <TaiXiuModal
+                        isOpen={txModalOpen}
+                        onClose={() => setTxModalOpen(false)}
+                        txState={txState}
+                        myBalance={activeAccount?.balance ?? WALLET_INITIAL_BALANCE}
+                        myName={activeAccount?.displayName || activeAccount?.username || ''}
+                        leaderboard={[{ name: activeAccount?.displayName || activeAccount?.username || 'Bạn', balance: activeAccount?.balance ?? 0 }]}
+                        onPlaceBet={handleGlobalPlaceTxBet}
+                        isHost={true}
+                        txHouseAuthed={txHouseAuthed}
+                        onHouseLogin={(u, p) => {
+                            const ok = verifyHouseDealerLogin(u, p);
+                            if (ok) setTxHouseAuthed(true);
+                            return ok;
+                        }}
+                        onHouseLogout={() => { setTxHouseAuthed(false); setTxRigMode(null); }}
+                        txRigMode={txRigMode}
+                        onSetRigMode={handleGlobalSetRigMode}
+                    />
+                    </>
                 );
             }
 
@@ -11790,7 +12506,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         unreadChatCount={unreadChatCount}
                         myName={myPlayerInfo?.name || 'Người chơi'}
                         p2pConnected={p2pConnected}
-                        onPlaceTxBet={(side, amount) => sendPlayerMessage({ type: 'TX_BET', side, amount })}
+                        onPlaceTxBet={(side, amount) => handleGlobalPlaceTxBet(side, amount)}
+                        globalTxState={txState}
+                        accountBalance={activeAccount?.balance ?? WALLET_INITIAL_BALANCE}
+                        accountName={activeAccount?.displayName || activeAccount?.username || ''}
                     />
                 );
             }
@@ -11827,7 +12546,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         isHostAsPlayer={true}
                         onSwitchToHostGM={() => setHostRoleMode('GM')}
                         onHostBackToLobby={() => { setPhase('HOST_LOBBY'); setWinResult(null); setBanner(null); }}
-                        onPlaceTxBet={(side, amount) => dispatchHostAsPlayer({ type: 'TX_BET', side, amount })}
+                        onPlaceTxBet={(side, amount) => handleGlobalPlaceTxBet(side, amount)}
+                        globalTxState={txState}
+                        accountBalance={activeAccount?.balance ?? WALLET_INITIAL_BALANCE}
+                        accountName={activeAccount?.displayName || activeAccount?.username || ''}
                         txHouseAuthed={txHouseAuthed}
                         onHouseLogin={(u, p) => {
                             const ok = verifyHouseDealerLogin(u, p);
@@ -14571,10 +15293,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 isOpen={txModalOpen}
                                 onClose={() => setTxModalOpen(false)}
                                 txState={txState}
-                                myBalance={hostBal}
-                                myName={hostNameStr}
+                                myBalance={activeAccount?.balance ?? hostBal}
+                                myName={activeAccount?.displayName || hostNameStr}
                                 leaderboard={hostLb}
-                                onPlaceBet={(side, amount) => handleTxPlaceBet(hostNameStr, side, amount)}
+                                onPlaceBet={(side, amount) => handleGlobalPlaceTxBet(side, amount)}
                                 isHost={true}
                                 txHouseAuthed={txHouseAuthed}
                                 onHouseLogin={(u, p) => {
@@ -14584,7 +15306,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 }}
                                 onHouseLogout={() => { setTxHouseAuthed(false); setTxRigMode(null); }}
                                 txRigMode={txRigMode}
-                                onSetRigMode={(m) => setTxRigMode(m)}
+                                onSetRigMode={handleGlobalSetRigMode}
                                 chatChannels={['all', 'wolves', 'lovers', 'brothers', 'dead']}
                                 chatSendPermissions={{ all: true, wolves: true, lovers: true, brothers: true, dead: true }}
                                 chatMessages={chatMessages}
