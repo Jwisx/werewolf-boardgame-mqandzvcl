@@ -70,36 +70,18 @@
             animation: deathBorderFlash 0.65s ease-in-out infinite;
         }
 
-        /* V2.8.1: Giao diện Sới Tài Xỉu Casino ánh kim 3D */
-        @keyframes txBowlShake {
-            0%, 100% { transform: translate(0, 0) rotate(0deg) scale(1); }
-            20% { transform: translate(-4px, -3px) rotate(-7deg) scale(1.03); }
-            40% { transform: translate(4px, 2px) rotate(7deg) scale(0.98); }
-            60% { transform: translate(-3px, 3px) rotate(-5deg) scale(1.03); }
-            80% { transform: translate(3px, -2px) rotate(5deg) scale(0.99); }
-        }
+        /* V2.8.3: Giao diện Sới Tài Xỉu Casino 3D (SVG sắc nét, Nặn bát, Soi Cầu 2 trang) */
         @keyframes txWinGlow {
             0%, 100% { filter: drop-shadow(0 0 8px rgba(253, 224, 71, 0.85)); transform: scale(1); }
             50% { filter: drop-shadow(0 0 22px rgba(253, 224, 71, 1)); transform: scale(1.06); }
         }
         @keyframes txDicePop {
-            0% { opacity: 0; transform: scale(0.45) rotate(-25deg); }
-            70% { opacity: 1; transform: scale(1.08) rotate(4deg); }
-            100% { opacity: 1; transform: scale(1) rotate(0deg); }
+            0% { opacity: 0; transform: scale(0.65); }
+            70% { opacity: 1; transform: scale(1.05); }
+            100% { opacity: 1; transform: scale(1); }
         }
-        .tx-bowl-shake { animation: txBowlShake 0.32s ease-in-out infinite; }
         .tx-win-glow { animation: txWinGlow 1s ease-in-out infinite; }
-        .tx-dice-pop { animation: txDicePop 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-        .tx-title-tai {
-            color: #111827;
-            -webkit-text-stroke: 1.8px #fef3c7;
-            text-shadow: 0 2px 0 #b45309, 0 4px 12px rgba(0, 0, 0, 0.95), 0 0 14px rgba(251, 191, 36, 0.55);
-        }
-        .tx-title-xiu {
-            color: #ffffff;
-            -webkit-text-stroke: 1.8px #0369a1;
-            text-shadow: 0 2px 0 #075985, 0 4px 12px rgba(0, 0, 0, 0.95), 0 0 16px rgba(56, 189, 248, 0.75);
-        }
+        .tx-dice-pop { animation: txDicePop 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
         .tx-bead-tai {
             background: radial-gradient(circle at 32% 28%, #64748b 0%, #1e293b 42%, #020617 100%);
             box-shadow: inset 0 1px 2px rgba(255,255,255,0.45), 0 1px 3px rgba(0,0,0,0.85);
@@ -3571,6 +3553,482 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
         };
 
         // V2.8.2: Modal Sới Tài Xỉu Game Art 3D (Dùng artwork bàn bát giác mạ vàng 3D + đĩa xúc xắc sống + dải cầu bi đen/trắng + phỉnh poker + Bẻ Cầu Nhà Cái)
+        // V2.8.3: Chữ TÀI / XỈU bằng SVG paint-order="stroke fill" sắc nét 100% trên iOS Safari (không rách nét, không dính dấu)
+        const TaiXiuWordSvg = ({ variant = 'TAI', glow = false }) => {
+            const isTai = variant === 'TAI';
+            const fillId = isTai ? 'txWordTaiFill' : 'txWordXiuFill';
+            const outerStroke = isTai ? '#2b1002' : '#062b47';
+            const midStroke = isTai ? '#d97706' : '#0284c7';
+            const textLabel = isTai ? 'TÀI' : 'XỈU';
+            return (
+                <svg
+                    viewBox="0 0 156 58"
+                    className={`w-[86%] max-w-[140px] h-auto overflow-visible select-none ${glow ? 'tx-win-glow' : ''}`}
+                    aria-label={textLabel}
+                >
+                    <defs>
+                        <linearGradient id={fillId} x1="0%" y1="0%" x2="0%" y2="100%">
+                            {isTai ? (
+                                <>
+                                    <stop offset="0%" stopColor="#ffffff" />
+                                    <stop offset="65%" stopColor="#fef3c7" />
+                                    <stop offset="100%" stopColor="#fcd34d" />
+                                </>
+                            ) : (
+                                <>
+                                    <stop offset="0%" stopColor="#ffffff" />
+                                    <stop offset="65%" stopColor="#e0f2fe" />
+                                    <stop offset="100%" stopColor="#7dd3fc" />
+                                </>
+                            )}
+                        </linearGradient>
+                    </defs>
+                    <text
+                        x="78"
+                        y="46"
+                        textAnchor="middle"
+                        fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+                        fontWeight="900"
+                        fontSize="43"
+                        letterSpacing="2"
+                        fill={outerStroke}
+                        stroke={outerStroke}
+                        strokeWidth="12"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        style={{ paintOrder: 'stroke fill' }}
+                        transform="translate(0, 3)"
+                        opacity="0.92"
+                    >
+                        {textLabel}
+                    </text>
+                    <text
+                        x="78"
+                        y="46"
+                        textAnchor="middle"
+                        fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+                        fontWeight="900"
+                        fontSize="43"
+                        letterSpacing="2"
+                        fill={`url(#${fillId})`}
+                        stroke={midStroke}
+                        strokeWidth="7"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        style={{ paintOrder: 'stroke fill' }}
+                    >
+                        {textLabel}
+                    </text>
+                </svg>
+            );
+        };
+
+        // V2.8.3: Popup SOI CẦU 2 trang chuẩn mẫu Casino (Trang 1: Biểu đồ đường Tổng & 3 Xúc Xắc | Trang 2: Cầu Bệt 6 hàng & Cầu Zích Zắc 5 hàng)
+        const TaiXiuSoiCauModal = ({ isOpen, onClose, history = [] }) => {
+            const [page, setPage] = useState(0); // 0 = Biểu đồ đường, 1 = Bảng cầu lưới
+            const [showDice1, setShowDice1] = useState(true);
+            const [showDice2, setShowDice2] = useState(true);
+            const [showDice3, setShowDice3] = useState(true);
+
+            if (!isOpen) return null;
+
+            const hist = Array.isArray(history) ? history : [];
+            const last = hist.length > 0 ? hist[hist.length - 1] : null;
+            const taiCount = hist.filter(h => h.side === 'TAI').length;
+            const xiuCount = hist.filter(h => h.side === 'XIU').length;
+            const baoCount = hist.filter(h => h.side === 'BAO').length;
+
+            // Dữ liệu 20 phiên gần nhất cho Trang 1 (Biểu đồ đường)
+            const recent20 = hist.slice(-20);
+            const chartCols = 20;
+            const padL = 28, padR = 14, padT = 14, padB = 14;
+            const svgW = 540, sumH = 145, diceH = 145;
+            const plotW = svgW - padL - padR;
+            const sumPlotH = sumH - padT - padB;
+            const dicePlotH = diceH - padT - padB;
+            const colX = (idx) => {
+                const startCol = Math.max(0, chartCols - recent20.length);
+                return padL + ((startCol + idx) / (chartCols - 1)) * plotW;
+            };
+            const sumY = (val) => {
+                const clamped = Math.max(3, Math.min(18, val || 10));
+                return padT + ((18 - clamped) / 15) * sumPlotH;
+            };
+            const diceY = (val) => {
+                const clamped = Math.max(1, Math.min(6, val || 3));
+                return padT + ((6 - clamped) / 5) * dicePlotH;
+            };
+
+            const sumPoints = recent20.map((h, i) => `${colX(i).toFixed(1)},${sumY(h.sum).toFixed(1)}`).join(' ');
+            const d1Points = recent20.map((h, i) => `${colX(i).toFixed(1)},${diceY((h.dice || [3, 3, 3])[0]).toFixed(1)}`).join(' ');
+            const d2Points = recent20.map((h, i) => `${colX(i).toFixed(1)},${diceY((h.dice || [3, 3, 3])[1]).toFixed(1)}`).join(' ');
+            const d3Points = recent20.map((h, i) => `${colX(i).toFixed(1)},${diceY((h.dice || [3, 3, 3])[2]).toFixed(1)}`).join(' ');
+
+            // Dữ liệu Trang 2: Bảng Cầu Bệt (Big Road — 6 hàng x 20 cột)
+            const bigRoadRows = 6;
+            const bigRoadCols = 20;
+            const rawBigColumns = [];
+            hist.forEach(item => {
+                const grp = item.side === 'XIU' ? 'XIU' : 'TAI';
+                const prevCol = rawBigColumns[rawBigColumns.length - 1];
+                if (!prevCol || prevCol.grp !== grp) {
+                    rawBigColumns.push({ grp, cells: [item] });
+                } else {
+                    prevCol.cells.push(item);
+                }
+            });
+            const bigGrid = Array.from({ length: bigRoadRows }, () => Array(bigRoadCols).fill(null));
+            const visibleStreaks = rawBigColumns.slice(-bigRoadCols);
+            visibleStreaks.forEach((colObj, cIdx) => {
+                colObj.cells.slice(0, bigRoadRows).forEach((item, rIdx) => {
+                    bigGrid[rIdx][cIdx] = item;
+                });
+            });
+
+            // Dữ liệu Trang 2: Bảng Cầu Zích Zắc (Bead Road — 5 hàng x 18 cột, đi xuống rồi đi lên luân phiên)
+            const snakeRows = 5;
+            const snakeCols = 18;
+            const recentSnake = hist.slice(-(snakeRows * snakeCols));
+            const snakeNodes = recentSnake.map((item, idx) => {
+                const col = Math.floor(idx / snakeRows);
+                const posInCol = idx % snakeRows;
+                const row = col % 2 === 0 ? posInCol : (snakeRows - 1 - posInCol);
+                return { item, col, row, idx };
+            });
+
+            const renderBeadCircle = (item, key, sizeClass = 'w-5 h-5 text-[9px]') => {
+                const isTai = item.side === 'TAI';
+                const isBao = item.side === 'BAO';
+                return (
+                    <span
+                        key={key}
+                        title={`Phiên #${item.roundId}: ${(item.dice || []).join('-')} = ${item.sum} (${item.side})`}
+                        className={`${sizeClass} rounded-full flex items-center justify-center font-mono font-black border shadow-sm ${
+                            isBao
+                                ? 'tx-bead-bao text-black border-yellow-200'
+                                : isTai
+                                    ? 'tx-bead-tai text-white border-slate-400/70'
+                                    : 'tx-bead-xiu text-slate-950 border-white'
+                        }`}
+                    >
+                        {item.sum}
+                    </span>
+                );
+            };
+
+            return (
+                <div
+                    className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+                    onClick={onClose}
+                >
+                    <div
+                        className="relative w-full max-w-[560px] rounded-2xl border-2 border-amber-400/90 shadow-[0_0_50px_rgba(245,158,11,0.4)] overflow-hidden select-none"
+                        style={{
+                            background: 'linear-gradient(180deg, #4a0e1b 0%, #27070f 45%, #19040a 100%)'
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Thanh tiêu đề SOI CẦU mạ vàng */}
+                        <div className="relative flex items-center justify-center pt-2 pb-1.5 px-3 border-b border-amber-500/30">
+                            <div className="px-6 py-1 rounded-b-xl bg-gradient-to-b from-red-800 via-red-950 to-black border-x-2 border-b-2 border-amber-400 shadow-lg">
+                                <span className="text-xs sm:text-sm font-black tracking-[0.2em] text-amber-200 uppercase drop-shadow">
+                                    SOI CẦU
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                aria-label="Đóng Soi Cầu"
+                                className="absolute right-2.5 top-2 w-7 h-7 rounded-lg bg-gradient-to-b from-red-600 to-red-950 border border-amber-300 text-amber-100 text-xs font-black flex items-center justify-center shadow active:scale-90 transition"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        {/* Hàng chú thích + Phiên gần nhất */}
+                        <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] border-b border-rose-900/50 bg-black/25">
+                            {page === 0 ? (
+                                <div className="flex items-center gap-2 sm:gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowDice1(v => !v)}
+                                        className={`inline-flex items-center gap-1 font-bold transition ${showDice1 ? 'text-orange-300' : 'text-slate-500 line-through'}`}
+                                    >
+                                        <span className="w-2.5 h-2.5 rounded-full bg-orange-500 shadow-[0_0_6px_#f97316]" />
+                                        <span>Xúc Xắc 1</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowDice2(v => !v)}
+                                        className={`inline-flex items-center gap-1 font-bold transition ${showDice2 ? 'text-rose-300' : 'text-slate-500 line-through'}`}
+                                    >
+                                        <span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_6px_#ef4444]" />
+                                        <span>Xúc Xắc 2</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowDice3(v => !v)}
+                                        className={`inline-flex items-center gap-1 font-bold transition ${showDice3 ? 'text-emerald-300' : 'text-slate-500 line-through'}`}
+                                    >
+                                        <span className="w-2.5 h-2.5 rounded-full bg-green-500 shadow-[0_0_6px_#22c55e]" />
+                                        <span>Xúc Xắc 3</span>
+                                    </button>
+                                </div>
+                            ) : (
+                                <div className="flex items-center gap-3 font-black">
+                                    <span className="inline-flex items-center gap-1.5 text-amber-100">
+                                        <span className="w-3.5 h-3.5 rounded-full tx-bead-tai border border-slate-400/70 inline-block" />
+                                        <span>Tài: {taiCount}</span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 text-slate-100">
+                                        <span className="w-3.5 h-3.5 rounded-full tx-bead-xiu border border-white inline-block" />
+                                        <span>Xỉu: {xiuCount}</span>
+                                    </span>
+                                    {baoCount > 0 && (
+                                        <span className="inline-flex items-center gap-1 text-yellow-300">
+                                            <span className="w-3.5 h-3.5 rounded-full tx-bead-bao inline-block" />
+                                            <span>Bão: {baoCount}</span>
+                                        </span>
+                                    )}
+                                </div>
+                            )}
+                            <div className="text-[10px] sm:text-[11px] font-bold text-rose-200/90">
+                                {last ? (
+                                    <>
+                                        <span>Phiên gần nhất </span>
+                                        <span className="font-mono text-amber-300 font-black">#{last.roundId}</span>
+                                        <span className="ml-1 text-white font-black">
+                                            {last.side === 'TAI' ? 'Tài' : last.side === 'XIU' ? 'Xỉu' : 'Bão'} ({(last.dice || []).join('-')})
+                                        </span>
+                                    </>
+                                ) : (
+                                    <span className="text-rose-300/70 italic">Chưa có phiên nào mở bát</span>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* NỘI DUNG 2 TRANG SOI CẦU */}
+                        <div className="p-2.5 sm:p-3 space-y-2.5">
+                            {page === 0 ? (
+                                <>
+                                    {/* Biểu đồ 1: Tổng điểm (3 - 18) */}
+                                    <div className="rounded-xl bg-[#160308] border border-amber-500/40 p-1.5 shadow-inner">
+                                        <svg viewBox={`0 0 ${svgW} ${sumH}`} className="w-full h-auto block">
+                                            {[18, 15, 12, 9, 6, 3].map(v => {
+                                                const y = sumY(v);
+                                                return (
+                                                    <g key={v}>
+                                                        <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke="#6b182e" strokeWidth="1" />
+                                                        <text x={padL - 5} y={y + 3.5} textAnchor="end" fontSize="10" fontWeight="700" fill="#f5d0a9">{v}</text>
+                                                    </g>
+                                                );
+                                            })}
+                                            {Array.from({ length: chartCols }).map((_, c) => {
+                                                const x = padL + (c / (chartCols - 1)) * plotW;
+                                                return <line key={c} x1={x} y1={padT} x2={x} y2={sumH - padB} stroke="#4a1020" strokeWidth="0.8" />;
+                                            })}
+                                            {recent20.length > 1 && (
+                                                <polyline fill="none" stroke="#f8fafc" strokeWidth="1.8" points={sumPoints} />
+                                            )}
+                                            {recent20.map((h, i) => {
+                                                const cx = colX(i);
+                                                const cy = sumY(h.sum);
+                                                const isTai = h.side === 'TAI';
+                                                const isBao = h.side === 'BAO';
+                                                return (
+                                                    <g key={h.roundId || i}>
+                                                        <circle
+                                                            cx={cx}
+                                                            cy={cy}
+                                                            r="9.2"
+                                                            fill={isBao ? '#f59e0b' : isTai ? '#111827' : '#f8fafc'}
+                                                            stroke={isBao ? '#fef08a' : isTai ? '#94a3b8' : '#cbd5e1'}
+                                                            strokeWidth="1.5"
+                                                        />
+                                                        <text
+                                                            x={cx}
+                                                            y={cy + 3.3}
+                                                            textAnchor="middle"
+                                                            fontSize="9.5"
+                                                            fontWeight="900"
+                                                            fill={isBao ? '#000000' : isTai ? '#ffffff' : '#0f172a'}
+                                                        >
+                                                            {h.sum}
+                                                        </text>
+                                                    </g>
+                                                );
+                                            })}
+                                            {recent20.length === 0 && (
+                                                <text x={svgW / 2} y={sumH / 2 + 4} textAnchor="middle" fontSize="12" fill="#fda4af" opacity="0.6">
+                                                    Đợi mở phiên đầu tiên để vẽ đường cầu tổng điểm...
+                                                </text>
+                                            )}
+                                        </svg>
+                                    </div>
+
+                                    {/* Biểu đồ 2: 3 viên Xúc Xắc (1 - 6) */}
+                                    <div className="rounded-xl bg-[#160308] border border-amber-500/40 p-1.5 shadow-inner">
+                                        <svg viewBox={`0 0 ${svgW} ${diceH}`} className="w-full h-auto block">
+                                            {[6, 5, 4, 3, 2, 1].map(v => {
+                                                const y = diceY(v);
+                                                return (
+                                                    <g key={v}>
+                                                        <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke="#6b182e" strokeWidth="1" />
+                                                        <text x={padL - 5} y={y + 3.5} textAnchor="end" fontSize="10" fontWeight="700" fill="#f5d0a9">{v}</text>
+                                                    </g>
+                                                );
+                                            })}
+                                            {Array.from({ length: chartCols }).map((_, c) => {
+                                                const x = padL + (c / (chartCols - 1)) * plotW;
+                                                return <line key={c} x1={x} y1={padT} x2={x} y2={diceH - padB} stroke="#4a1020" strokeWidth="0.8" />;
+                                            })}
+                                            {showDice1 && recent20.length > 1 && <polyline fill="none" stroke="#f97316" strokeWidth="1.8" points={d1Points} />}
+                                            {showDice2 && recent20.length > 1 && <polyline fill="none" stroke="#ef4444" strokeWidth="1.8" points={d2Points} />}
+                                            {showDice3 && recent20.length > 1 && <polyline fill="none" stroke="#22c55e" strokeWidth="1.8" points={d3Points} />}
+                                            {recent20.map((h, i) => {
+                                                const cx = colX(i);
+                                                const ds = h.dice || [3, 3, 3];
+                                                return (
+                                                    <g key={h.roundId || i}>
+                                                        {showDice1 && <circle cx={cx} cy={diceY(ds[0])} r="5.5" fill="#f97316" stroke="#ffedd5" strokeWidth="1.2" />}
+                                                        {showDice2 && <circle cx={cx} cy={diceY(ds[1])} r="5.5" fill="#ef4444" stroke="#fee2e2" strokeWidth="1.2" />}
+                                                        {showDice3 && <circle cx={cx} cy={diceY(ds[2])} r="5.5" fill="#22c55e" stroke="#dcfce7" strokeWidth="1.2" />}
+                                                    </g>
+                                                );
+                                            })}
+                                            {recent20.length === 0 && (
+                                                <text x={svgW / 2} y={diceH / 2 + 4} textAnchor="middle" fontSize="12" fill="#fda4af" opacity="0.6">
+                                                    Biểu đồ 3 viên Xúc Xắc sẽ hiện sau phiên đầu tiên...
+                                                </text>
+                                            )}
+                                        </svg>
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    {/* Bảng trên Trang 2: Cầu Bệt (Big Road — 6 hàng x 20 cột) */}
+                                    <div className="rounded-xl bg-[#160308] border border-amber-500/40 p-1.5 overflow-x-auto shadow-inner">
+                                        <div className="min-w-[460px] grid border-t border-l border-[#6b182e]" style={{ gridTemplateColumns: `repeat(${bigRoadCols}, minmax(0, 1fr))` }}>
+                                            {bigGrid.map((rowArr, rIdx) =>
+                                                rowArr.map((cell, cIdx) => (
+                                                    <div
+                                                        key={`${rIdx}-${cIdx}`}
+                                                        className="aspect-square border-r border-b border-[#6b182e]/85 flex items-center justify-center"
+                                                    >
+                                                        {cell && renderBeadCircle(cell, `${rIdx}-${cIdx}`, 'w-[86%] h-[86%] text-[8px] sm:text-[9px]')}
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Bảng dưới Trang 2: Cầu Zích Zắc (5 hàng x 18 cột) */}
+                                    <div className="rounded-xl bg-[#160308] border border-amber-500/40 p-2 overflow-x-auto shadow-inner">
+                                        {(() => {
+                                            const cellSz = 26;
+                                            const gPadX = 18, gPadY = 14;
+                                            const w = gPadX * 2 + (snakeCols - 1) * cellSz;
+                                            const h = gPadY * 2 + (snakeRows - 1) * cellSz;
+                                            const nodeXY = (n) => ({ x: gPadX + n.col * cellSz, y: gPadY + n.row * cellSz });
+                                            const polyPts = snakeNodes.map(n => {
+                                                const p = nodeXY(n);
+                                                return `${p.x},${p.y}`;
+                                            }).join(' ');
+                                            const firstPt = snakeNodes.length > 0 ? nodeXY(snakeNodes[0]) : null;
+                                            const lastPt = snakeNodes.length > 0 ? nodeXY(snakeNodes[snakeNodes.length - 1]) : null;
+                                            return (
+                                                <svg viewBox={`0 0 ${w} ${h}`} className="w-full min-w-[460px] h-auto block">
+                                                    {snakeNodes.length > 1 && (
+                                                        <polyline fill="none" stroke="#9d174d" strokeWidth="1.6" strokeLinejoin="round" points={polyPts} />
+                                                    )}
+                                                    {firstPt && (
+                                                        <circle cx={firstPt.x} cy={Math.max(4, firstPt.y - 11)} r="3" fill="#facc15" />
+                                                    )}
+                                                    {snakeNodes.map((n) => {
+                                                        const p = nodeXY(n);
+                                                        const isTai = n.item.side === 'TAI';
+                                                        const isBao = n.item.side === 'BAO';
+                                                        return (
+                                                            <g key={n.idx}>
+                                                                <circle
+                                                                    cx={p.x}
+                                                                    cy={p.y}
+                                                                    r="9.8"
+                                                                    fill={isBao ? '#f59e0b' : isTai ? '#111827' : '#f8fafc'}
+                                                                    stroke={isBao ? '#fef08a' : isTai ? '#94a3b8' : '#cbd5e1'}
+                                                                    strokeWidth="1.4"
+                                                                />
+                                                                <text
+                                                                    x={p.x}
+                                                                    y={p.y + 3.4}
+                                                                    textAnchor="middle"
+                                                                    fontSize="9.5"
+                                                                    fontWeight="900"
+                                                                    fill={isBao ? '#000000' : isTai ? '#ffffff' : '#0f172a'}
+                                                                >
+                                                                    {n.item.sum}
+                                                                </text>
+                                                            </g>
+                                                        );
+                                                    })}
+                                                    {lastPt && (
+                                                        <polygon
+                                                            points={`${lastPt.x + 12},${lastPt.y} ${lastPt.x + 18},${lastPt.y - 4} ${lastPt.x + 18},${lastPt.y + 4}`}
+                                                            fill="#facc15"
+                                                        />
+                                                    )}
+                                                    {snakeNodes.length === 0 && (
+                                                        <text x={w / 2} y={h / 2 + 4} textAnchor="middle" fontSize="12" fill="#fda4af" opacity="0.6">
+                                                            Chưa có dữ liệu cầu zích zắc...
+                                                        </text>
+                                                    )}
+                                                </svg>
+                                            );
+                                        })()}
+                                    </div>
+                                </>
+                            )}
+                        </div>
+
+                        {/* Thanh chuyển 2 trang SOI CẦU */}
+                        <div className="px-3 pb-2.5 flex items-center justify-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setPage(0)}
+                                className={`px-3 py-1 rounded-full text-[11px] font-black border transition ${
+                                    page === 0
+                                        ? 'bg-amber-400 border-yellow-200 text-black shadow'
+                                        : 'bg-black/50 border-amber-500/40 text-amber-200 hover:bg-black/70'
+                                }`}
+                            >
+                                Biểu đồ đường
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setPage(1)}
+                                className={`px-3 py-1 rounded-full text-[11px] font-black border transition ${
+                                    page === 1
+                                        ? 'bg-amber-400 border-yellow-200 text-black shadow'
+                                        : 'bg-black/50 border-amber-500/40 text-amber-200 hover:bg-black/70'
+                                }`}
+                            >
+                                Bảng cầu lưới
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const TX_CHAT_CHANNEL_LABELS = {
+            all: { label: 'Chung', active: 'bg-sky-600 border-sky-300 text-white' },
+            wolves: { label: 'Ma Sói', active: 'bg-red-700 border-red-300 text-white' },
+            dead: { label: 'Chat Ma', active: 'bg-purple-700 border-purple-300 text-white' },
+            lovers: { label: 'Cặp Đôi', active: 'bg-pink-600 border-pink-300 text-white' },
+            brothers: { label: 'Anh Em', active: 'bg-indigo-600 border-indigo-300 text-white' },
+            jail: { label: 'Nhà Tù', active: 'bg-amber-600 border-amber-300 text-black' }
+        };
+
         const TaiXiuModal = ({
             isOpen,
             onClose,
@@ -3584,15 +4042,35 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             onHouseLogin,
             onHouseLogout,
             txRigMode = null,
-            onSetRigMode
+            onSetRigMode,
+            // V2.8.3: Props liên thông Chat Game Ma Sói
+            chatChannels = ['all'],
+            chatSendPermissions = { all: true },
+            chatMessages = [],
+            onSendChat,
+            activeChatChannel = 'all',
+            setActiveChatChannel
         }) => {
             const [selectedChip, setSelectedChip] = useState(25000);
-            const [panelView, setPanelView] = useState('table'); // 'table' | 'rank' | 'rules'
+            const [panelView, setPanelView] = useState('table'); // 'table' | 'rank' | 'rules' | 'chat'
+            const [soiCauOpen, setSoiCauOpen] = useState(false);
+            const [squeezeMode, setSqueezeMode] = useState(false); // false = Tự mở, true = Nặn bát bằng tay
+            const [bowlRevealedRound, setBowlRevealedRound] = useState(0);
+            const [bowlOffset, setBowlOffset] = useState({ x: 0, y: 0 });
+            const [isDraggingBowl, setIsDraggingBowl] = useState(false);
+            const dragStartRef = useRef(null);
+            const dishRef = useRef(null);
+
             const [showHouseLogin, setShowHouseLogin] = useState(false);
             const [houseUser, setHouseUser] = useState('');
             const [housePass, setHousePass] = useState('');
             const [houseErr, setHouseErr] = useState('');
             const [localLeft, setLocalLeft] = useState(txState?.timeLeft || 15);
+
+            // Chat trong Tài Xỉu (liên thông 100% chat Ma Sói)
+            const [chatDraft, setChatDraft] = useState('');
+            const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
+            const txChatEndRef = useRef(null);
 
             useEffect(() => {
                 if (txState && typeof txState.timeLeft === 'number') {
@@ -3605,6 +4083,38 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const tid = setInterval(() => setLocalLeft(s => (s > 0 ? s - 1 : 0)), 1000);
                 return () => clearInterval(tid);
             }, [isOpen, txState?.roundId, txState?.stage]);
+
+            // Reset vị trí bát nặn mỗi khi sang phiên mới hoặc chuyển trạng thái
+            useEffect(() => {
+                setBowlOffset({ x: 0, y: 0 });
+                setIsDraggingBowl(false);
+                dragStartRef.current = null;
+            }, [txState?.roundId, txState?.stage]);
+
+            // Nếu bật Nặn bát mà hết giờ chờ (<= 1s) -> tự mở bát để không lỡ kết quả
+            useEffect(() => {
+                if (txState?.stage === 'RESULT' && squeezeMode && localLeft <= 1) {
+                    setBowlRevealedRound(txState.roundId || 0);
+                }
+            }, [txState?.stage, txState?.roundId, squeezeMode, localLeft]);
+
+            const safeChannels = (Array.isArray(chatChannels) && chatChannels.length > 0) ? chatChannels : ['all'];
+            const currentChatCh = safeChannels.includes(activeChatChannel) ? activeChatChannel : safeChannels[0];
+            const visibleChatMsgs = useMemo(
+                () => (Array.isArray(chatMessages) ? chatMessages : []).filter(m => m && m.channel === currentChatCh).slice(-50),
+                [chatMessages, currentChatCh]
+            );
+            const totalChatCount = Array.isArray(chatMessages) ? chatMessages.length : 0;
+            const unreadBadge = panelView === 'chat' ? 0 : Math.max(0, totalChatCount - lastSeenChatCount);
+
+            useEffect(() => {
+                if (panelView === 'chat') {
+                    setLastSeenChatCount(totalChatCount);
+                    if (txChatEndRef.current) {
+                        txChatEndRef.current.scrollIntoView({ behavior: 'smooth' });
+                    }
+                }
+            }, [panelView, totalChatCount, currentChatCh]);
 
             if (!isOpen) return null;
             const st = txState || createInitialTxState();
@@ -3621,9 +4131,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const xiuCnt = countBySide('XIU');
             const baoCnt = countBySide('BAO');
             const canBet = st.stage === 'BETTING' && myBalance > 0;
-            const isTaiWin = st.stage === 'RESULT' && st.resultSide === 'TAI';
-            const isXiuWin = st.stage === 'RESULT' && st.resultSide === 'XIU';
-            const isBaoWin = st.stage === 'RESULT' && st.resultSide === 'BAO';
+
+            const isResultRevealed = st.stage === 'RESULT' && (!squeezeMode || bowlRevealedRound === st.roundId);
+            const isTaiWin = isResultRevealed && st.resultSide === 'TAI';
+            const isXiuWin = isResultRevealed && st.resultSide === 'XIU';
+            const isBaoWin = isResultRevealed && st.resultSide === 'BAO';
 
             const chips = [
                 { label: '10K', val: 10000, bg: 'from-sky-400 via-blue-600 to-blue-900 border-sky-200 text-white' },
@@ -3654,7 +4166,53 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             };
 
+            // Kéo bát để nặn xúc xắc (touch + chuột mượt trên iOS/Android/PC)
+            const handleBowlPointerDown = (e) => {
+                if (st.stage !== 'RESULT' || isResultRevealed) return;
+                e.preventDefault();
+                if (e.currentTarget.setPointerCapture) {
+                    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+                }
+                dragStartRef.current = { x: e.clientX - bowlOffset.x, y: e.clientY - bowlOffset.y };
+                setIsDraggingBowl(true);
+            };
+            const handleBowlPointerMove = (e) => {
+                if (!isDraggingBowl || !dragStartRef.current) return;
+                e.preventDefault();
+                const dx = e.clientX - dragStartRef.current.x;
+                const dy = e.clientY - dragStartRef.current.y;
+                setBowlOffset({ x: dx, y: dy });
+                const dishSize = dishRef.current ? dishRef.current.offsetWidth : 100;
+                const dist = Math.hypot(dx, dy);
+                if (dist >= dishSize * 0.48) {
+                    setIsDraggingBowl(false);
+                    dragStartRef.current = null;
+                    setBowlRevealedRound(st.roundId);
+                }
+            };
+            const handleBowlPointerUp = () => {
+                if (!isDraggingBowl) return;
+                setIsDraggingBowl(false);
+                dragStartRef.current = null;
+                const dishSize = dishRef.current ? dishRef.current.offsetWidth : 100;
+                const dist = Math.hypot(bowlOffset.x, bowlOffset.y);
+                if (dist >= dishSize * 0.42) {
+                    setBowlRevealedRound(st.roundId);
+                } else {
+                    setBowlOffset({ x: 0, y: 0 });
+                }
+            };
+
+            const handleTxChatSubmit = (e) => {
+                e.preventDefault();
+                const txt = chatDraft.trim();
+                if (!txt || !onSendChat || !chatSendPermissions?.[currentChatCh]) return;
+                onSendChat(currentChatCh, txt);
+                setChatDraft('');
+            };
+
             const diceList = st.dice || [4, 3, 2];
+            const recentBeads = (st.history || []).slice(-18);
 
             return (
                 <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
@@ -3671,8 +4229,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                             />
 
-                            {/* Cụm nút icon tròn góc trên trái: BXH & Luật kiếm tiền */}
-                            <div className="absolute top-[5%] left-[7%] z-20 flex items-center gap-1.5">
+                            {/* Cụm nút icon tròn góc trên trái: BXH, Luật, Chat Game */}
+                            <div className="absolute top-[5%] left-[6.5%] z-20 flex items-center gap-1.5">
                                 <button
                                     type="button"
                                     onClick={() => setPanelView(v => v === 'rank' ? 'table' : 'rank')}
@@ -3702,6 +4260,25 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 >
                                     <span className="text-[11px] font-black">?</span>
                                 </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setPanelView(v => v === 'chat' ? 'table' : 'chat')}
+                                    title="Chat Game Ma Sói (Tổng / Sói / Ma)"
+                                    className={`relative w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 flex items-center justify-center shadow-lg transition active:scale-90 ${
+                                        panelView === 'chat'
+                                            ? 'bg-gradient-to-b from-sky-300 to-blue-600 border-white text-white'
+                                            : 'bg-gradient-to-b from-slate-800 to-black border-amber-300/90 text-sky-300'
+                                    }`}
+                                >
+                                    <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                    </svg>
+                                    {unreadBadge > 0 && (
+                                        <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-red-600 border border-white text-[8px] font-black text-white flex items-center justify-center">
+                                            {unreadBadge > 9 ? '9+' : unreadBadge}
+                                        </span>
+                                    )}
+                                </button>
                             </div>
 
                             {/* Badge #phiên ngay dưới đôi xúc xắc đỉnh */}
@@ -3711,7 +4288,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             </div>
 
                             {/* Cụm nút icon tròn góc trên phải: Ổ khóa Nhà Cái (chỉ Host) & Đóng */}
-                            <div className="absolute top-[5%] right-[7%] z-20 flex items-center gap-1.5">
+                            <div className="absolute top-[5%] right-[6.5%] z-20 flex items-center gap-1.5">
                                 {isHost && (
                                     <button
                                         type="button"
@@ -3746,15 +4323,15 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             </div>
 
                             {/* CỘT TRÁI: TÀI */}
-                            <div className="absolute left-[8.5%] top-[24%] w-[28.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
+                            <div className="absolute left-[8.5%] top-[23%] w-[28.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
                                 <div className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-black text-amber-200 drop-shadow">
                                     <svg viewBox="0 0 24 24" className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300" fill="currentColor"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.33 0-6 1.67-6 3.5V19h12v-1.5c0-1.83-2.67-3.5-6-3.5z"/></svg>
                                     <span>{taiCnt}</span>
                                 </div>
-                                <div className={`text-3xl sm:text-5xl font-black tracking-tight leading-none tx-title-tai ${isTaiWin ? 'tx-win-glow' : ''}`}>
-                                    TÀI
-                                </div>
-                                <div className="w-full py-0.5 sm:py-1 px-1.5 rounded-md bg-gradient-to-b from-[#690707] via-[#3a0303] to-black border border-amber-400/90 shadow-[inset_0_1px_4px_rgba(0,0,0,0.85)]">
+                                <TaiXiuWordSvg variant="TAI" glow={isTaiWin} />
+                                <div className={`w-full py-0.5 sm:py-1 px-1.5 rounded-md bg-gradient-to-b from-[#690707] via-[#3a0303] to-black border shadow-[inset_0_1px_4px_rgba(0,0,0,0.85)] ${
+                                    myBet?.side === 'TAI' ? 'border-emerald-400' : 'border-amber-400/90'
+                                }`}>
                                     <div className="font-mono text-[11px] sm:text-sm font-black text-yellow-300 truncate">
                                         {formatMoneyDots(taiTotal)}
                                     </div>
@@ -3763,16 +4340,17 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     type="button"
                                     disabled={!canBet}
                                     onClick={() => handleBetClick('TAI')}
-                                    className={`w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition ${
-                                        myBet?.side === 'TAI' ? 'ring-2 ring-emerald-400' : ''
-                                    }`}
+                                    className="w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition"
                                 >
-                                    {myBet?.side === 'TAI' ? `+${formatMoneyVND(myBet.amount)}` : 'ĐẶT CƯỢC'}
+                                    ĐẶT CƯỢC
                                 </button>
                             </div>
 
                             {/* ĐĨA TRUNG TÂM KHỚP ĐÚNG VÒNG TRÒN MEDALLION CỦA ARTWORK */}
-                            <div className="absolute left-1/2 top-[51.5%] -translate-x-1/2 -translate-y-1/2 w-[23%] aspect-square z-10 rounded-full flex items-center justify-center">
+                            <div
+                                ref={dishRef}
+                                className="absolute left-1/2 top-[51.5%] -translate-x-1/2 -translate-y-1/2 w-[23%] aspect-square z-20 rounded-full flex items-center justify-center"
+                            >
                                 <div
                                     className="w-full h-full rounded-full relative flex items-center justify-center overflow-hidden border-2 border-amber-300/70"
                                     style={{
@@ -3789,16 +4367,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                                 00:{String(localLeft).padStart(2, '0')}
                                             </span>
                                         </div>
-                                    ) : st.stage === 'ROLLING' ? (
-                                        <div
-                                            className="w-[90%] h-[90%] rounded-full tx-bowl-shake flex flex-col items-center justify-center border-2 border-amber-200 shadow-[0_6px_16px_rgba(0,0,0,0.9)]"
-                                            style={{ background: 'radial-gradient(circle at 32% 28%, #fde047 0%, #b45309 45%, #1e1b4b 100%)' }}
-                                        >
-                                            <span className="w-2.5 h-2.5 rounded-full bg-yellow-200 animate-ping" />
-                                            <span className="mt-1 text-[8px] font-black uppercase text-amber-100">LẮC</span>
-                                        </div>
                                     ) : (
-                                        <div className="relative w-full h-full tx-dice-pop">
+                                        <div className={`relative w-full h-full ${isResultRevealed ? 'tx-dice-pop' : ''}`}>
                                             <div className="absolute top-[14%] left-[18%]">
                                                 <DiceFaceSvg value={diceList[0]} size="w-6 h-6 sm:w-9 sm:h-9" rotateDeg={-14} />
                                             </div>
@@ -3812,24 +4382,54 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     )}
                                 </div>
 
-                                {/* Vòng tròn tổng điểm nổi ngay viền đĩa khi mở bát */}
-                                {st.stage === 'RESULT' && (
-                                    <div className="absolute -bottom-1 -right-1 w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-gradient-to-b from-slate-800 to-black border-2 border-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.9)] flex items-center justify-center z-20">
+                                {/* Bát úp kéo nặn bằng tay (chỉ hiện khi bật chế độ Nặn & chưa mở bát) */}
+                                {st.stage === 'RESULT' && squeezeMode && !isResultRevealed && (
+                                    <div
+                                        onPointerDown={handleBowlPointerDown}
+                                        onPointerMove={handleBowlPointerMove}
+                                        onPointerUp={handleBowlPointerUp}
+                                        onPointerCancel={handleBowlPointerUp}
+                                        onDoubleClick={() => setBowlRevealedRound(st.roundId)}
+                                        style={{
+                                            transform: `translate(${bowlOffset.x}px, ${bowlOffset.y}px)`,
+                                            transition: isDraggingBowl ? 'none' : 'transform 0.22s ease-out',
+                                            touchAction: 'none',
+                                            background: 'radial-gradient(circle at 32% 28%, #fde68a 0%, #b45309 34%, #312e81 74%, #09071a 100%)'
+                                        }}
+                                        className="absolute inset-[-3%] rounded-full border-2 border-amber-300 shadow-[0_8px_22px_rgba(0,0,0,0.95)] cursor-grab active:cursor-grabbing flex flex-col items-center justify-center z-30"
+                                    >
+                                        <div className="w-[72%] h-[72%] rounded-full border border-amber-200/50 flex flex-col items-center justify-center bg-black/25">
+                                            <svg viewBox="0 0 24 24" className="w-5 h-5 sm:w-6 sm:h-6 text-amber-200 drop-shadow" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+                                                <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
+                                                <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+                                                <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+                                            </svg>
+                                            <span className="text-[7px] sm:text-[9px] font-black uppercase text-amber-100 tracking-wider mt-0.5">
+                                                Kéo nặn
+                                            </span>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Vòng tròn tổng điểm nổi ngay viền đĩa khi đã mở bát */}
+                                {isResultRevealed && (
+                                    <div className="absolute -bottom-1 -right-1 w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-gradient-to-b from-slate-800 to-black border-2 border-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.9)] flex items-center justify-center z-30">
                                         <span className="font-mono text-xs sm:text-sm font-black text-yellow-300">{st.resultSum}</span>
                                     </div>
                                 )}
                             </div>
 
                             {/* CỘT PHẢI: XỈU */}
-                            <div className="absolute right-[8.5%] top-[24%] w-[28.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
+                            <div className="absolute right-[8.5%] top-[23%] w-[28.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
                                 <div className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-black text-sky-200 drop-shadow">
                                     <svg viewBox="0 0 24 24" className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-300" fill="currentColor"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.33 0-6 1.67-6 3.5V19h12v-1.5c0-1.83-2.67-3.5-6-3.5z"/></svg>
                                     <span>{xiuCnt}</span>
                                 </div>
-                                <div className={`text-3xl sm:text-5xl font-black tracking-tight leading-none tx-title-xiu ${isXiuWin ? 'tx-win-glow' : ''}`}>
-                                    XỈU
-                                </div>
-                                <div className="w-full py-0.5 sm:py-1 px-1.5 rounded-md bg-gradient-to-b from-[#690707] via-[#3a0303] to-black border border-amber-400/90 shadow-[inset_0_1px_4px_rgba(0,0,0,0.85)]">
+                                <TaiXiuWordSvg variant="XIU" glow={isXiuWin} />
+                                <div className={`w-full py-0.5 sm:py-1 px-1.5 rounded-md bg-gradient-to-b from-[#690707] via-[#3a0303] to-black border shadow-[inset_0_1px_4px_rgba(0,0,0,0.85)] ${
+                                    myBet?.side === 'XIU' ? 'border-emerald-400' : 'border-amber-400/90'
+                                }`}>
                                     <div className="font-mono text-[11px] sm:text-sm font-black text-yellow-300 truncate">
                                         {formatMoneyDots(xiuTotal)}
                                     </div>
@@ -3838,22 +4438,42 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     type="button"
                                     disabled={!canBet}
                                     onClick={() => handleBetClick('XIU')}
-                                    className={`w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition ${
-                                        myBet?.side === 'XIU' ? 'ring-2 ring-emerald-400' : ''
-                                    }`}
+                                    className="w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition"
                                 >
-                                    {myBet?.side === 'XIU' ? `+${formatMoneyVND(myBet.amount)}` : 'ĐẶT CƯỢC'}
+                                    ĐẶT CƯỢC
                                 </button>
                             </div>
 
-                            {/* DẢI BI SOI CẦU ĐEN (TÀI) / TRẮNG (XỈU) / VÀNG (BÃO) NẰM GỌN TRONG RÃNH ĐÁY KHUNG BÀN */}
-                            <div className="absolute bottom-[9.5%] left-[12%] right-[12%] z-20 px-2 py-1 rounded-full bg-black/80 border border-amber-400/80 shadow-inner flex items-center gap-1 overflow-x-auto">
-                                {(st.history || []).length === 0 ? (
-                                    <span className="w-full text-center text-[9px] sm:text-[10px] text-amber-200/75 font-bold">Đen: Tài • Trắng: Xỉu • Vàng: Bão</span>
-                                ) : (st.history || []).map((h, i) => (
+                            {/* GÓC DƯỚI TRÁI: NÚT MỞ SOI CẦU 2 TRANG (ICON BIỂU ĐỒ VÀNG GIỐNG ẢNH MẪU) */}
+                            <button
+                                type="button"
+                                onClick={() => setSoiCauOpen(true)}
+                                title="Mở bảng Soi Cầu chi tiết"
+                                className="absolute bottom-[8%] left-[5.5%] z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 hover:from-yellow-200 border-2 border-amber-100 text-amber-950 flex items-center justify-center shadow-[0_3px_12px_rgba(245,158,11,0.65)] active:scale-90 transition"
+                            >
+                                <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                    <polyline points="3 17 9 11 13 15 21 7" />
+                                    <circle cx="3" cy="17" r="1.5" fill="currentColor" />
+                                    <circle cx="9" cy="11" r="1.5" fill="currentColor" />
+                                    <circle cx="13" cy="15" r="1.5" fill="currentColor" />
+                                    <circle cx="21" cy="7" r="1.5" fill="currentColor" />
+                                </svg>
+                            </button>
+
+                            {/* DẢI BI SOI CẦU ĐEN (TÀI) / TRẮNG (XỈU) / VÀNG (BÃO) — CHẠM VÀO CŨNG MỞ SOI CẦU */}
+                            <button
+                                type="button"
+                                onClick={() => setSoiCauOpen(true)}
+                                title="Chạm để xem Soi Cầu 2 trang"
+                                className="absolute bottom-[9%] left-[16%] right-[16%] z-20 px-2 py-1 rounded-full bg-black/80 hover:bg-black/90 border border-amber-400/80 shadow-inner flex items-center gap-1 overflow-x-auto transition"
+                            >
+                                {recentBeads.length === 0 ? (
+                                    <span className="w-full text-center text-[9px] sm:text-[10px] text-amber-200/80 font-bold">
+                                        Chạm để mở Soi Cầu • Đen: Tài • Trắng: Xỉu
+                                    </span>
+                                ) : recentBeads.map((h, i) => (
                                     <span
                                         key={h.roundId || i}
-                                        title={`Phiên #${h.roundId}: ${(h.dice || []).join('-')} (${h.sum} - ${h.side})`}
                                         className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full shrink-0 flex items-center justify-center text-[8px] font-black border border-white/30 ${
                                             h.side === 'TAI' ? 'tx-bead-tai text-amber-300' :
                                             h.side === 'XIU' ? 'tx-bead-xiu text-slate-900' :
@@ -3863,7 +4483,31 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         {h.side === 'BAO' ? 'B' : ''}
                                     </span>
                                 ))}
-                            </div>
+                            </button>
+
+                            {/* GÓC DƯỚI PHẢI: NÚT HÌNH BÀN TAY (CHẾ ĐỘ NẶN / TỰ MỞ BÁT GIỐNG ẢNH MẪU) */}
+                            <button
+                                type="button"
+                                onClick={() => setSqueezeMode(v => !v)}
+                                title={squeezeMode ? 'Đang bật: Tự nặn bát (chạm để chuyển Tự mở)' : 'Đang bật: Tự mở bát (chạm để bật Chế độ Nặn)'}
+                                className={`absolute bottom-[8%] right-[5.5%] z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-xl border-2 flex items-center justify-center shadow-lg active:scale-90 transition ${
+                                    squeezeMode
+                                        ? 'bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 border-white text-amber-950 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
+                                        : 'bg-gradient-to-b from-slate-800 to-black border-amber-400/80 text-amber-200/80'
+                                }`}
+                            >
+                                <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+                                    <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
+                                    <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+                                    <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+                                </svg>
+                                {squeezeMode && (
+                                    <span className="absolute -top-1.5 -right-1.5 px-1 py-0 rounded bg-red-600 border border-yellow-200 text-[7px] font-black text-white leading-tight">
+                                        NẶN
+                                    </span>
+                                )}
+                            </button>
                         </div>
 
                         {/* KHAY ĐIỀU KHIỂN DƯỚI BÀN: VÍ + BÃO x24 + PHỈNH POKER 3D */}
@@ -3876,18 +4520,23 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         {formatMoneyDots(myBalance)}đ
                                     </span>
                                 </div>
-                                <button
-                                    type="button"
-                                    disabled={!canBet}
-                                    onClick={() => handleBetClick('BAO')}
-                                    className={`px-3 py-1 rounded-full bg-gradient-to-b from-amber-700 to-amber-950 hover:from-amber-600 border border-amber-300 text-[11px] font-black text-yellow-200 flex items-center gap-1.5 active:scale-95 disabled:opacity-45 transition ${
-                                        isBaoWin ? 'tx-win-glow ring-2 ring-yellow-300' : ''
-                                    } ${myBet?.side === 'BAO' ? 'ring-2 ring-emerald-400' : ''}`}
-                                >
-                                    <span>BÃO x24</span>
-                                    <span className="font-mono text-white">{formatMoneyVND(baoTotal)}</span>
-                                    {baoCnt > 0 && <span className="text-[10px] text-amber-200">({baoCnt})</span>}
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-[10px] font-bold text-slate-400 hidden sm:inline">
+                                        {squeezeMode ? 'Nặn tay' : 'Tự mở'}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        disabled={!canBet}
+                                        onClick={() => handleBetClick('BAO')}
+                                        className={`px-3 py-1 rounded-full bg-gradient-to-b from-amber-700 to-amber-950 hover:from-amber-600 border border-amber-300 text-[11px] font-black text-yellow-200 flex items-center gap-1.5 active:scale-95 disabled:opacity-45 transition ${
+                                            isBaoWin ? 'tx-win-glow ring-2 ring-yellow-300' : ''
+                                        } ${myBet?.side === 'BAO' ? 'ring-2 ring-emerald-400' : ''}`}
+                                    >
+                                        <span>BÃO x24</span>
+                                        <span className="font-mono text-white">{formatMoneyVND(baoTotal)}</span>
+                                        {baoCnt > 0 && <span className="text-[10px] text-amber-200">({baoCnt})</span>}
+                                    </button>
+                                </div>
                             </div>
 
                             {myBalance <= 0 && !myBet ? (
@@ -3930,8 +4579,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </form>
                             )}
 
-                            {/* Kết quả trả thưởng phiên vừa mở */}
-                            {st.stage === 'RESULT' && Array.isArray(st.lastPayouts) && st.lastPayouts.length > 0 && (
+                            {/* Kết quả trả thưởng phiên vừa mở (ẩn khi đang chờ nặn bát) */}
+                            {isResultRevealed && Array.isArray(st.lastPayouts) && st.lastPayouts.length > 0 && (
                                 <div className="p-2 rounded-xl bg-black/60 border border-amber-500/35 space-y-0.5">
                                     <div className="text-[10px] font-black text-amber-300">Trả thưởng phiên #{st.roundId} ({diceList.join('-')} = {st.resultSum})</div>
                                     {st.lastPayouts.map((p, idx) => (
@@ -3942,6 +4591,78 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                             </span>
                                         </div>
                                     ))}
+                                </div>
+                            )}
+
+                            {/* KHUNG CHAT GAME MA SÓI ĐỒNG BỘ NGAY TRONG TÀI XỈU */}
+                            {panelView === 'chat' && (
+                                <div className="p-2.5 rounded-xl bg-slate-900/95 border border-sky-400/55 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1 overflow-x-auto">
+                                            {safeChannels.map(ch => {
+                                                const meta = TX_CHAT_CHANNEL_LABELS[ch] || { label: ch, active: 'bg-sky-600 border-sky-300 text-white' };
+                                                const isAct = currentChatCh === ch;
+                                                return (
+                                                    <button
+                                                        key={ch}
+                                                        type="button"
+                                                        onClick={() => setActiveChatChannel && setActiveChatChannel(ch)}
+                                                        className={`px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 transition ${
+                                                            isAct ? meta.active : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                                                        }`}
+                                                    >
+                                                        {meta.label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        <button type="button" onClick={() => setPanelView('table')} className="text-[10px] font-black text-slate-300 px-2 py-0.5 rounded bg-slate-800 shrink-0">Đóng</button>
+                                    </div>
+
+                                    <div className="h-36 overflow-y-auto rounded-lg bg-black/75 border border-slate-800 p-2 space-y-1.5 text-xs select-text">
+                                        {visibleChatMsgs.length === 0 ? (
+                                            <div className="h-full flex items-center justify-center text-[11px] text-slate-500 italic">
+                                                Chưa có tin nhắn nào trong kênh này...
+                                            </div>
+                                        ) : visibleChatMsgs.map((m, idx) => (
+                                            <div key={m.id || idx} className="leading-snug">
+                                                {m.isSystem ? (
+                                                    <span className="text-[11px] text-amber-300/90 italic">{m.text}</span>
+                                                ) : (
+                                                    <>
+                                                        <span className={`font-black mr-1.5 ${m.senderName === myName ? 'text-emerald-400' : 'text-sky-300'}`}>
+                                                            {m.senderName}:
+                                                        </span>
+                                                        <span className="text-slate-100 break-words">{m.text}</span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        ))}
+                                        <div ref={txChatEndRef} />
+                                    </div>
+
+                                    {chatSendPermissions?.[currentChatCh] ? (
+                                        <form onSubmit={handleTxChatSubmit} className="flex items-center gap-1.5">
+                                            <input
+                                                type="text"
+                                                value={chatDraft}
+                                                onChange={(e) => setChatDraft(e.target.value)}
+                                                placeholder={`Nhắn vào kênh ${(TX_CHAT_CHANNEL_LABELS[currentChatCh] || {}).label || currentChatCh}...`}
+                                                className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white outline-none focus:border-sky-400"
+                                            />
+                                            <button
+                                                type="submit"
+                                                disabled={!chatDraft.trim()}
+                                                className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-xs font-black text-slate-950 transition"
+                                            >
+                                                Gửi
+                                            </button>
+                                        </form>
+                                    ) : (
+                                        <div className="text-[10px] text-slate-400 italic text-center py-0.5">
+                                            Kênh này hiện chỉ xem (đang khóa chat theo luật Ma Sói).
+                                        </div>
+                                    )}
                                 </div>
                             )}
 
@@ -4018,6 +4739,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </div>
                             )}
                         </div>
+
+                        {/* POPUP SOI CẦU 2 TRANG */}
+                        <TaiXiuSoiCauModal
+                            isOpen={soiCauOpen}
+                            onClose={() => setSoiCauOpen(false)}
+                            history={st.history || []}
+                        />
                     </div>
                 </div>
             );
@@ -5539,6 +6267,23 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         onHouseLogout={onHouseLogout}
                         txRigMode={txRigMode}
                         onSetRigMode={onSetRigMode}
+                        chatChannels={allowedChannels}
+                        chatSendPermissions={roomState?.sendPermissions || { all: true }}
+                        chatMessages={[...(roomState?.chatMessages || []), ...optimisticChats.filter(m => !serverIds.has(m.id))]}
+                        onSendChat={(ch, txt) => {
+                            if (!onSendChat) return;
+                            const clientMsgId = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+                            setOptimisticChats(prev => [...prev.slice(-20), {
+                                id: clientMsgId,
+                                channel: ch,
+                                senderName: myName,
+                                text: txt,
+                                ts: Date.now()
+                            }]);
+                            onSendChat(ch, txt, clientMsgId);
+                        }}
+                        activeChatChannel={activeChatChannel}
+                        setActiveChatChannel={setActiveChatChannel}
                     />
 
                     {/* V2.7: POPUP LỜI TRĂN TRỐI 15 GIÂY REALTIME (HIỆN GIỮA MÀN HÌNH CHO DÂN CÒN SỐNG) */}
@@ -7018,10 +7763,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         if (prev.timeLeft > 1) {
                             return { ...prev, timeLeft: prev.timeLeft - 1 };
                         }
-                        if (prev.stage === 'BETTING') {
-                            return { ...prev, stage: 'ROLLING', timeLeft: 2 };
-                        }
-                        if (prev.stage === 'ROLLING') {
+                        if (prev.stage === 'BETTING' || prev.stage === 'ROLLING') {
                             const rig = txRigModeRef.current;
                             const dice = rollTaiXiuDice(rig);
                             const sum = dice[0] + dice[1] + dice[2];
@@ -7057,11 +7799,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 setWalletLedger(ledger);
                                 saveWalletLedger(ledger);
                             }
-                            const nextHist = [...(prev.history || []), { roundId: prev.roundId, dice, sum, side: resSide }].slice(-15);
+                            const nextHist = [...(prev.history || []), { roundId: prev.roundId, dice, sum, side: resSide }].slice(-100);
                             return {
                                 ...prev,
                                 stage: 'RESULT',
-                                timeLeft: 5,
+                                timeLeft: 8,
                                 dice,
                                 resultSum: sum,
                                 resultSide: resSide,
@@ -13802,6 +14544,12 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 onHouseLogout={() => { setTxHouseAuthed(false); setTxRigMode(null); }}
                                 txRigMode={txRigMode}
                                 onSetRigMode={(m) => setTxRigMode(m)}
+                                chatChannels={['all', 'wolves', 'lovers', 'brothers', 'dead']}
+                                chatSendPermissions={{ all: true, wolves: true, lovers: true, brothers: true, dead: true }}
+                                chatMessages={chatMessages}
+                                onSendChat={handleHostSendChat}
+                                activeChatChannel={activeChatChannel}
+                                setActiveChatChannel={setActiveChatChannel}
                             />
                         );
                     })()}
