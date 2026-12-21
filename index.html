@@ -4264,9 +4264,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 ? (st.history || []).filter(h => h.roundId !== st.roundId)
                 : (st.history || []);
             const recentBeads = visibleHistory.slice(-24);
-            const myPayoutObj = (Array.isArray(st.lastPayouts) && myKey)
-                ? st.lastPayouts.find(p => normalizeWalletKey(p.name) === myKey)
-                : null;
+            const myPayoutList = (Array.isArray(st.lastPayouts) && myKey)
+                ? st.lastPayouts.filter(p => normalizeWalletKey(p.name) === myKey)
+                : [];
+            const myNetDelta = myPayoutList.reduce((acc, p) => acc + (p.delta || 0), 0);
+            const myPayoutObj = myPayoutList.length > 0 ? { delta: myNetDelta } : null;
 
             // Tính tiền thắng của riêng mình ở phiên hiện tại để bắn hiệu ứng +TIỀN nảy lên giữa màn hình (đặt TRÊN early return để tuân thủ Rules of Hooks!)
             useEffect(() => {
@@ -4291,7 +4293,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             if (!isOpen) return null;
             const betsObj = st.bets || {};
             const allBets = Object.values(betsObj);
-            const myBet = myKey ? betsObj[myKey] : null;
+            const myTaiBet = myKey ? betsObj[`${myKey}::TAI`] : null;
+            const myXiuBet = myKey ? betsObj[`${myKey}::XIU`] : null;
+            const myBaoBet = myKey ? betsObj[`${myKey}::BAO`] : null;
+            const myBet = myTaiBet || myXiuBet || myBaoBet || (myKey ? betsObj[myKey] : null);
             const sumBySide = (side) => allBets.filter(b => b.side === side).reduce((acc, b) => acc + (b.amount || 0), 0);
             const countBySide = (side) => allBets.filter(b => b.side === side).length;
             const taiTotal = sumBySide('TAI');
@@ -4300,7 +4305,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const taiCnt = countBySide('TAI');
             const xiuCnt = countBySide('XIU');
             const baoCnt = countBySide('BAO');
-            const canBet = st.stage === 'BETTING' && myBalance > 0;
+            const isBetLocked5s = st.stage === 'BETTING' && ((typeof st.timeLeft === 'number' ? st.timeLeft : localLeft) <= 5);
+            const canBet = st.stage === 'BETTING' && !isBetLocked5s && myBalance > 0;
             const isTaiWin = isResultRevealed && st.resultSide === 'TAI';
             const isXiuWin = isResultRevealed && st.resultSide === 'XIU';
             const isBaoWin = isResultRevealed && st.resultSide === 'BAO';
@@ -4491,7 +4497,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </div>
                                 <TaiXiuWordSvg variant="TAI" glow={isTaiWin} />
                                 <div className={`w-full py-0.5 sm:py-1 px-1.5 rounded-md bg-gradient-to-b from-[#690707] via-[#3a0303] to-black border shadow-[inset_0_1px_4px_rgba(0,0,0,0.85)] ${
-                                    myBet?.side === 'TAI' ? 'border-emerald-400' : 'border-amber-400/90'
+                                    myTaiBet ? 'border-emerald-400' : 'border-amber-400/90'
                                 }`}>
                                     <div className="font-mono text-[11px] sm:text-sm font-black text-yellow-300 truncate">
                                         {formatMoneyDots(taiTotal)}
@@ -4503,7 +4509,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     onClick={() => handleBetClick('TAI')}
                                     className="w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition"
                                 >
-                                    ĐẶT CƯỢC
+                                    {isBetLocked5s ? 'KHÓA CƯỢC' : 'ĐẶT CƯỢC'}
                                 </button>
                             </div>
 
@@ -4613,7 +4619,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </div>
                                 <TaiXiuWordSvg variant="XIU" glow={isXiuWin} />
                                 <div className={`w-full py-0.5 sm:py-1 px-1.5 rounded-md bg-gradient-to-b from-[#690707] via-[#3a0303] to-black border shadow-[inset_0_1px_4px_rgba(0,0,0,0.85)] ${
-                                    myBet?.side === 'XIU' ? 'border-emerald-400' : 'border-amber-400/90'
+                                    myXiuBet ? 'border-emerald-400' : 'border-amber-400/90'
                                 }`}>
                                     <div className="font-mono text-[11px] sm:text-sm font-black text-yellow-300 truncate">
                                         {formatMoneyDots(xiuTotal)}
@@ -4625,7 +4631,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     onClick={() => handleBetClick('XIU')}
                                     className="w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition"
                                 >
-                                    ĐẶT CƯỢC
+                                    {isBetLocked5s ? 'KHÓA CƯỢC' : 'ĐẶT CƯỢC'}
                                 </button>
                             </div>
 
@@ -4730,7 +4736,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         onClick={() => handleBetClick('BAO')}
                                         className={`px-3 py-1 rounded-full bg-gradient-to-b from-amber-700 to-amber-950 hover:from-amber-600 border border-amber-300 text-[11px] font-black text-yellow-200 flex items-center gap-1.5 active:scale-95 disabled:opacity-45 transition ${
                                             isBaoWin ? 'tx-win-glow ring-2 ring-yellow-300' : ''
-                                        } ${myBet?.side === 'BAO' ? 'ring-2 ring-emerald-400' : ''}`}
+                                        } ${myBaoBet ? 'ring-2 ring-emerald-400' : ''}`}
                                     >
                                         <span>BÃO x24</span>
                                         <span className="font-mono text-white">{formatMoneyVND(baoTotal)}</span>
@@ -8306,7 +8312,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         if (topic === TX_GLOBAL_BET_TOPIC && data && data.roundId && data.userKey && data.side && data.amount > 0) {
                             setGlobalTxBetsByRound(prev => {
                                 const rMap = { ...(prev[data.roundId] || {}) };
-                                rMap[data.userKey] = { name: data.name, side: data.side, amount: data.amount };
+                                const entryKey = `${data.userKey}::${data.side}`;
+                                rMap[entryKey] = { name: data.name, side: data.side, amount: data.amount };
                                 return { [data.roundId]: rMap, ...(prev[data.roundId - 1] ? { [data.roundId - 1]: prev[data.roundId - 1] } : {}) };
                             });
                         } else if (topic === TX_GLOBAL_RIG_TOPIC && data && data.roundId && data.rigMode) {
@@ -8437,9 +8444,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     const payouts = [];
                     const acc = activeAccountRef.current;
                     const accKey = acc ? normalizeWalletKey(acc.displayName || acc.username) : '';
-                    Object.keys(roundBets).forEach(uk => {
-                        const b = roundBets[uk];
+                    let myTotalWinReturn = 0;
+                    Object.keys(roundBets).forEach(entryKey => {
+                        const b = roundBets[entryKey];
                         if (!b || !b.amount) return;
+                        const uk = entryKey.includes('::') ? entryKey.split('::')[0] : entryKey;
                         let netDelta = -b.amount;
                         let winReturn = 0;
                         if (resSide === 'BAO' && b.side === 'BAO') {
@@ -8450,13 +8459,15 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             netDelta = b.amount;
                         }
                         payouts.push({ name: b.name, side: b.side, amount: b.amount, delta: netDelta });
-                        if (info.stage === 'RESULT' && globalTxSettledRoundRef.current !== info.roundId && acc && uk === accKey && winReturn > 0) {
-                            globalTxSettledRoundRef.current = info.roundId;
-                            syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + winReturn }, true);
+                        if (acc && uk === accKey && winReturn > 0) {
+                            myTotalWinReturn += winReturn;
                         }
                     });
                     if (info.stage === 'RESULT' && globalTxSettledRoundRef.current !== info.roundId) {
                         globalTxSettledRoundRef.current = info.roundId;
+                        if (acc && myTotalWinReturn > 0) {
+                            syncAccountUpdate({ ...acc, balance: (acc.balance || 0) + myTotalWinReturn }, true);
+                        }
                     }
 
                     setTxState({
@@ -8482,21 +8493,21 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 const amt = Math.floor(Number(amount) || 0);
                 if (amt <= 0 || amt > (acc.balance || 0)) return;
                 const info = getGlobalTxRoundInfo(Date.now());
-                if (info.stage !== 'BETTING') return;
+                // Khóa cược trong 5 giây cuối trước khi mở bát
+                if (info.stage !== 'BETTING' || info.timeLeft <= 5) return;
                 const displayN = acc.displayName || acc.username;
                 const userKey = normalizeWalletKey(displayN);
-                const curBet = (globalTxBetsRef.current[info.roundId] || {})[userKey];
-                // Không cho đặt 2 cửa ngược nhau trong cùng 1 phiên để tránh mất tiền cược cửa cũ
-                if (curBet && curBet.side !== side) return;
+                const entryKey = `${userKey}::${side}`;
+                const curBet = (globalTxBetsRef.current[info.roundId] || {})[entryKey];
                 const nextAmt = curBet ? (curBet.amount + amt) : amt;
 
                 // Trừ tiền trực tiếp khỏi ví tài khoản cá nhân
                 syncAccountUpdate({ ...acc, balance: Math.max(0, (acc.balance || 0) - amt) }, true);
 
-                // Cập nhật cục bộ + phát sóng toàn cầu qua MQTT
+                // Cập nhật cục bộ (hỗ trợ đánh cân 2 cửa TÀI + XỈU + BÃO độc lập) + phát sóng toàn cầu qua MQTT
                 setGlobalTxBetsByRound(prev => ({
                     ...prev,
-                    [info.roundId]: { ...(prev[info.roundId] || {}), [userKey]: { name: displayN, side, amount: nextAmt } }
+                    [info.roundId]: { ...(prev[info.roundId] || {}), [entryKey]: { name: displayN, side, amount: nextAmt } }
                 }));
                 if (globalMqttRef.current && globalMqttRef.current.connected) {
                     try {
