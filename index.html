@@ -1212,22 +1212,11 @@
                 if (jp) extraLogs.push(`⛓️ Cai Ngục đã nhốt ${jp.name} vào ngục đêm nay (miễn nhiễm Sói cắn & khóa kỹ năng).`);
             }
 
-            // V2.3.3: Áp dụng khóa kỹ năng của Nguyệt Nữ cho cả chế độ Đêm Đồng Thời (Online)
+            // V2.6.3: Nguyệt Nữ dùng chung nullifyNightSkillOf (khóa đủ cả Kẻ Phóng Hỏa & Sói Phù Phép)
             if (nightData.mutedId !== null && nightData.mutedId !== undefined) {
-                const mutedP = current.find(p => p.id === nightData.mutedId && p.isAlive);
-                if (mutedP && mutedP.role) {
-                    const mrid = mutedP.role.id;
-                    if (mrid === 'bao_ve') nightData.protectId = null;
-                    else if (mrid === 'phu_thuy') { nightData.witchHealId = null; nightData.witchPoisonId = null; }
-                    else if (mrid === 'duoc_si') { nightData.apothecarySleepId = null; nightData.apothecaryRestoreId = null; }
-                    else if (mrid === 'con_qua') nightData.ravenId = null;
-                    else if (mrid === 'thay_thoi_mien') nightData.hypnotizeId = null;
-                    else if (mrid === 'thoi_sao') nightData.charmIds = [];
-                    else if (mrid === 'soi_trum') nightData.bossExtraKillId = null;
-                    else if (mrid === 'soi_lay_nhiem') nightData.devilConvert = false;
-                    else if (mrid === 'soi_lua') nightData.stripSkillId = null;
-                    else if (mrid === 'soi_trang') nightData.whiteWolfKillId = null;
-                    extraLogs.push(`🌙 Nguyệt Nữ đã vô hiệu hóa kỹ năng đêm nay của ${mutedP.name}.`);
+                const mutedP = nullifyNightSkillOf(nightData.mutedId);
+                if (mutedP) {
+                    extraLogs.push(`Nguyệt Nữ đã vô hiệu hóa kỹ năng đêm nay của ${mutedP.name}.`);
                 }
             }
 
@@ -1855,7 +1844,10 @@
                     dousedCount: rid === 'ke_phong_hoa' ? (gameState?.dousedIds || []).filter(did => players.some(p => p.id === did && p.isAlive)).length : 0,
                     douseId: nightData?.douseId ?? null,
                     igniteArson: !!nightData?.igniteArson,
-                    lastDeadNames: rid === 'goi_hon' ? (gameState?.lastDeadNames || []) : []
+                    lastDeadNames: rid === 'goi_hon' ? (gameState?.lastDeadNames || []) : [],
+                    deadPlayers: rid === 'goi_hon'
+                        ? players.filter(p => !p.isAlive).map(p => ({ id: p.id, seat: p.id + 1, name: p.name }))
+                        : []
                 }
             };
         };
@@ -1865,7 +1857,8 @@
             (players || []).forEach(p => {
                 if (!p.isAlive) return;
                 const t = getPlayerSimultaneousNightTask(p, players, gameState, nightData, nightCount, nightSubStage, wolfBallots, nightSubmissions);
-                if (t && !t.strippedNotice && !t.disabledByElder && t.actionType !== 'lovers_info' && t.actionType !== 'medium_info') {
+                if (t && !t.strippedNotice && !t.disabledByElder && t.actionType !== 'lovers_info') {
+                    if (t.actionType === 'medium_info' && !(t.extraData?.deadPlayers?.length > 0)) return;
                     list.push({ player: p, task: t });
                 }
             });
@@ -1986,6 +1979,7 @@
                     }
                 }
                 if (knownTeamBadge) item.knownTeamBadge = knownTeamBadge;
+                if (isKnownWolfAlly) item.isWolfAlly = true;
                 if (revealExactRole && p.role) {
                     item.role = p.role.id;
                     if (p.faction) item.faction = p.faction;
@@ -2188,6 +2182,15 @@
                         mode: 'pick_target',
                         active: !!jailedP,
                         validIds: players.filter(p => p.isAlive && p.id !== viewerId).map(p => p.id)
+                    });
+                }
+                if (vRoleId === 'nguoi_loan_tin' && !vDisabled && dayStage !== 'LAST_WORDS' && (gameState.heraldLastDay || 0) < nightCount) {
+                    daySkills.push({
+                        kind: 'herald_event',
+                        label: 'Loan Tin: Chọn sự kiện hôm nay',
+                        mode: 'herald_menu',
+                        hasRaven: gameState.ravenTargetId !== null && gameState.ravenTargetId !== undefined,
+                        canDoubleLynch: maxLynchToday < 2
                     });
                 }
             }
@@ -3127,6 +3130,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             scapegoatCursedId: null,
             charmedIds: [],
             assassinPoints: 0,
+            heraldLastDay: 0,
             lastDeadNames: [],
             pendingAvengerIds: [],
             pendingHunterIds: [],
@@ -3136,6 +3140,35 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 { roleId: 'bao_ve', used: false },
                 { roleId: 'con_qua', used: false }
             ]
+        };
+
+        // V2.6.3: Khởi tạo đồng bộ trạng thái đầu ván (Kẻ Săn Đầu Người, Bô Lão, Trưởng Làng) cho cả Online & Offline
+        const buildInitialMatchGameState = (seatedPlayers, baseGS = INITIAL_GAME_STATE) => {
+            const initGS = { ...INITIAL_GAME_STATE, ...(baseGS || {}) };
+            const initialHints = {};
+            const initialHistory = {};
+            if (seatedPlayers.some(p => p.role?.id === 'bo_lao')) {
+                const randOrder = shuffleArray(seatedPlayers.map(p => p.id));
+                const half = Math.ceil(randOrder.length / 2);
+                const sMap = {};
+                randOrder.forEach((pid, idx) => { sMap[pid] = idx < half ? 'A' : 'B'; });
+                initGS.sectGroups = sMap;
+            }
+            const mayorHolder = seatedPlayers.find(p => p.role?.id === 'truong_lang');
+            if (mayorHolder) initGS.mayorId = mayorHolder.id;
+            const hhHolder = seatedPlayers.find(p => p.role?.id === 'san_dau_nguoi');
+            if (hhHolder) {
+                const villPool = seatedPlayers.filter(p => p.id !== hhHolder.id && p.faction === 'Dân');
+                const fallbackPool = seatedPlayers.filter(p => p.id !== hhHolder.id && !isWolfFaction(p));
+                const pickedTarget = pickRandom(villPool.length ? villPool : fallbackPool);
+                if (pickedTarget) {
+                    initGS.headhunterTargetId = pickedTarget.id;
+                    const hhMsg = `Mục tiêu truy nã của bạn: ${pickedTarget.name} (#${pickedTarget.id + 1}). Lừa cả làng treo cổ người này để thắng ngay!`;
+                    initialHints[hhHolder.id] = hhMsg;
+                    initialHistory[hhHolder.id] = [hhMsg];
+                }
+            }
+            return { initGS, initialHints, initialHistory };
         };
 
         // Helper đọc dữ liệu đã lưu từ localStorage
@@ -3992,6 +4025,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const [vpBox, setVpBox] = useState(null);
             const [seerTileReveal, setSeerTileReveal] = useState(null); // { targetId, roleId, roleName, isWolf, fading }
             const lastSeerTsRef = useRef(0);
+            const [scanPopup, setScanPopup] = useState(null); // V2.6.3: Popup kết quả soi cho Thám Tử / Hồ Ly / Cô Gái Digan
+            const lastScanPopupTsRef = useRef(0);
+            const [heraldMenuOpen, setHeraldMenuOpen] = useState(false);
             const inlineChatEndRef = useRef(null);
             const prevPublicAliveRef = useRef({});
             const flashDeadTimersRef = useRef({});
@@ -4281,9 +4317,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         if (!wa.hasWolfSeerSkill || wa.wolfSeerUsedTonight || optimisticLockedStepKey === `${activeTurn.stepKey}_wolf_see`) return false;
                         return !p.isSelf;
                     }
-                    if (wolfSkillMode === 'white') return !p.isSelf && !!p.knownTeamBadge; // Sói Trắng cắn Sói khác
-                    if (wolfSkillMode === 'shaman') return !p.isSelf && !p.knownTeamBadge && p.id !== wa.lastShamanHexId;
-                    if (wolfSkillMode === 'fire' || wolfSkillMode === 'boss') return !p.isSelf && !p.knownTeamBadge;
+                    if (wolfSkillMode === 'white') return !p.isSelf && !!p.isWolfAlly; // Sói Trắng chỉ cắn đồng đội Sói
+                    if (wolfSkillMode === 'shaman') return !p.isSelf && !p.isWolfAlly && p.id !== wa.lastShamanHexId;
+                    if (wolfSkillMode === 'fire' || wolfSkillMode === 'boss') return !p.isSelf && !p.isWolfAlly;
                     if (wa.canBite === false) return false;
                     return !(activeTurn.disabledIds || []).includes(p.id);
                 }
@@ -4443,6 +4479,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             if (prev.includes(p.id)) return prev.filter(id => id !== p.id);
                             const next = prev.length >= reqCount ? [...prev.slice(-(reqCount - 1)), p.id] : [...prev, p.id];
                             if (next.length === reqCount) {
+                                if (activeTurn.effect === 'detective_pair') {
+                                    setOptimisticLockedStepKey(activeTurn.stepKey);
+                                    setOptimisticScanStatus('Đang đối chiếu phe 2 người vừa chọn...');
+                                }
                                 onSendNightAction({
                                     stepKey: activeTurn.stepKey,
                                     stepId: activeTurn.stepId,
@@ -4520,6 +4560,18 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }, 2520));
                 return () => timers.forEach(clearTimeout);
             }, [roomState?.lastSeerReveal?.ts]);
+
+            // V2.6.3: Popup kết quả soi trực quan cho Thám Tử / Hồ Ly / Cô Gái Digan
+            useEffect(() => {
+                const sp = roomState?.lastScanPopup;
+                if (!sp || !sp.ts || sp.ts === lastScanPopupTsRef.current) return;
+                lastScanPopupTsRef.current = sp.ts;
+                setScanPopup(sp);
+                const tid = setTimeout(() => {
+                    setScanPopup(prev => (prev && prev.ts === sp.ts ? null : prev));
+                }, 6500);
+                return () => clearTimeout(tid);
+            }, [roomState?.lastScanPopup?.ts]);
 
             const inActiveMatch = publicPlayers.length > 0 && phase !== 'SETUP_DECK' && phase !== 'HOST_LOBBY' && phase !== 'SETUP_SEATS';
             const closeRoleIntroNow = () => {
@@ -4620,6 +4672,55 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </p>
                                 <div className="text-[11px] text-gray-400">Chạm để đóng và xem khung chat</div>
                             </div>
+                        </div>
+                    )}
+
+                    {/* V2.6.3: POPUP KẾT QUẢ SOI CHO THÁM TỬ / HỒ LY / CÔ GÁI DIGAN */}
+                    {scanPopup && (
+                        <div
+                            onClick={() => setScanPopup(null)}
+                            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-5 cursor-pointer"
+                        >
+                            {(() => {
+                                const isAlert = !!scanPopup.isWolfAlert || (scanPopup.kind === 'detective' && !scanPopup.positive);
+                                const borderCls = isAlert
+                                    ? 'from-red-950 via-slate-950 to-black border-red-400/90 shadow-[0_0_45px_rgba(239,68,68,0.5)]'
+                                    : 'from-emerald-950 via-slate-950 to-black border-emerald-400/90 shadow-[0_0_45px_rgba(16,185,129,0.5)]';
+                                const badgeCls = isAlert
+                                    ? 'bg-red-500/20 border-red-400 text-red-200'
+                                    : 'bg-emerald-500/20 border-emerald-400 text-emerald-200';
+                                return (
+                                    <div className={`w-full max-w-sm p-6 rounded-3xl bg-gradient-to-b border-2 text-center space-y-3.5 ${borderCls}`}>
+                                        <div className="mx-auto w-12 h-12 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
+                                            <svg viewBox="0 0 24 24" className={`w-7 h-7 ${isAlert ? 'text-red-300' : 'text-emerald-300'}`} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <circle cx="11" cy="11" r="7" />
+                                                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                                            </svg>
+                                        </div>
+                                        <div className="text-[11px] font-black uppercase tracking-[0.2em] text-amber-300">
+                                            {scanPopup.title || 'KẾT QUẢ SOI'}
+                                        </div>
+                                        {Array.isArray(scanPopup.targets) && scanPopup.targets.length > 0 && (
+                                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                                                {scanPopup.targets.map((t, idx) => (
+                                                    <span key={idx} className="px-2.5 py-1 rounded-xl bg-slate-900/90 border border-white/20 text-xs font-black text-white">
+                                                        #{t.seat} {t.name}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        )}
+                                        <div className={`inline-block px-4 py-2 rounded-2xl border-2 text-lg font-black uppercase tracking-wide ${badgeCls}`}>
+                                            {scanPopup.verdict}
+                                        </div>
+                                        {scanPopup.subtext && (
+                                            <p className="text-xs text-gray-200 leading-relaxed bg-white/5 border border-white/10 rounded-xl p-2.5">
+                                                {scanPopup.subtext}
+                                            </p>
+                                        )}
+                                        <div className="text-[11px] text-gray-400">Chạm bất kỳ đâu để đóng</div>
+                                    </div>
+                                );
+                            })()}
                         </div>
                     )}
 
@@ -5143,6 +5244,12 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                                         {displayVoteCount}
                                                     </span>
                                                 )}
+                                                {p.isHeadhunterTarget && (
+                                                    <span className="absolute top-0 left-0 bg-amber-500 text-black rounded-full px-1.5 py-0.5 text-[8px] font-black border border-white shadow inline-flex items-center gap-0.5">
+                                                        <svg viewBox="0 0 24 24" className="w-2.5 h-2.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2.5" /></svg>
+                                                        Mục tiêu
+                                                    </span>
+                                                )}
                                                 {phase === 'NIGHT' && displayWolfVoteCount > 0 && p.isAlive && (
                                                     <span className="absolute top-0 right-0 bg-red-700 text-white rounded-full px-1.5 py-0.2 text-[9px] font-black border border-orange-300 shadow">
                                                         Sói {displayWolfVoteCount}
@@ -5236,7 +5343,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             activeTurn.actionType === 'faction_pick' ||
                             activeTurn.actionType === 'avenger_pick' ||
                             activeTurn.actionType === 'thief_pick' ||
-                            activeTurn.actionType === 'actor_pick';
+                            activeTurn.actionType === 'actor_pick' ||
+                            activeTurn.actionType === 'medium_info';
                         if (!hasSecondary) return null;
 
                         return (
@@ -5424,6 +5532,54 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         {item.name}{item.used ? ' (Đã dùng)' : ''}
                                     </button>
                                 ))}
+
+                                {activeTurn.actionType === 'medium_info' && (() => {
+                                    const deadList = activeTurn.extraData?.deadPlayers || [];
+                                    if (activeTurn.mySubmission || optimisticLockedStepKey === activeTurn.stepKey) {
+                                        return <span className="text-[11px] font-black text-emerald-300">Đã gọi hồn đêm nay — xem kết quả ở thông báo trên</span>;
+                                    }
+                                    if (deadList.length === 0) {
+                                        return <span className="text-[10px] font-bold text-gray-400">Chưa có người chết để gọi hồn trong đêm nay.</span>;
+                                    }
+                                    return (
+                                        <>
+                                            <span className="text-[10px] font-bold text-purple-200">Chọn 1 linh hồn để soi vai:</span>
+                                            {deadList.map(dp => (
+                                                <button
+                                                    key={dp.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setOptimisticLockedStepKey(activeTurn.stepKey);
+                                                        setOptimisticScanStatus(`Đang gọi hồn #${dp.seat} ${dp.name}...`);
+                                                        onSendNightAction({ stepKey: activeTurn.stepKey, stepId: 'goi_hon', actionType: 'medium_info', targetId: dp.id });
+                                                    }}
+                                                    className="px-2.5 py-1 rounded-lg bg-purple-700 hover:bg-purple-600 border border-purple-400/70 text-white text-[10px] font-black"
+                                                >
+                                                    #{dp.seat} {dp.name}
+                                                </button>
+                                            ))}
+                                        </>
+                                    );
+                                })()}
+                            </div>
+                        );
+                    })()}
+
+                    {/* V2.6.3: THANH NHẮC MỤC TIÊU CỐ ĐỊNH CHO KẺ SĂN ĐẦU NGƯỜI */}
+                    {inActiveMatch && myPlayer?.isAlive && myPlayer?.role?.id === 'san_dau_nguoi' && (() => {
+                        const hhTarget = publicPlayers.find(p => p.isHeadhunterTarget);
+                        if (!hhTarget) return null;
+                        return (
+                            <div className="mx-1.5 my-0.5 px-2.5 py-1 rounded-lg bg-amber-950/90 border border-amber-400/80 flex items-center gap-2 shrink-0">
+                                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-amber-300 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                    <circle cx="12" cy="12" r="8" />
+                                    <circle cx="12" cy="12" r="3" />
+                                    <line x1="12" y1="2" x2="12" y2="5" />
+                                    <line x1="12" y1="19" x2="12" y2="22" />
+                                </svg>
+                                <span className="text-[11px] font-black text-amber-100 truncate">
+                                    Mục tiêu truy nã: #{hhTarget.seatNumber} {hhTarget.name} — Lừa cả làng treo cổ người này để thắng ngay!
+                                </span>
                             </div>
                         );
                     })()}
@@ -5459,6 +5615,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         onClick={() => {
                                             if (sk.mode === 'pick_target') {
                                                 setArmedDaySkill(isArmed ? null : sk.kind);
+                                            } else if (sk.mode === 'herald_menu') {
+                                                setHeraldMenuOpen(v => !v);
                                             } else {
                                                 onSendDayAction && onSendDayAction({ kind: sk.kind });
                                             }
@@ -5511,10 +5669,48 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                                 <line x1="15" y1="4" x2="15" y2="20" />
                                             </svg>
                                         )}
+                                        {sk.kind === 'herald_event' && (
+                                            <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <path d="M3 11l18-5v12L3 13v-2z" />
+                                                <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+                                            </svg>
+                                        )}
                                         <span>{isArmed ? `Chạm ô trên để ${sk.kind === 'knight_challenge' ? 'thách đấu' : sk.kind === 'jailer_pick' ? 'nhốt vào ngục' : 'ám sát'} (Hủy)` : sk.label}</span>
                                     </button>
                                 );
                             })}
+                            {heraldMenuOpen && daySkills.some(s => s.kind === 'herald_event') && (() => {
+                                const hSk = daySkills.find(s => s.kind === 'herald_event');
+                                return (
+                                    <div className="w-full flex flex-wrap gap-1.5 pt-1 border-t border-white/10">
+                                        <button
+                                            type="button"
+                                            onClick={() => { setHeraldMenuOpen(false); onSendDayAction && onSendDayAction({ kind: 'herald_event', eventId: 'bright_dawn' }); }}
+                                            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-black text-[10px] font-black"
+                                        >
+                                            Bình Minh Sáng (Báo số Sói sống)
+                                        </button>
+                                        {hSk?.canDoubleLynch && (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setHeraldMenuOpen(false); onSendDayAction && onSendDayAction({ kind: 'herald_event', eventId: 'blood_moon' }); }}
+                                                className="px-2.5 py-1 rounded-lg bg-red-700 hover:bg-red-600 text-white text-[10px] font-black"
+                                            >
+                                                Trăng Máu (Treo 2 người)
+                                            </button>
+                                        )}
+                                        {hSk?.hasRaven && (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setHeraldMenuOpen(false); onSendDayAction && onSendDayAction({ kind: 'herald_event', eventId: 'clear_raven' }); }}
+                                                className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white text-[10px] font-black"
+                                            >
+                                                Xóa Dấu Quạ (-2 phiếu Quạ)
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                         </div>
                     )}
 
@@ -6634,22 +6830,26 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             if (prev?.lastSeerReveal && (Date.now() - prev.lastSeerReveal.ts) < 5000) {
                                 hydrated.lastSeerReveal = prev.lastSeerReveal;
                             }
+                            if (prev?.lastScanPopup && (Date.now() - prev.lastScanPopup.ts) < 8000) {
+                                hydrated.lastScanPopup = prev.lastScanPopup;
+                            }
                             return hydrated;
                         });
-                    } else if (msg && msg.type === 'PRIVATE_RESULT' && (msg.hint || msg.reveal)) {
+                    } else if (msg && msg.type === 'PRIVATE_RESULT' && (msg.hint || msg.reveal || msg.scanPopup)) {
                         setPlayerRoomState(prev => {
                             if (!prev) return prev;
                             const prevHist = prev.myPrivateHistory || [];
                             const nextHist = (msg.hint && !prevHist.includes(msg.hint)) ? [...prevHist, msg.hint].slice(-5) : prevHist;
                             const nextTurn = (prev.activeNightTurn && (!msg.stepKey || prev.activeNightTurn.stepKey === msg.stepKey))
-                                ? { ...prev.activeNightTurn, mySubmission: { targetId: msg.targetId } }
+                                ? { ...prev.activeNightTurn, mySubmission: { targetId: msg.targetId ?? true } }
                                 : prev.activeNightTurn;
                             return {
                                 ...prev,
                                 myPrivateHint: msg.reveal ? prev.myPrivateHint : (msg.hint || prev.myPrivateHint),
                                 myPrivateHistory: nextHist,
                                 activeNightTurn: nextTurn,
-                                lastSeerReveal: msg.reveal || prev.lastSeerReveal || null
+                                lastSeerReveal: msg.reveal || prev.lastSeerReveal || null,
+                                lastScanPopup: msg.scanPopup || prev.lastScanPopup || null
                             };
                         });
                     } else if (msg && (msg.type === 'DIRECT_CHAT' || msg.type === 'CHAT_EVENT') && msg.msg) {
@@ -7026,31 +7226,12 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 setPrivateHints({});
                 setPrivateHistory({});
                 setNightSubmissions({});
-                const initGS = { ...INITIAL_GAME_STATE };
-                if (seatedPlayers.some(p => p.role?.id === 'bo_lao')) {
-                    const randOrder = shuffleArray(seatedPlayers.map(p => p.id));
-                    const half = Math.ceil(randOrder.length / 2);
-                    const sMap = {};
-                    randOrder.forEach((pid, idx) => { sMap[pid] = idx < half ? 'A' : 'B'; });
-                    initGS.sectGroups = sMap;
-                }
-                const mayorHolder = seatedPlayers.find(p => p.role?.id === 'truong_lang');
-                if (mayorHolder) initGS.mayorId = mayorHolder.id;
-                const hhHolder = seatedPlayers.find(p => p.role?.id === 'san_dau_nguoi');
-                if (hhHolder) {
-                    const villPool = seatedPlayers.filter(p => p.id !== hhHolder.id && p.faction === 'Dân');
-                    const fallbackPool = seatedPlayers.filter(p => p.id !== hhHolder.id && !isWolfFaction(p));
-                    const pickedTarget = pickRandom(villPool.length ? villPool : fallbackPool);
-                    if (pickedTarget) {
-                        initGS.headhunterTargetId = pickedTarget.id;
-                        const hhMsg = `Mục tiêu truy nã của bạn: ${pickedTarget.name} (#${pickedTarget.id + 1}). Lừa cả làng treo cổ người này để thắng ngay!`;
-                        setPrivateHints({ [hhHolder.id]: hhMsg });
-                        setPrivateHistory({ [hhHolder.id]: [hhMsg] });
-                    }
-                }
+                const { initGS, initialHints, initialHistory } = buildInitialMatchGameState(seatedPlayers, INITIAL_GAME_STATE);
+                setGameState(initGS);
+                setPrivateHistory(initialHistory);
                 botBrainRef.current = createInitialBotBrain();
                 setBanner(null);
-                enterNight(seatedPlayers, 1, initGS, bluffMode);
+                enterNight(seatedPlayers, 1, initGS, bluffMode, initialHints);
             };
 
             const lockedStepActionsRef = useRef(new Set());
@@ -7363,7 +7544,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             shadowTargetId: st.gameState.shadowTargetId,
                             hypnotizedId: null,
                             villagePowersDisabled: st.gameState.villagePowersDisabled,
-                            mayorId: st.gameState.mayorId
+                            mayorId: st.gameState.mayorId,
+                            headhunterTargetId: st.gameState.headhunterTargetId
                         });
                         const nextGS = {
                             ...st.gameState,
@@ -7393,7 +7575,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             shadowTargetId: st.gameState.shadowTargetId,
                             hypnotizedId: null,
                             villagePowersDisabled: st.gameState.villagePowersDisabled,
-                            mayorId: st.gameState.mayorId
+                            mayorId: st.gameState.mayorId,
+                            headhunterTargetId: st.gameState.headhunterTargetId
                         });
                         const nextGS = {
                             ...st.gameState,
@@ -7432,6 +7615,28 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: `Đêm nay bạn sẽ nhốt ${target.name} vào Phòng Giam.` }));
                         return;
                     }
+
+                    if (kind === 'herald_event' && senderPlayer.role?.id === 'nguoi_loan_tin' && !vDisabled && (st.gameState.heraldLastDay || 0) < st.nightCount) {
+                        const evId = msg.eventId;
+                        let logTxt = '';
+                        if (evId === 'blood_moon' && (st.maxLynchToday || 1) < 2) {
+                            setMaxLynchToday(2);
+                            setGameState(prev => ({ ...prev, heraldLastDay: st.nightCount }));
+                            logTxt = `Người Loan Tin phát động sự kiện Trăng Máu — Ngày ${st.nightCount} sẽ treo cổ 2 người!`;
+                        } else if (evId === 'clear_raven' && st.gameState.ravenTargetId !== null && st.gameState.ravenTargetId !== undefined) {
+                            setGameState(prev => ({ ...prev, ravenTargetId: null, heraldLastDay: st.nightCount }));
+                            logTxt = `Người Loan Tin phát động sự kiện Xóa Dấu Quạ — 2 phiếu phạt của Con Quạ hôm nay đã bị hủy!`;
+                        } else if (evId === 'bright_dawn') {
+                            const aliveWolvesCnt = st.players.filter(p => p.isAlive && isWolfFaction(p)).length;
+                            setGameState(prev => ({ ...prev, heraldLastDay: st.nightCount }));
+                            logTxt = `Người Loan Tin phát động sự kiện Bình Minh Sáng — Hiện còn ${aliveWolvesCnt} Ma Sói đang ẩn náu trong làng!`;
+                        }
+                        if (logTxt) {
+                            appendLogs([logTxt]);
+                            pushSystemChat(logTxt);
+                        }
+                        return;
+                    }
                     return;
                 }
 
@@ -7458,7 +7663,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             shadowTargetId: st.gameState.shadowTargetId,
                             hypnotizedId: null,
                             villagePowersDisabled: st.gameState.villagePowersDisabled,
-                            mayorId: st.gameState.mayorId
+                            mayorId: st.gameState.mayorId,
+                            headhunterTargetId: st.gameState.headhunterTargetId
                         });
                         const nextGS = {
                             ...st.gameState,
@@ -7483,7 +7689,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             shadowTargetId: st.gameState.shadowTargetId,
                             hypnotizedId: null,
                             villagePowersDisabled: st.gameState.villagePowersDisabled,
-                            mayorId: st.gameState.mayorId
+                            mayorId: st.gameState.mayorId,
+                            headhunterTargetId: st.gameState.headhunterTargetId
                         });
                         const nextGS = {
                             ...st.gameState,
@@ -7527,7 +7734,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     // Khóa cứng 2 lớp cho các vai chỉ chọn 1 lần/đêm (Tiên Tri, Cáo, Sói Lai, Kẻ Trộm, Kẻ Báo Thù, Kịch Sĩ)
                     const isOneShotRole = step.effect === 'see' || step.effect === 'wolf_see' || step.effect === 'see_group' || step.effect === 'detective_pair' ||
                         msg.actionType === 'thief_pick' || msg.actionType === 'faction_pick' ||
-                        msg.actionType === 'avenger_pick' || msg.actionType === 'actor_pick';
+                        msg.actionType === 'avenger_pick' || msg.actionType === 'actor_pick' ||
+                        msg.actionType === 'medium_info';
                     const lockKey = `${stepKey}:${senderPlayer.id}`;
                     if (isOneShotRole && (lockedStepActionsRef.current.has(lockKey) || (st.nightSubmissions?.[stepKey] && st.nightSubmissions[stepKey][senderPlayer.id]))) {
                         return;
@@ -7602,6 +7810,29 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             setPlayers(prev => prev.map(p => p.id === senderPlayer.id ? { ...p, role: rObj, faction: rObj.type, elderLives: rObj.id === 'gia_lang' ? 2 : 1 } : p));
                             setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: `Bạn đã đổi sang lá: ${rObj.name} (${rObj.type}).` }));
                         }
+                    } else if (msg.actionType === 'medium_info' && senderPlayer.role?.id === 'goi_hon') {
+                        const tid = parseInt(msg.targetId, 10);
+                        const deadTarget = st.players.find(p => p.id === tid && !p.isAlive);
+                        if (deadTarget) {
+                            const roleName = deadTarget.role?.name || 'Không rõ';
+                            const sideName = isWolfFaction(deadTarget) ? 'Phe Sói' : (deadTarget.faction || deadTarget.role?.type || 'Phe Dân');
+                            const resTxt = `Đêm ${st.nightCount} • Cô Gái Digan gọi hồn ${deadTarget.name}: ${roleName} (${sideName})`;
+                            const spPayload = {
+                                kind: 'medium',
+                                title: 'CÔ GÁI DIGAN — GỌI HỒN',
+                                verdict: `${roleName} (${sideName})`,
+                                isWolfAlert: isWolfFaction(deadTarget),
+                                targets: [{ id: deadTarget.id, seat: deadTarget.id + 1, name: deadTarget.name }],
+                                subtext: resTxt,
+                                ts: Date.now()
+                            };
+                            if (st.roomCode && !isBotToken(senderToken)) {
+                                publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, targetId: tid, hint: resTxt, scanPopup: spPayload });
+                            }
+                            setScanResult(resTxt);
+                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
+                            setPrivateHistory(prev => ({ ...prev, [senderPlayer.id]: [...(prev[senderPlayer.id] || []), resTxt] }));
+                        }
                     } else if (msg.actionType === 'actor_pick') {
                         const rObj = getRoleById(msg.roleId);
                         if (rObj) {
@@ -7633,8 +7864,23 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     botBrainRef.current.detectiveFindings[senderPlayer.id].push({ idA: pA.id, idB: pB.id, same, night: st.nightCount });
                                 }
                                 const resTxt = `Đêm ${st.nightCount} • Thám Tử: ${pA.name} & ${pB.name} — ${same ? 'CÙNG PHE' : 'KHÁC PHE'}`;
+                                const detPopup = {
+                                    kind: 'detective',
+                                    title: 'KẾT QUẢ THÁM TỬ',
+                                    verdict: same ? 'CÙNG PHE' : 'KHÁC PHE',
+                                    positive: same,
+                                    isWolfAlert: !same,
+                                    targets: [
+                                        { id: pA.id, seat: pA.id + 1, name: pA.name },
+                                        { id: pB.id, seat: pB.id + 1, name: pB.name }
+                                    ],
+                                    subtext: same
+                                        ? `${pA.name} và ${pB.name} đang thuộc cùng một phe.`
+                                        : `${pA.name} và ${pB.name} thuộc hai phe khác nhau!`,
+                                    ts: Date.now()
+                                };
                                 if (st.roomCode && !isBotToken(senderToken)) {
-                                    publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, hint: resTxt });
+                                    publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, hint: resTxt, scanPopup: detPopup });
                                 }
                                 setScanResult(resTxt);
                                 setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
@@ -7728,9 +7974,21 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     if (!botBrainRef.current.foxFindings[senderPlayer.id]) botBrainRef.current.foxFindings[senderPlayer.id] = [];
                                     botBrainRef.current.foxFindings[senderPlayer.id].push({ ids: trio.map(x => x.id), hasWolf: hasW, night: st.nightCount });
                                 }
-                                const resTxt = `Đêm ${st.nightCount} • Cụm (${trio.map(x => x.name).join(', ')}): ${hasW ? 'CÓ SÓI 🐺' : 'KHÔNG CÓ SÓI (Mất kỹ năng)'}`;
+                                const resTxt = `Đêm ${st.nightCount} • Cụm (${trio.map(x => x.name).join(', ')}): ${hasW ? 'CÓ SÓI' : 'KHÔNG CÓ SÓI (Mất kỹ năng)'}`;
+                                const foxPopup = {
+                                    kind: 'fox',
+                                    title: 'KẾT QUẢ HỒ LY',
+                                    verdict: hasW ? 'CÓ SÓI TRONG CỤM' : 'KHÔNG CÓ SÓI',
+                                    positive: !hasW,
+                                    isWolfAlert: hasW,
+                                    targets: trio.map(x => ({ id: x.id, seat: x.id + 1, name: x.name })),
+                                    subtext: hasW
+                                        ? 'Có ít nhất 1 Ma Sói trong cụm 3 người này — bạn giữ nguyên kỹ năng!'
+                                        : 'Không có Ma Sói nào trong cụm 3 người này — bạn đã mất kỹ năng soi.',
+                                    ts: Date.now()
+                                };
                                 if (st.roomCode && !isBotToken(senderToken)) {
-                                    publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, targetId: tid, hint: resTxt });
+                                    publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, targetId: tid, hint: resTxt, scanPopup: foxPopup });
                                 }
                                 if (!hasW) setGameState(prev => ({ ...prev, foxLostPower: true }));
                                 setScanResult(resTxt);
@@ -8071,11 +8329,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 };
             }, [appMode, phase, dayStage, nightCount]);
 
-            const enterNight = (targetPlayers, targetNightCount, targetGameState, targetBluffMode = bluffMode) => {
+            const enterNight = (targetPlayers, targetNightCount, targetGameState, targetBluffMode = bluffMode, initialPrivateHints = null) => {
                 setNightData(EMPTY_NIGHT_DATA);
                 setWolfBallots({});
                 setNightSubmissions({});
-                setPrivateHints({});
+                setPrivateHints(initialPrivateHints && typeof initialPrivateHints === 'object' ? initialPrivateHints : {});
                 setScanResult(null);
                 const steps = buildNightSteps(targetPlayers, targetNightCount, targetGameState, { includeDeadBluff: targetBluffMode });
                 setNightSteps(steps);
@@ -8261,8 +8519,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     return;
                 }
                 persistPlayerNames(players);
+                const { initGS, initialHints, initialHistory } = buildInitialMatchGameState(players, gameState);
+                setGameState(initGS);
+                setPrivateHistory(initialHistory);
                 setBanner(null);
-                enterNight(players, 1, gameState, bluffMode);
+                enterNight(players, 1, initGS, bluffMode, initialHints);
             };
 
             // ================== QUẢN LÝ BÀN TRỰC TIẾP GIỮA VÁN ==================
@@ -8545,7 +8806,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     lovers: gameState.lovers,
                     wildModelId: gameState.wildModelId,
                     shadowTargetId: gameState.shadowTargetId,
-                    hypnotizedId: gameState.hypnotizedId
+                    hypnotizedId: gameState.hypnotizedId,
+                    villagePowersDisabled: gameState.villagePowersDisabled,
+                    mayorId: gameState.mayorId,
+                    headhunterTargetId: gameState.headhunterTargetId
                 });
                 const nextGS = {
                     ...gameState,
@@ -8571,7 +8835,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     lovers: gameState.lovers,
                     wildModelId: gameState.wildModelId,
                     shadowTargetId: gameState.shadowTargetId,
-                    hypnotizedId: gameState.hypnotizedId
+                    hypnotizedId: gameState.hypnotizedId,
+                    villagePowersDisabled: gameState.villagePowersDisabled,
+                    mayorId: gameState.mayorId,
+                    headhunterTargetId: gameState.headhunterTargetId
                 });
                 const nextGS = {
                     ...gameState,
@@ -8591,7 +8858,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     lovers: gameState.lovers,
                     wildModelId: gameState.wildModelId,
                     shadowTargetId: gameState.shadowTargetId,
-                    hypnotizedId: gameState.hypnotizedId
+                    hypnotizedId: gameState.hypnotizedId,
+                    villagePowersDisabled: gameState.villagePowersDisabled,
+                    mayorId: gameState.mayorId,
+                    headhunterTargetId: gameState.headhunterTargetId
                 });
                 const nextGS = {
                     ...gameState,
@@ -8610,7 +8880,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     lovers: gameState.lovers,
                     wildModelId: gameState.wildModelId,
                     shadowTargetId: gameState.shadowTargetId,
-                    hypnotizedId: gameState.hypnotizedId
+                    hypnotizedId: gameState.hypnotizedId,
+                    villagePowersDisabled: gameState.villagePowersDisabled,
+                    mayorId: gameState.mayorId,
+                    headhunterTargetId: gameState.headhunterTargetId
                 });
                 const nextGS = {
                     ...gameState,
