@@ -80,8 +80,15 @@
             70% { opacity: 1; transform: scale(1.05); }
             100% { opacity: 1; transform: scale(1); }
         }
+        @keyframes txBowlAutoOpen {
+            0% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+            18% { transform: translate(12%, -4%) rotate(2deg); opacity: 1; }
+            72% { transform: translate(92%, -30%) rotate(13deg); opacity: 0.92; }
+            100% { transform: translate(135%, -46%) rotate(18deg); opacity: 0; }
+        }
         .tx-win-glow { animation: txWinGlow 1s ease-in-out infinite; }
         .tx-dice-pop { animation: txDicePop 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+        .tx-bowl-auto-open { animation: txBowlAutoOpen 1.25s cubic-bezier(0.22, 0.8, 0.32, 1) forwards; }
         .tx-bead-tai {
             background: radial-gradient(circle at 32% 28%, #64748b 0%, #1e293b 42%, #020617 100%);
             box-shadow: inset 0 1px 2px rgba(255,255,255,0.45), 0 1px 3px rgba(0,0,0,0.85);
@@ -3416,8 +3423,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
         const createInitialTxState = () => ({
             roundId: 1,
-            stage: 'BETTING', // 'BETTING' (15s) | 'ROLLING' (2s) | 'RESULT' (5s)
-            timeLeft: 15,
+            stage: 'BETTING', // 'BETTING' (30s) | 'RESULT' (10s)
+            timeLeft: 30,
             dice: [3, 4, 4],
             resultSide: null,
             resultSum: 11,
@@ -4056,6 +4063,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const [soiCauOpen, setSoiCauOpen] = useState(false);
             const [squeezeMode, setSqueezeMode] = useState(false); // false = Tự mở, true = Nặn bát bằng tay
             const [bowlRevealedRound, setBowlRevealedRound] = useState(0);
+            const [autoOpenDoneRound, setAutoOpenDoneRound] = useState(0);
             const [bowlOffset, setBowlOffset] = useState({ x: 0, y: 0 });
             const [isDraggingBowl, setIsDraggingBowl] = useState(false);
             const dragStartRef = useRef(null);
@@ -4065,7 +4073,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const [houseUser, setHouseUser] = useState('');
             const [housePass, setHousePass] = useState('');
             const [houseErr, setHouseErr] = useState('');
-            const [localLeft, setLocalLeft] = useState(txState?.timeLeft || 15);
+            const [localLeft, setLocalLeft] = useState(txState?.timeLeft || 30);
 
             // Chat trong Tài Xỉu (liên thông 100% chat Ma Sói)
             const [chatDraft, setChatDraft] = useState('');
@@ -4091,12 +4099,21 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 dragStartRef.current = null;
             }, [txState?.roundId, txState?.stage]);
 
-            // Nếu bật Nặn bát mà hết giờ chờ (<= 1s) -> tự mở bát để không lỡ kết quả
+            // Chế độ Tự mở: đợi nắp bát trượt mở từ từ (~1s) rồi mới hiện tổng điểm & trả thưởng
             useEffect(() => {
-                if (txState?.stage === 'RESULT' && squeezeMode && localLeft <= 1) {
+                if (txState?.stage === 'RESULT' && !squeezeMode) {
+                    const rid = txState.roundId || 0;
+                    const tid = setTimeout(() => setAutoOpenDoneRound(rid), 950);
+                    return () => clearTimeout(tid);
+                }
+            }, [txState?.stage, txState?.roundId, squeezeMode]);
+
+            // Chế độ Nặn bát: chỉ tự mở khi đồng hồ chuẩn từ Host (txState.timeLeft) về <= 1s — KHÔNG dùng localLeft cũ để tránh race condition mở vụt ở giây 0!
+            useEffect(() => {
+                if (txState?.stage === 'RESULT' && squeezeMode && typeof txState.timeLeft === 'number' && txState.timeLeft <= 1) {
                     setBowlRevealedRound(txState.roundId || 0);
                 }
-            }, [txState?.stage, txState?.roundId, squeezeMode, localLeft]);
+            }, [txState?.stage, txState?.roundId, txState?.timeLeft, squeezeMode]);
 
             const safeChannels = (Array.isArray(chatChannels) && chatChannels.length > 0) ? chatChannels : ['all'];
             const currentChatCh = safeChannels.includes(activeChatChannel) ? activeChatChannel : safeChannels[0];
@@ -4132,7 +4149,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const baoCnt = countBySide('BAO');
             const canBet = st.stage === 'BETTING' && myBalance > 0;
 
-            const isResultRevealed = st.stage === 'RESULT' && (!squeezeMode || bowlRevealedRound === st.roundId);
+            const isResultRevealed = st.stage === 'RESULT' && (squeezeMode ? (bowlRevealedRound === st.roundId) : (autoOpenDoneRound === st.roundId));
             const isTaiWin = isResultRevealed && st.resultSide === 'TAI';
             const isXiuWin = isResultRevealed && st.resultSide === 'XIU';
             const isBaoWin = isResultRevealed && st.resultSide === 'BAO';
@@ -4368,7 +4385,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                             </span>
                                         </div>
                                     ) : (
-                                        <div className={`relative w-full h-full ${isResultRevealed ? 'tx-dice-pop' : ''}`}>
+                                        <div className="relative w-full h-full">
                                             <div className="absolute top-[14%] left-[18%]">
                                                 <DiceFaceSvg value={diceList[0]} size="w-6 h-6 sm:w-9 sm:h-9" rotateDeg={-14} />
                                             </div>
@@ -4382,8 +4399,21 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     )}
                                 </div>
 
-                                {/* Bát úp kéo nặn bằng tay (chỉ hiện khi bật chế độ Nặn & chưa mở bát) */}
-                                {st.stage === 'RESULT' && squeezeMode && !isResultRevealed && (
+                                {/* Nắp bát Tự mở trượt chậm từ từ (~1.25s) khi tắt chế độ Nặn */}
+                                {st.stage === 'RESULT' && !squeezeMode && (
+                                    <div
+                                        key={`auto-lid-${st.roundId}`}
+                                        style={{
+                                            background: 'radial-gradient(circle at 32% 28%, #fde68a 0%, #b45309 34%, #312e81 74%, #09071a 100%)'
+                                        }}
+                                        className="absolute inset-[-3%] rounded-full border-2 border-amber-300 shadow-[0_8px_22px_rgba(0,0,0,0.95)] pointer-events-none flex items-center justify-center z-30 tx-bowl-auto-open"
+                                    >
+                                        <div className="w-[72%] h-[72%] rounded-full border border-amber-200/50 bg-black/20" />
+                                    </div>
+                                )}
+
+                                {/* Bát úp kéo nặn bằng tay (khi bật chế độ Nặn) — trượt mở êm khi kéo đủ xa hoặc hết 10s */}
+                                {st.stage === 'RESULT' && squeezeMode && (
                                     <div
                                         onPointerDown={handleBowlPointerDown}
                                         onPointerMove={handleBowlPointerMove}
@@ -4391,22 +4421,33 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         onPointerCancel={handleBowlPointerUp}
                                         onDoubleClick={() => setBowlRevealedRound(st.roundId)}
                                         style={{
-                                            transform: `translate(${bowlOffset.x}px, ${bowlOffset.y}px)`,
-                                            transition: isDraggingBowl ? 'none' : 'transform 0.22s ease-out',
+                                            transform: isResultRevealed
+                                                ? `translate(${bowlOffset.x >= 0 ? '130%' : '-130%'}, -40%) rotate(${bowlOffset.x >= 0 ? 16 : -16}deg)`
+                                                : `translate(${bowlOffset.x}px, ${bowlOffset.y}px)`,
+                                            opacity: isResultRevealed ? 0 : 1,
+                                            transition: isDraggingBowl
+                                                ? 'none'
+                                                : isResultRevealed
+                                                    ? 'transform 0.85s cubic-bezier(0.22, 0.8, 0.32, 1), opacity 0.85s ease-out'
+                                                    : 'transform 0.25s ease-out',
+                                            pointerEvents: isResultRevealed ? 'none' : 'auto',
                                             touchAction: 'none',
                                             background: 'radial-gradient(circle at 32% 28%, #fde68a 0%, #b45309 34%, #312e81 74%, #09071a 100%)'
                                         }}
                                         className="absolute inset-[-3%] rounded-full border-2 border-amber-300 shadow-[0_8px_22px_rgba(0,0,0,0.95)] cursor-grab active:cursor-grabbing flex flex-col items-center justify-center z-30"
                                     >
-                                        <div className="w-[72%] h-[72%] rounded-full border border-amber-200/50 flex flex-col items-center justify-center bg-black/25">
-                                            <svg viewBox="0 0 24 24" className="w-5 h-5 sm:w-6 sm:h-6 text-amber-200 drop-shadow" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <div className="w-[74%] h-[74%] rounded-full border border-amber-200/50 flex flex-col items-center justify-center bg-black/30">
+                                            <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5 text-amber-200 drop-shadow" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                                 <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
                                                 <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
                                                 <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
                                                 <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
                                             </svg>
-                                            <span className="text-[7px] sm:text-[9px] font-black uppercase text-amber-100 tracking-wider mt-0.5">
+                                            <span className="text-[7px] sm:text-[8px] font-black uppercase text-amber-100 tracking-wider mt-0.5">
                                                 Kéo nặn
+                                            </span>
+                                            <span className="font-mono text-[9px] sm:text-[10px] font-black text-yellow-300 leading-none mt-0.5">
+                                                {Math.max(1, typeof st.timeLeft === 'number' ? st.timeLeft : localLeft)}s
                                             </span>
                                         </div>
                                     </div>
@@ -7803,7 +7844,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             return {
                                 ...prev,
                                 stage: 'RESULT',
-                                timeLeft: 8,
+                                timeLeft: 10,
                                 dice,
                                 resultSum: sum,
                                 resultSide: resSide,
@@ -7816,7 +7857,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             ...prev,
                             roundId: (prev.roundId || 1) + 1,
                             stage: 'BETTING',
-                            timeLeft: 15,
+                            timeLeft: 30,
                             bets: {},
                             lastPayouts: []
                         };
