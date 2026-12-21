@@ -95,7 +95,29 @@
             100% { opacity: 0; transform: translate(-50%, -62px) scale(0.92); }
         }
         .tx-bowl-auto-open { animation: txBowlAutoOpen 1.25s cubic-bezier(0.22, 0.8, 0.32, 1) forwards; }
+        @keyframes txNewRoundDice {
+            0% { transform: scale(1) rotate(0deg); opacity: 1; }
+            28% { transform: translate(-4px, -6px) rotate(-16deg) scale(1.06); opacity: 1; }
+            55% { transform: translate(5px, 3px) rotate(14deg) scale(0.96); opacity: 1; }
+            82% { transform: translate(-2px, -3px) rotate(-6deg) scale(1.02); opacity: 0.9; }
+            100% { transform: scale(0.85) rotate(0deg); opacity: 0; }
+        }
+        @keyframes txLidCoverIn {
+            0% { transform: translate(110%, -35%) rotate(14deg); opacity: 0; }
+            35% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+            78% { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+            100% { transform: scale(0.92); opacity: 0; }
+        }
+        @keyframes txBannerFade {
+            0% { opacity: 0; transform: translate(-50%, 6px) scale(0.94); }
+            16% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+            78% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+            100% { opacity: 0; transform: translate(-50%, -6px) scale(0.96); }
+        }
         .tx-win-float { animation: txWinFloat 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+        .tx-new-round-dice { animation: txNewRoundDice 1.4s ease-in-out forwards; }
+        .tx-lid-cover-in { animation: txLidCoverIn 1.7s cubic-bezier(0.22, 0.8, 0.32, 1) forwards; }
+        .tx-banner-fade { animation: txBannerFade 2.6s ease-out forwards; }
         .tx-bead-tai {
             background: radial-gradient(circle at 32% 28%, #64748b 0%, #1e293b 42%, #020617 100%);
             box-shadow: inset 0 1px 2px rgba(255,255,255,0.45), 0 1px 3px rgba(0,0,0,0.85);
@@ -3430,8 +3452,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
         const createInitialTxState = () => ({
             roundId: 1,
-            stage: 'BETTING', // 'BETTING' (30s) | 'RESULT' (10s)
-            timeLeft: 30,
+            stage: 'BETTING', // 'BETTING' (35s) | 'RESULT' (10s)
+            timeLeft: 35,
             dice: [3, 4, 4],
             resultSide: null,
             resultSum: 11,
@@ -3442,7 +3464,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
         // ================== V2.9.0: GLOBAL 24/7 TÀI XỈU ENGINE & ACCOUNT WALLET ==================
         const TX_GLOBAL_EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
-        const TX_GLOBAL_BET_MS = 30000;
+        const TX_GLOBAL_BET_MS = 35000;
         const TX_GLOBAL_RESULT_MS = 10000;
         const TX_GLOBAL_PERIOD_MS = TX_GLOBAL_BET_MS + TX_GLOBAL_RESULT_MS; // 40s
         const TX_GLOBAL_MQTT_TOPIC = 'wolfmaster/v29/taixiu/global';
@@ -4171,7 +4193,10 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             activeChatChannel = 'all',
             setActiveChatChannel
         }) => {
-            const [selectedChip, setSelectedChip] = useState(25000);
+            const [draftSide, setDraftSide] = useState(null); // null | 'TAI' | 'XIU' | 'BAO'
+            const [draftAmount, setDraftAmount] = useState(0);
+            const [newRoundAnimRound, setNewRoundAnimRound] = useState(0);
+            const [draftErr, setDraftErr] = useState('');
             const [panelView, setPanelView] = useState('table'); // 'table' | 'rank' | 'rules' | 'chat'
             const [soiCauOpen, setSoiCauOpen] = useState(false);
             const [squeezeMode, setSqueezeMode] = useState(false); // false = Tự mở, true = Nặn bát bằng tay
@@ -4209,11 +4234,20 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 return () => clearInterval(tid);
             }, [isOpen, txState?.roundId, txState?.stage]);
 
-            // Reset vị trí bát nặn mỗi khi sang phiên mới hoặc chuyển trạng thái
+            // Reset vị trí bát nặn + đóng ô nhập nháp + chạy hoạt ảnh lắc & đậy đĩa khi sang phiên mới
             useEffect(() => {
                 setBowlOffset({ x: 0, y: 0 });
                 setIsDraggingBowl(false);
                 dragStartRef.current = null;
+                setDraftErr('');
+                if (txState?.stage === 'BETTING') {
+                    setNewRoundAnimRound(txState.roundId || 0);
+                    const tid = setTimeout(() => setNewRoundAnimRound(0), 2500);
+                    return () => clearTimeout(tid);
+                } else {
+                    setDraftSide(null);
+                    setDraftAmount(0);
+                }
             }, [txState?.roundId, txState?.stage]);
 
             // Chế độ Tự mở: đợi nắp bát trượt mở từ từ (~1s) rồi mới hiện tổng điểm & trả thưởng
@@ -4312,19 +4346,73 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const isBaoWin = isResultRevealed && st.resultSide === 'BAO';
 
             const chips = [
-                { label: '10K', val: 10000, bg: 'from-sky-400 via-blue-600 to-blue-900 border-sky-200 text-white' },
-                { label: '25K', val: 25000, bg: 'from-emerald-400 via-emerald-600 to-emerald-900 border-emerald-200 text-white' },
-                { label: '50K', val: 50000, bg: 'from-rose-400 via-red-600 to-red-900 border-rose-200 text-white' },
-                { label: '100K', val: 100000, bg: 'from-fuchsia-400 via-purple-600 to-indigo-950 border-purple-200 text-white' },
-                { label: 'ALL', val: -1, bg: 'from-yellow-200 via-amber-500 to-yellow-800 border-yellow-100 text-black' }
+                { label: '1K', val: 1000 },
+                { label: '10K', val: 10000 },
+                { label: '50K', val: 50000 },
+                { label: '100K', val: 100000 },
+                { label: '500K', val: 500000 },
+                { label: '1M', val: 1000000 },
+                { label: '10M', val: 10000000 },
+                { label: '50M', val: 50000000 }
             ];
 
+            // Bấm ô ĐẶT CƯỢC bên TÀI / XỈU / BÃO -> mở ô nhập nháp + thanh chọn chip 1K -> 50M
             const handleBetClick = (side) => {
-                if (!canBet || !onPlaceBet) return;
-                const amt = selectedChip === -1 ? myBalance : Math.min(selectedChip, myBalance);
-                if (amt <= 0) return;
-                onPlaceBet(side, amt);
+                if (!canBet) return;
+                setDraftErr('');
+                if (draftSide !== side) {
+                    setDraftSide(side);
+                    setDraftAmount(0);
+                }
             };
+
+            const handleAddChip = (val) => {
+                if (!draftSide || !canBet) return;
+                setDraftErr('');
+                if (myBalance <= 0) {
+                    setDraftErr('Không đủ tiền cược.');
+                    return;
+                }
+                const next = Math.min(myBalance, draftAmount + val);
+                if (next <= draftAmount && draftAmount >= myBalance) {
+                    setDraftErr('Đã chạm tối đa số dư ví.');
+                }
+                setDraftAmount(next);
+            };
+
+            const handleAllInDraft = () => {
+                if (!draftSide || !canBet) return;
+                setDraftErr('');
+                setDraftAmount(Math.max(0, myBalance));
+            };
+
+            const handleCancelDraft = () => {
+                setDraftSide(null);
+                setDraftAmount(0);
+                setDraftErr('');
+            };
+
+            const handleConfirmDraft = () => {
+                if (!draftSide || !canBet || !onPlaceBet) return;
+                if (draftAmount < 1000) {
+                    setDraftErr('Tiền cược tối thiểu là 1.000');
+                    return;
+                }
+                if (draftAmount > myBalance) {
+                    setDraftErr('Không đủ tiền cược.');
+                    return;
+                }
+                onPlaceBet(draftSide, draftAmount);
+                setDraftSide(null);
+                setDraftAmount(0);
+                setDraftErr('');
+            };
+
+            const isNewRoundAnim = st.stage === 'BETTING' && newRoundAnimRound === st.roundId && ((typeof st.timeLeft === 'number' ? st.timeLeft : localLeft) >= 33);
+            const ringProgress = st.stage === 'BETTING'
+                ? Math.max(0, Math.min(1, ((typeof st.timeLeft === 'number' ? st.timeLeft : localLeft) / 35)))
+                : 0;
+            const ringCircum = 2 * Math.PI * 46;
 
             const handleHouseSubmit = (e) => {
                 e.preventDefault();
@@ -4507,9 +4595,15 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     type="button"
                                     disabled={!canBet}
                                     onClick={() => handleBetClick('TAI')}
-                                    className="w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition"
+                                    className={`w-[92%] py-1 sm:py-1.5 rounded-lg border-[1.5px] text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition ${
+                                        draftSide === 'TAI'
+                                            ? 'bg-gradient-to-b from-amber-950 via-black to-amber-950 border-yellow-300 text-yellow-200 ring-2 ring-yellow-300/80 font-mono'
+                                            : myTaiBet
+                                                ? 'bg-gradient-to-b from-emerald-900 via-emerald-950 to-black border-emerald-400 text-emerald-300 font-mono'
+                                                : 'bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-amber-300 text-amber-100'
+                                    }`}
                                 >
-                                    {isBetLocked5s ? 'KHÓA CƯỢC' : 'ĐẶT CƯỢC'}
+                                    {isBetLocked5s && !myTaiBet ? 'KHÓA CƯỢC' : draftSide === 'TAI' ? formatMoneyDots(draftAmount) : myTaiBet ? formatMoneyDots(myTaiBet.amount) : 'ĐẶT CƯỢC'}
                                 </button>
                             </div>
 
@@ -4526,14 +4620,37 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     }}
                                 >
                                     {st.stage === 'BETTING' ? (
-                                        <div className="flex flex-col items-center justify-center">
-                                            <span className={`font-mono text-2xl sm:text-4xl font-black leading-none drop-shadow-[0_0_12px_rgba(253,224,71,0.9)] ${localLeft <= 3 ? 'text-red-400 animate-pulse' : 'text-amber-200'}`}>
-                                                {localLeft}
-                                            </span>
-                                            <span className="text-[7px] sm:text-[9px] font-black uppercase tracking-widest text-sky-200/85 mt-0.5">
-                                                00:{String(localLeft).padStart(2, '0')}
-                                            </span>
-                                        </div>
+                                        <>
+                                            {/* Vòng sáng vàng kim rút dần quanh đĩa theo 35s */}
+                                            <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none">
+                                                <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(251,191,36,0.18)" strokeWidth="4" />
+                                                <circle
+                                                    cx="50" cy="50" r="46" fill="none"
+                                                    stroke={isBetLocked5s ? '#ef4444' : '#facc15'}
+                                                    strokeWidth="4.5"
+                                                    strokeLinecap="round"
+                                                    strokeDasharray={ringCircum}
+                                                    strokeDashoffset={ringCircum * (1 - ringProgress)}
+                                                    style={{ transition: 'stroke-dashoffset 0.9s linear' }}
+                                                />
+                                            </svg>
+                                            {isNewRoundAnim ? (
+                                                <div className="relative w-full h-full tx-new-round-dice">
+                                                    <div className="absolute top-[14%] left-[18%]"><DiceFaceSvg value={diceList[0]} size="w-6 h-6 sm:w-9 sm:h-9" rotateDeg={-18} /></div>
+                                                    <div className="absolute top-[28%] right-[13%]"><DiceFaceSvg value={diceList[1]} size="w-6 h-6 sm:w-9 sm:h-9" rotateDeg={22} /></div>
+                                                    <div className="absolute bottom-[12%] left-[28%]"><DiceFaceSvg value={diceList[2]} size="w-6 h-6 sm:w-9 sm:h-9" rotateDeg={-8} /></div>
+                                                </div>
+                                            ) : (
+                                                <div className="flex flex-col items-center justify-center relative z-10">
+                                                    <span className={`font-mono text-2xl sm:text-4xl font-black leading-none drop-shadow-[0_0_12px_rgba(253,224,71,0.9)] ${isBetLocked5s ? 'text-red-400 animate-pulse' : 'text-amber-200'}`}>
+                                                        {localLeft}
+                                                    </span>
+                                                    <span className="text-[7px] sm:text-[9px] font-black uppercase tracking-widest text-sky-200/85 mt-0.5">
+                                                        00:{String(localLeft).padStart(2, '0')}
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </>
                                     ) : (
                                         <div className="relative w-full h-full">
                                             <div className="absolute top-[14%] left-[18%]">
@@ -4549,12 +4666,25 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     )}
                                 </div>
 
+                                {/* Hoạt ảnh nắp bát trượt vào đậy kín khi sang phiên mới */}
+                                {isNewRoundAnim && (
+                                    <div
+                                        key={`cover-in-${st.roundId}`}
+                                        style={{
+                                            background: 'radial-gradient(circle at 34% 28%, #f8fafc 0%, #e2e8f0 32%, #94a3b8 68%, #475569 100%)'
+                                        }}
+                                        className="absolute inset-[-3%] rounded-full border-2 border-amber-300 shadow-[0_8px_22px_rgba(0,0,0,0.95)] pointer-events-none flex items-center justify-center z-30 tx-lid-cover-in"
+                                    >
+                                        <div className="w-[70%] h-[70%] rounded-full border border-slate-400/70 bg-white/25" />
+                                    </div>
+                                )}
+
                                 {/* Nắp bát Tự mở trượt chậm từ từ (~1.25s) khi tắt chế độ Nặn */}
                                 {st.stage === 'RESULT' && !squeezeMode && (
                                     <div
                                         key={`auto-lid-${st.roundId}`}
                                         style={{
-                                            background: 'radial-gradient(circle at 32% 28%, #fde68a 0%, #b45309 34%, #312e81 74%, #09071a 100%)'
+                                            background: 'radial-gradient(circle at 34% 28%, #f8fafc 0%, #e2e8f0 32%, #94a3b8 68%, #475569 100%)'
                                         }}
                                         className="absolute inset-[-3%] rounded-full border-2 border-amber-300 shadow-[0_8px_22px_rgba(0,0,0,0.95)] pointer-events-none flex items-center justify-center z-30 tx-bowl-auto-open"
                                     >
@@ -4582,21 +4712,21 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                                     : 'transform 0.25s ease-out',
                                             pointerEvents: isResultRevealed ? 'none' : 'auto',
                                             touchAction: 'none',
-                                            background: 'radial-gradient(circle at 32% 28%, #fde68a 0%, #b45309 34%, #312e81 74%, #09071a 100%)'
+                                            background: 'radial-gradient(circle at 34% 28%, #f8fafc 0%, #e2e8f0 32%, #94a3b8 68%, #475569 100%)'
                                         }}
                                         className="absolute inset-[-3%] rounded-full border-2 border-amber-300 shadow-[0_8px_22px_rgba(0,0,0,0.95)] cursor-grab active:cursor-grabbing flex flex-col items-center justify-center z-30"
                                     >
                                         <div className="w-[74%] h-[74%] rounded-full border border-amber-200/50 flex flex-col items-center justify-center bg-black/30">
-                                            <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5 text-amber-200 drop-shadow" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                            <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5 text-slate-800 drop-shadow" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                                 <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
                                                 <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
                                                 <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
                                                 <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
                                             </svg>
-                                            <span className="text-[7px] sm:text-[8px] font-black uppercase text-amber-100 tracking-wider mt-0.5">
+                                            <span className="text-[7px] sm:text-[8px] font-black uppercase text-slate-900 tracking-wider mt-0.5">
                                                 Kéo nặn
                                             </span>
-                                            <span className="font-mono text-[9px] sm:text-[10px] font-black text-yellow-300 leading-none mt-0.5">
+                                            <span className="font-mono text-[9px] sm:text-[10px] font-black text-amber-700 leading-none mt-0.5">
                                                 {Math.max(1, typeof st.timeLeft === 'number' ? st.timeLeft : localLeft)}s
                                             </span>
                                         </div>
@@ -4629,9 +4759,15 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     type="button"
                                     disabled={!canBet}
                                     onClick={() => handleBetClick('XIU')}
-                                    className="w-[92%] py-1 sm:py-1.5 rounded-lg bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-[1.5px] border-amber-300 text-amber-100 text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition"
+                                    className={`w-[92%] py-1 sm:py-1.5 rounded-lg border-[1.5px] text-[10px] sm:text-xs font-black uppercase tracking-wider shadow-[0_3px_10px_rgba(0,0,0,0.8)] active:scale-95 disabled:opacity-50 transition ${
+                                        draftSide === 'XIU'
+                                            ? 'bg-gradient-to-b from-amber-950 via-black to-amber-950 border-yellow-300 text-yellow-200 ring-2 ring-yellow-300/80 font-mono'
+                                            : myXiuBet
+                                                ? 'bg-gradient-to-b from-emerald-900 via-emerald-950 to-black border-emerald-400 text-emerald-300 font-mono'
+                                                : 'bg-gradient-to-b from-[#7a2a4d] via-[#4a132c] to-[#260715] hover:from-[#95335e] border-amber-300 text-amber-100'
+                                    }`}
                                 >
-                                    {isBetLocked5s ? 'KHÓA CƯỢC' : 'ĐẶT CƯỢC'}
+                                    {isBetLocked5s && !myXiuBet ? 'KHÓA CƯỢC' : draftSide === 'XIU' ? formatMoneyDots(draftAmount) : myXiuBet ? formatMoneyDots(myXiuBet.amount) : 'ĐẶT CƯỢC'}
                                 </button>
                             </div>
 
@@ -4676,6 +4812,20 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     </span>
                                 ))}
                             </button>
+
+                            {/* V2.9.5: Thông báo sang phiên mới giống video mẫu */}
+                            {isNewRoundAnim && (
+                                <div
+                                    key={`invite-${st.roundId}`}
+                                    className="pointer-events-none absolute left-1/2 top-[11%] z-40 tx-banner-fade whitespace-nowrap"
+                                >
+                                    <div className="px-3 py-1 rounded-full bg-black/85 border border-amber-300/90 shadow-[0_0_18px_rgba(251,191,36,0.65)]">
+                                        <span className="text-[10px] sm:text-xs font-black text-amber-200">
+                                            Mời bạn đặt cược. Chúc may mắn nhé!
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* V2.9.0: HIỆU ỨNG SỐ TIỀN THẮNG CƯỢC NẢY LÊN GIỮA MÀN HÌNH */}
                             {floatingWin && (
@@ -4749,23 +4899,50 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 <div className="p-2 rounded-xl bg-red-950/60 border border-red-500/60 text-center text-[11px] text-red-200 font-bold">
                                     Cháy túi rồi (0đ)! Hết tiền ảo là hết luôn — hãy chơi Ma Sói để cày lại vốn!
                                 </div>
-                            ) : (
-                                <div className="flex items-center justify-center gap-2 sm:gap-3 pt-0.5">
-                                    {chips.map(ch => {
-                                        const active = selectedChip === ch.val;
-                                        return (
+                            ) : draftSide ? (
+                                <div className="space-y-2 pt-0.5">
+                                    <div className="grid grid-cols-4 gap-1.5">
+                                        {chips.map(ch => (
                                             <button
                                                 key={ch.label}
                                                 type="button"
-                                                onClick={() => setSelectedChip(ch.val)}
-                                                className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b border-[3px] border-dashed flex items-center justify-center font-mono text-[10px] sm:text-[11px] font-black shadow-[0_4px_12px_rgba(0,0,0,0.8)] transition ${ch.bg} ${
-                                                    active ? '-translate-y-1 scale-110 ring-2 ring-yellow-200 shadow-[0_0_16px_rgba(253,224,71,0.9)]' : 'opacity-80 hover:opacity-100'
-                                                }`}
+                                                onClick={() => handleAddChip(ch.val)}
+                                                className="py-1.5 rounded-full bg-gradient-to-b from-[#6b2135] via-[#3d0f1d] to-[#1f060e] hover:from-[#8f2d47] border border-amber-300/85 font-mono text-[11px] font-black text-amber-100 shadow active:scale-95 transition"
                                             >
                                                 {ch.label}
                                             </button>
-                                        );
-                                    })}
+                                        ))}
+                                    </div>
+                                    {draftErr && (
+                                        <div className="text-center text-[10px] font-bold text-red-400">{draftErr}</div>
+                                    )}
+                                    <div className="grid grid-cols-3 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={handleAllInDraft}
+                                            className="py-1.5 rounded-full bg-gradient-to-b from-purple-500 via-purple-700 to-indigo-950 border border-purple-200 text-xs font-black text-white uppercase shadow active:scale-95 transition"
+                                        >
+                                            TẤT TAY
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleConfirmDraft}
+                                            className="py-1.5 rounded-full bg-gradient-to-b from-yellow-200 via-amber-400 to-amber-600 border border-yellow-100 text-xs font-black text-black uppercase shadow-[0_0_14px_rgba(251,191,36,0.65)] active:scale-95 transition"
+                                        >
+                                            CƯỢC
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleCancelDraft}
+                                            className="py-1.5 rounded-full bg-gradient-to-b from-slate-600 via-slate-800 to-black border border-slate-400 text-xs font-black text-slate-200 uppercase shadow active:scale-95 transition"
+                                        >
+                                            HỦY
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="py-1.5 text-center text-[11px] font-bold text-amber-200/85">
+                                    {isBetLocked5s ? 'Đang khóa cược (5 giây cuối)...' : st.stage === 'BETTING' ? 'Chạm vào ô ĐẶT CƯỢC bên TÀI / XỈU / BÃO để chọn tiền (1K → 50M)' : 'Đang mở bát phiên #' + st.roundId + '...'}
                                 </div>
                             )}
 
