@@ -6635,7 +6635,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     const wa = activeTurn.wolfAbilities || {};
                     if (wolfSkillMode === 'wolf_see') {
                         if (!wa.hasWolfSeerSkill || wa.wolfSeerUsedTonight || optimisticLockedStepKey === `${activeTurn.stepKey}_wolf_see`) return false;
-                        return !p.isSelf;
+                        return !p.isSelf && !p.isWolfAlly;
                     }
                     if (wolfSkillMode === 'white') return !p.isSelf && !!p.isWolfAlly; // Sói Trắng chỉ cắn đồng đội Sói
                     if (wolfSkillMode === 'shaman') return !p.isSelf && !p.isWolfAlly && p.id !== wa.lastShamanHexId;
@@ -6771,7 +6771,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             setSelectedTargets([p.id]);
                             setOptWolfSpecial({ mode: 'wolf_see', targetId: p.id });
                             setOptimisticLockedStepKey(`${activeTurn.stepKey}_wolf_see`);
-                            setOptimisticScanStatus(`Đang soi chính xác lá bài của ${p.name}...`);
+                            setOptimisticScanStatus(`Đang soi ${p.name}...`);
                             onSendNightAction({ stepKey: `${roomState?.nightCount || 1}_MAIN_wolf_see`, stepId: 'soi_tien_tri', actionType: 'choose_1', effect: 'wolf_see', targetId: p.id });
                         } else if (wolfSkillMode === 'shaman') {
                             setSelectedTargets([p.id]);
@@ -6800,7 +6800,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         setSelectedTargets([p.id]);
                         if (activeTurn.effect === 'see' || activeTurn.effect === 'see_group') {
                             setOptimisticLockedStepKey(activeTurn.stepKey);
-                            setOptimisticScanStatus(`🔮 Đang soi ${p.name}... (đã khóa lượt soi đêm nay)`);
+                            setOptimisticScanStatus(`Đang soi ${p.name}...`);
                         }
                         onSendNightAction({
                             stepKey: activeTurn.stepKey,
@@ -6873,31 +6873,35 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             };
 
-            // V2.5.3: Khi Tiên Tri / Sói Tiên Tri soi -> nháy ảnh nhân vật bị soi qua lại 3 lần với ảnh bóng đen rồi về lại bóng đen
+            // V2.9.8: Khi Tiên Tri / Sói Tiên Tri soi -> nháy 3 nhịp rồi GIỮ nguyên ảnh nhân vật suốt đêm đó; sang trời sáng tự ẩn về bóng đen
             useEffect(() => {
                 const rev = roomState?.lastSeerReveal;
                 if (!rev || !rev.ts || rev.ts === lastSeerTsRef.current) return;
                 lastSeerTsRef.current = rev.ts;
                 const timers = [];
-                // 3 chu kỳ nháy: (nhân vật -> bóng đen) x 3 lần, rồi kết thúc về bóng đen
                 const schedule = [
                     { delay: 0, showChar: true },
-                    { delay: 420, showChar: false },
-                    { delay: 840, showChar: true },
-                    { delay: 1260, showChar: false },
-                    { delay: 1680, showChar: true },
-                    { delay: 2100, showChar: false }
+                    { delay: 360, showChar: false },
+                    { delay: 720, showChar: true },
+                    { delay: 1080, showChar: false },
+                    { delay: 1440, showChar: true },
+                    { delay: 1800, showChar: false },
+                    { delay: 2160, showChar: true }
                 ];
                 schedule.forEach(step => {
                     timers.push(setTimeout(() => {
                         setSeerTileReveal({ ...rev, showChar: step.showChar });
                     }, step.delay));
                 });
-                timers.push(setTimeout(() => {
-                    setSeerTileReveal(prev => (prev && prev.ts === rev.ts ? null : prev));
-                }, 2520));
                 return () => timers.forEach(clearTimeout);
             }, [roomState?.lastSeerReveal?.ts]);
+
+            useEffect(() => {
+                if (phase !== 'NIGHT') {
+                    setSeerTileReveal(null);
+                    setOptimisticScanStatus(null);
+                }
+            }, [phase, roomState?.nightCount]);
 
             // V2.6.3: Popup kết quả soi trực quan cho Thám Tử / Hồ Ly / Cô Gái Digan
             useEffect(() => {
@@ -7791,6 +7795,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                                                 {p.isAnonymous ? `${p.seatNumber}. ẩn danh` : `${p.seatNumber} ${p.name}`}
                                                             </div>
                                                         </div>
+                                                        {showChar && seerTileReveal.roleName && (
+                                                            <div className="absolute inset-x-0 bottom-0 p-1 bg-gradient-to-t from-black/90 to-transparent">
+                                                                <div className={`text-[9px] font-black truncate ${seerTileReveal.isWolf ? 'text-red-300' : 'text-emerald-300'}`}>
+                                                                    {seerTileReveal.roleName}
+                                                                </div>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 );
                                             })()}
@@ -8188,8 +8199,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     {/* 1 DÒNG KẾT QUẢ SOI MỎNG (CHẠM ĐỂ ĐÓNG, LƯU SẴN TRONG 🎭) */}
                     {inActiveMatch && (optimisticScanStatus || (roomState?.myPrivateHint && roomState.myPrivateHint !== dismissedHint)) && (
                         <div className="mx-1.5 my-0.5 px-2.5 py-1 rounded-lg bg-indigo-950/90 border border-indigo-400/70 flex items-center justify-between gap-2 shrink-0">
-                            <span className="text-[11px] font-bold text-indigo-100 truncate">
-                                🔮 {roomState?.myPrivateHint || optimisticScanStatus}
+                            <span className="text-[11px] font-bold text-indigo-100 truncate inline-flex items-center gap-1.5">
+                                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-cyan-300 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+                                <span className="truncate">{roomState?.myPrivateHint || optimisticScanStatus}</span>
                             </span>
                             {roomState?.myPrivateHint && (
                                 <button type="button" onClick={() => setDismissedHint(roomState.myPrivateHint)} className="text-[10px] text-indigo-300 font-black shrink-0">✕</button>
@@ -8634,7 +8646,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 if (acc) {
                     const accNk = normalizeWalletKey(acc.displayName || acc.username);
                     let hostBonus = 0;
-                    rewardList.forEach(item => {
+                    entries.forEach(item => {
                         if (!item || !item.amount || item.amount <= 0) return;
                         if (normalizeWalletKey(item.name) === accNk || (item.token && item.token === hostPlayerTokenRef.current)) {
                             hostBonus += Math.floor(item.amount);
@@ -10899,19 +10911,21 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         else if (step.effect === 'wild_model') setGameState(prev => ({ ...prev, wildModelId: tid }));
                         else if (step.effect === 'shadow_target') setGameState(prev => ({ ...prev, shadowTargetId: tid }));
                         else if (step.effect === 'wolf_see') {
-                            if (!canWolfSeerScanTonight(senderPlayer, st.nightCount)) return;
+                            if (!canWolfSeerScanTonight(senderPlayer, st.nightCount) || isWolfFaction(target)) return;
                             const targetRoleId = target.role?.id || null;
                             const targetRoleName = target.role?.name || 'Không rõ';
                             const targetIsWolf = isWolfFaction(target);
-                            const resTxt = `Đêm ${st.nightCount} • Sói Tiên Tri soi ${target.name}: ${targetRoleName} (${target.faction || target.role?.type || 'Dân'})`;
+                            const shortHint = `Đã soi ${target.name} (${targetRoleName})`;
+                            const resTxt = `Đêm ${st.nightCount} • ${shortHint}`;
                             setPlayers(prev => prev.map(p => p.id === senderPlayer.id ? { ...p, wolfSeerLastNight: st.nightCount } : p));
                             setNightData(prev => ({ ...prev, wolfSeerTargetId: tid }));
+                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: shortHint }));
                             if (st.roomCode && !isBotToken(senderToken)) {
                                 publishToClient(st.roomCode, senderToken, {
                                     type: 'PRIVATE_RESULT',
                                     stepKey,
                                     targetId: tid,
-                                    hint: resTxt,
+                                    hint: shortHint,
                                     reveal: { targetId: tid, roleId: targetRoleId, roleName: targetRoleName, isWolf: targetIsWolf, ts: Date.now() }
                                 });
                             }
@@ -10925,7 +10939,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             const isDetectedWolf = isShamanHexed ? true : (isWolfFaction(target) && !isDisguised);
                             const shownRoleId = isShamanHexed ? 'soi_thuong' : (isDisguised ? 'dan_lang' : (target.role?.id || null));
                             const shownRole = isShamanHexed ? 'Ma Sói' : (isDisguised ? 'Dân Làng' : (target.role?.name || 'Không rõ'));
-                            const resTxt = `Đêm ${st.nightCount} • ${target.name}: ${shownRole} — ${isDetectedWolf ? 'LÀ PHE SÓI 🐺' : 'PHE DÂN / PHE 3 🏡'}`;
+                            const shortHint = `Đã soi ${target.name} (${shownRole})`;
+                            const resTxt = `Đêm ${st.nightCount} • ${shortHint}`;
                             if (isCloakedWolfSeer) {
                                 setPlayers(prev => prev.map(p => p.id === target.id ? { ...p, wolfSeerStripped: true } : p));
                                 const warnTxt = `Đêm ${st.nightCount} • Bạn vừa bị Tiên Tri soi trúng! Đã ngụy trang thành Dân thành công, nhưng bạn mất kỹ năng Soi và thành Sói thường (được cắn ngay). Lần soi tới sẽ lộ là Sói!`;
@@ -10938,12 +10953,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     });
                                 }
                             }
+                            setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: shortHint }));
                             if (st.roomCode && !isBotToken(senderToken)) {
                                 publishToClient(st.roomCode, senderToken, {
                                     type: 'PRIVATE_RESULT',
                                     stepKey,
                                     targetId: tid,
-                                    hint: resTxt,
+                                    hint: shortHint,
                                     reveal: { targetId: tid, roleId: shownRoleId, roleName: shownRole, isWolf: isDetectedWolf, ts: Date.now() }
                                 });
                                 if (isDetectedWolf) {
@@ -12656,7 +12672,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const hostIsPlayingNow = hostIsInMatch && hostRoleMode === 'PLAYER' && hostHasSeatedPlayer;
             const hostLocalRoomState = useMemo(() => {
                 if (!hostIsPlayingNow) return null;
-                const snap = buildSnapshotForToken({
+                const snap = hydratePlayerViewState(buildSnapshotForToken({
                     roomCode, phase, players, lobbyMembers, deck, nightCount, nightSteps, currentStepIdx,
                     nightData, gameState, dayStage, ballots, morningReport, winResult,
                     discussLeft, discussRunning, voteLeft, voteRunning, chatMessages, privateHints,
@@ -12664,7 +12680,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     autoPilot, nightIntroPopup, maxLynchToday, maidTakeover,
                     lastWordsTarget, lastWordsLeft, logs, anonymousMode, hostRoleMode,
                     txState, walletLedger, walletRewardsByToken
-                }, onlineTokens, hostPlayerToken, false);
+                }, onlineTokens, hostPlayerToken, false));
                 if (hostLocalPrivateOverlay) {
                     const nowTs = Date.now();
                     if (hostLocalPrivateOverlay.lastSeerReveal && (nowTs - hostLocalPrivateOverlay.lastSeerReveal.ts) < 5500) {
