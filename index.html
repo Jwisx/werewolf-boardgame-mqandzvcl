@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>WolfMaster V2.8 - Ma Sói Online & Offline</title>
+    <link rel="preload" as="image" href="assets/taixiu_board_bg.png">
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -228,7 +229,7 @@
                 roles: ['soi_thuong', 'soi_thuong', 'soi_tien_tri', 'soi_phu_phep', 'tien_tri', 'bao_ve', 'phu_thuy', 'cai_nguc', 'tham_tu', 'tho_san', 'ki_si', 'cupid', 'ke_phong_hoa', 'thang_ngoc', 'dan_lang']
             }
         ];
-        const { useState, useEffect, useMemo, useRef } = React;
+        const { useState, useEffect, useLayoutEffect, useMemo, useRef } = React;
 
         // === ENGINE_START ===
         const STORAGE_SESSION_KEY = 'wolfmaster_v5_session';
@@ -4315,8 +4316,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             }, [isOpen, isResultRevealed, st.roundId, myPayoutObj?.delta]);
 
-            // Tự động cuộn dải cầu đen/trắng về sát bên phải để hạt mới nhất luôn hiện ngay trước mắt
-            useEffect(() => {
+            // V2.9.6: Cuộn tức thì bằng useLayoutEffect để mở bàn phát hiện ngay hạt cầu mới nhất
+            useLayoutEffect(() => {
                 if (!isOpen) return;
                 const el = beadTrackRef.current;
                 if (el) {
@@ -4412,7 +4413,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const ringProgress = st.stage === 'BETTING'
                 ? Math.max(0, Math.min(1, ((typeof st.timeLeft === 'number' ? st.timeLeft : localLeft) / 35)))
                 : 0;
-            const ringCircum = 2 * Math.PI * 46;
+            const ringCircum = 2 * Math.PI * 47.5;
 
             const handleHouseSubmit = (e) => {
                 e.preventDefault();
@@ -4470,18 +4471,21 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 : myBalance;
 
             return (
-                <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
+                <div className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
                     <div
                         className="w-full max-w-[540px] max-h-[95vh] overflow-y-auto flex flex-col gap-2 select-none"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        {/* KHUNG BÀN GAME ART 3D TỶ LỆ CHUẨN 1080x616 */}
-                        <div className="relative w-full aspect-[1080/616] rounded-2xl overflow-hidden shadow-[0_0_55px_rgba(245,158,11,0.42)]">
-                            {/* Ảnh nền bàn bát giác mạ vàng 3D */}
+                        {/* KHUNG BÀN GAME ART 3D NỔI TRONG SUỐT (TỶ LỆ CHUẨN 1080x616) */}
+                        <div
+                            className="relative w-full aspect-[1080/616] overflow-visible"
+                            style={{ filter: 'drop-shadow(0 12px 28px rgba(0,0,0,0.75)) drop-shadow(0 0 18px rgba(245,158,11,0.35))' }}
+                        >
+                            {/* Ảnh nền bàn bát giác mạ vàng 3D đã tách nền trong suốt */}
                             <img
-                                src="assets/taixiu_board_bg.jpg"
+                                src="assets/taixiu_board_bg.png"
                                 alt="Bàn Tài Xỉu"
-                                className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                                className="absolute inset-0 w-full h-full object-contain pointer-events-none"
                             />
 
                             {/* Cụm nút icon tròn góc trên trái: BXH, Luật, Chat Game */}
@@ -4578,7 +4582,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             </div>
 
                             {/* CỘT TRÁI: TÀI */}
-                            <div className="absolute left-[8.5%] top-[23%] w-[28.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
+                            <div className="absolute left-[8%] top-[24%] w-[27.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
                                 <div className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-black text-amber-200 drop-shadow">
                                     <svg viewBox="0 0 24 24" className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300" fill="currentColor"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.33 0-6 1.67-6 3.5V19h12v-1.5c0-1.83-2.67-3.5-6-3.5z"/></svg>
                                     <span>{taiCnt}</span>
@@ -4607,27 +4611,27 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </button>
                             </div>
 
-                            {/* ĐĨA TRUNG TÂM KHỚP ĐÚNG VÒNG TRÒN MEDALLION CỦA ARTWORK */}
+                            {/* ĐĨA TRUNG TÂM ĐỒNG TÂM TUYỆT ĐỐI VỚI MEDALLION (50%, 54.06%, w=21.6%) */}
                             <div
                                 ref={dishRef}
-                                className="absolute left-1/2 top-[51.5%] -translate-x-1/2 -translate-y-1/2 w-[23%] aspect-square z-20 rounded-full flex items-center justify-center"
+                                className="absolute left-1/2 top-[54.06%] -translate-x-1/2 -translate-y-1/2 w-[21.6%] aspect-square z-20 rounded-full flex items-center justify-center"
                             >
                                 <div
-                                    className="w-full h-full rounded-full relative flex items-center justify-center overflow-hidden border-2 border-amber-300/70"
+                                    className="w-full h-full rounded-full relative flex items-center justify-center overflow-hidden"
                                     style={{
                                         background: 'radial-gradient(circle at 50% 45%, #581627 0%, #240814 62%, #07050f 100%)',
-                                        boxShadow: 'inset 0 0 18px rgba(56,189,248,0.55), inset 0 0 10px rgba(0,0,0,0.9)'
+                                        boxShadow: 'inset 0 0 16px rgba(56,189,248,0.5), inset 0 0 10px rgba(0,0,0,0.92)'
                                     }}
                                 >
                                     {st.stage === 'BETTING' ? (
                                         <>
-                                            {/* Vòng sáng vàng kim rút dần quanh đĩa theo 35s */}
+                                            {/* Vòng sáng vàng kim ôm khít vành đĩa theo 35s */}
                                             <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none">
-                                                <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(251,191,36,0.18)" strokeWidth="4" />
+                                                <circle cx="50" cy="50" r="47.5" fill="none" stroke="rgba(251,191,36,0.22)" strokeWidth="3.5" />
                                                 <circle
-                                                    cx="50" cy="50" r="46" fill="none"
+                                                    cx="50" cy="50" r="47.5" fill="none"
                                                     stroke={isBetLocked5s ? '#ef4444' : '#facc15'}
-                                                    strokeWidth="4.5"
+                                                    strokeWidth="4"
                                                     strokeLinecap="round"
                                                     strokeDasharray={ringCircum}
                                                     strokeDashoffset={ringCircum * (1 - ringProgress)}
@@ -4742,7 +4746,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             </div>
 
                             {/* CỘT PHẢI: XỈU */}
-                            <div className="absolute right-[8.5%] top-[23%] w-[28.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
+                            <div className="absolute right-[8%] top-[24%] w-[27.5%] z-10 flex flex-col items-center text-center gap-1 sm:gap-1.5">
                                 <div className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-black text-sky-200 drop-shadow">
                                     <svg viewBox="0 0 24 24" className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-sky-300" fill="currentColor"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.33 0-6 1.67-6 3.5V19h12v-1.5c0-1.83-2.67-3.5-6-3.5z"/></svg>
                                     <span>{xiuCnt}</span>
@@ -4776,7 +4780,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 type="button"
                                 onClick={() => setSoiCauOpen(true)}
                                 title="Mở bảng Soi Cầu chi tiết"
-                                className="absolute bottom-[8%] left-[5.5%] z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 hover:from-yellow-200 border-2 border-amber-100 text-amber-950 flex items-center justify-center shadow-[0_3px_12px_rgba(245,158,11,0.65)] active:scale-90 transition"
+                                className="absolute bottom-[7.8%] left-[5.8%] z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 hover:from-yellow-200 border-2 border-amber-100 text-amber-950 flex items-center justify-center shadow-[0_3px_12px_rgba(245,158,11,0.65)] active:scale-90 transition"
                             >
                                 <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                                     <polyline points="3 17 9 11 13 15 21 7" />
@@ -4841,15 +4845,15 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </div>
                             )}
 
-                            {/* GÓC DƯỚI PHẢI: NÚT HÌNH BÀN TAY (CHẾ ĐỘ NẶN / TỰ MỞ BÁT GIỐNG ẢNH MẪU) */}
+                            {/* GÓC DƯỚI PHẢI: NÚT BÀN TAY / BÀN TAY GẠCH CHÉO (GIỐNG HỆT VIDEO MẪU) */}
                             <button
                                 type="button"
                                 onClick={() => setSqueezeMode(v => !v)}
-                                title={squeezeMode ? 'Đang bật: Tự nặn bát (chạm để chuyển Tự mở)' : 'Đang bật: Tự mở bát (chạm để bật Chế độ Nặn)'}
-                                className={`absolute bottom-[8%] right-[5.5%] z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-xl border-2 flex items-center justify-center shadow-lg active:scale-90 transition ${
+                                title={squeezeMode ? 'Đang bật: Nặn bát (chạm để chuyển Tự mở)' : 'Đang bật: Tự mở bát (chạm để bật Nặn bát)'}
+                                className={`absolute bottom-[7.8%] right-[5.8%] z-20 w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 flex items-center justify-center shadow-lg active:scale-90 transition ${
                                     squeezeMode
-                                        ? 'bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 border-white text-amber-950 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
-                                        : 'bg-gradient-to-b from-slate-800 to-black border-amber-400/80 text-amber-200/80'
+                                        ? 'bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-600 border-amber-100 text-amber-950 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
+                                        : 'bg-gradient-to-b from-slate-800 to-black border-amber-400/80 text-amber-200/85'
                                 }`}
                             >
                                 <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -4857,12 +4861,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
                                     <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
                                     <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+                                    {!squeezeMode && <line x1="3" y1="3" x2="21" y2="21" stroke="#f87171" strokeWidth="2.6" />}
                                 </svg>
-                                {squeezeMode && (
-                                    <span className="absolute -top-1.5 -right-1.5 px-1 py-0 rounded bg-red-600 border border-yellow-200 text-[7px] font-black text-white leading-tight">
-                                        NẶN
-                                    </span>
-                                )}
                             </button>
                         </div>
 
@@ -4884,13 +4884,26 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         type="button"
                                         disabled={!canBet}
                                         onClick={() => handleBetClick('BAO')}
-                                        className={`px-3 py-1 rounded-full bg-gradient-to-b from-amber-700 to-amber-950 hover:from-amber-600 border border-amber-300 text-[11px] font-black text-yellow-200 flex items-center gap-1.5 active:scale-95 disabled:opacity-45 transition ${
-                                            isBaoWin ? 'tx-win-glow ring-2 ring-yellow-300' : ''
-                                        } ${myBaoBet ? 'ring-2 ring-emerald-400' : ''}`}
+                                        className={`px-3 py-1 rounded-full border text-[11px] font-black flex items-center gap-1.5 active:scale-95 disabled:opacity-45 transition ${
+                                            draftSide === 'BAO'
+                                                ? 'bg-gradient-to-b from-amber-900 via-black to-amber-950 border-yellow-300 text-yellow-200 ring-2 ring-yellow-300/90 shadow-[0_0_12px_rgba(250,204,21,0.6)]'
+                                                : 'bg-gradient-to-b from-amber-700 to-amber-950 hover:from-amber-600 border-amber-300 text-yellow-200'
+                                        } ${isBaoWin ? 'tx-win-glow ring-2 ring-yellow-300' : ''} ${myBaoBet && draftSide !== 'BAO' ? 'ring-2 ring-emerald-400 border-emerald-400' : ''}`}
                                     >
                                         <span>BÃO x24</span>
-                                        <span className="font-mono text-white">{formatMoneyVND(baoTotal)}</span>
-                                        {baoCnt > 0 && <span className="text-[10px] text-amber-200">({baoCnt})</span>}
+                                        {draftSide === 'BAO' ? (
+                                            <span className="font-mono text-yellow-300">+{formatMoneyDots(draftAmount)}đ</span>
+                                        ) : (
+                                            <>
+                                                <span className="font-mono text-white">{formatMoneyVND(baoTotal)}</span>
+                                                {baoCnt > 0 && <span className="text-[10px] text-amber-200">({baoCnt})</span>}
+                                                {myBaoBet && (
+                                                    <span className="px-1.5 py-0.2 rounded-full bg-emerald-600/90 text-[9px] font-mono font-black text-white">
+                                                        Bạn: {formatMoneyVND(myBaoBet.amount)}
+                                                    </span>
+                                                )}
+                                            </>
+                                        )}
                                     </button>
                                 </div>
                             </div>
@@ -4901,6 +4914,9 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 </div>
                             ) : draftSide ? (
                                 <div className="space-y-2 pt-0.5">
+                                    <div className="text-center text-[11px] font-black text-yellow-300">
+                                        Đang chọn cửa {draftSide === 'BAO' ? 'BÃO x24' : draftSide}: <span className="font-mono text-white">{formatMoneyDots(draftAmount)}đ</span>
+                                    </div>
                                     <div className="grid grid-cols-4 gap-1.5">
                                         {chips.map(ch => (
                                             <button
@@ -5189,7 +5205,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     };
                     accounts[normUser] = newAcc;
                     saveLocalAccounts(accounts);
-                    onAuthSuccess(newAcc, true);
+                    onAuthSuccess(newAcc, false);
                     return;
                 }
 
@@ -8433,9 +8449,30 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const [globalTxBetsByRound, setGlobalTxBetsByRound] = useState({});
             const globalTxBetsRef = useRef({});
             useEffect(() => { globalTxBetsRef.current = globalTxBetsByRound; }, [globalTxBetsByRound]);
-            const [globalTxRigsByRound, setGlobalTxRigsByRound] = useState({});
+            const [globalTxRigsByRound, setGlobalTxRigsByRound] = useState(() => {
+                try {
+                    const raw = localStorage.getItem('wm_tx_rigs_v1');
+                    return raw ? JSON.parse(raw) : {};
+                } catch {
+                    return {};
+                }
+            });
             const globalTxRigsRef = useRef({});
-            useEffect(() => { globalTxRigsRef.current = globalTxRigsByRound; }, [globalTxRigsByRound]);
+            useEffect(() => {
+                globalTxRigsRef.current = globalTxRigsByRound;
+                try {
+                    const info = getGlobalTxRoundInfo(Date.now());
+                    const pruned = {};
+                    Object.keys(globalTxRigsByRound || {}).forEach(k => {
+                        const rNum = Number(k);
+                        if (rNum >= info.roundId - 100 && globalTxRigsByRound[k]) pruned[k] = globalTxRigsByRound[k];
+                    });
+                    localStorage.setItem('wm_tx_rigs_v1', JSON.stringify(pruned));
+                } catch {}
+            }, [globalTxRigsByRound]);
+            useEffect(() => {
+                try { const img = new Image(); img.src = 'assets/taixiu_board_bg.png'; } catch {}
+            }, []);
             const globalTxSettledRoundRef = useRef(0);
             const globalMqttRef = useRef(null);
             const remoteAccountCacheRef = useRef({});
@@ -8755,6 +8792,26 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             useEffect(() => {
                 setTxRigMode(null);
             }, [txState?.roundId]);
+
+            // V2.9.6: Đồng bộ ngay bàn & cầu hiện tại ngay khi bấm mở Tài Xỉu (không chờ nhịp tick tiếp theo)
+            useEffect(() => {
+                if (!txModalOpen) return;
+                const info = getGlobalTxRoundInfo(Date.now());
+                const rMap = globalTxRigsRef.current || {};
+                const dice = rollGlobalDeterministicDice(info.roundId, rMap[info.roundId] || null);
+                const roundBets = (globalTxBetsRef.current && globalTxBetsRef.current[info.roundId]) ? globalTxBetsRef.current[info.roundId] : {};
+                setTxState(prev => ({
+                    ...prev,
+                    roundId: info.roundId,
+                    stage: info.stage,
+                    timeLeft: info.timeLeft,
+                    dice,
+                    resultSum: dice[0] + dice[1] + dice[2],
+                    resultSide: classifyTaiXiu(dice),
+                    bets: roundBets,
+                    history: buildGlobalTxHistory(info.roundId, info.stage, 100, rMap)
+                }));
+            }, [txModalOpen]);
 
             // V2.9.1: Tự động cộng thưởng Ma Sói từ bất kỳ phòng nào (myWalletReward: { amount, reason, ts }) thẳng vào ví tài khoản cá nhân
             const claimedRewardTsRef = useRef(0);
@@ -12637,9 +12694,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     <AuthGateModal
                         lookupRemoteAccount={lookupRemoteAccount}
                         onAuthSuccess={(acc, isAdmin = false) => {
-                            if (isAdmin || acc?.isAdmin) {
-                                setTxHouseAuthed(true);
-                            }
+                            setTxHouseAuthed(!!(isAdmin || acc?.isAdmin));
                             syncAccountUpdate(acc, true);
                         }}
                     />
@@ -12718,7 +12773,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         myName={activeAccount?.displayName || activeAccount?.username || ''}
                         leaderboard={[{ name: activeAccount?.displayName || activeAccount?.username || 'Bạn', balance: activeAccount?.balance ?? 0 }]}
                         onPlaceBet={handleGlobalPlaceTxBet}
-                        isHost={true}
+                        isHost={!!activeAccount?.isAdmin || txHouseAuthed}
                         txHouseAuthed={txHouseAuthed}
                         onHouseLogin={(u, p) => {
                             const ok = verifyHouseDealerLogin(u, p);
@@ -15559,7 +15614,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 myName={activeAccount?.displayName || hostNameStr}
                                 leaderboard={hostLb}
                                 onPlaceBet={(side, amount) => handleGlobalPlaceTxBet(side, amount)}
-                                isHost={true}
+                                isHost={!!activeAccount?.isAdmin || txHouseAuthed}
                                 txHouseAuthed={txHouseAuthed}
                                 onHouseLogin={(u, p) => {
                                     const ok = verifyHouseDealerLogin(u, p);
