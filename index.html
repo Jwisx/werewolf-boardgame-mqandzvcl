@@ -7370,15 +7370,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                                type="button"
-                                onClick={() => setTxModalOpen(true)}
-                                title="Mở Sới Tài Xỉu tiền ảo"
-                                className="px-2 h-7 rounded-lg bg-gradient-to-r from-amber-950/90 to-red-950/90 hover:from-amber-900 hover:to-red-900 border border-amber-400/75 text-amber-200 text-[10px] font-black inline-flex items-center gap-1 shrink-0 transition shadow"
+                            <div
+                                title="Số dư ví tài khoản"
+                                className="px-2 h-7 rounded-lg bg-black/75 border border-amber-400/60 text-amber-200 text-[10px] font-black inline-flex items-center gap-1.5 shrink-0 select-none"
                             >
-                                <DiceFaceSvg value={roomState?.txState?.dice?.[0] || 6} rolling={roomState?.txState?.stage === 'ROLLING'} size="w-3.5 h-3.5" />
-                                <span className="font-mono">{formatMoneyVND(typeof roomState?.myWalletBalance === 'number' ? roomState.myWalletBalance : WALLET_INITIAL_BALANCE)}</span>
-                            </button>
+                                <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24]" />
+                                <span className="font-mono">{formatMoneyVND(typeof accountBalance === 'number' ? accountBalance : (typeof roomState?.myWalletBalance === 'number' ? roomState.myWalletBalance : WALLET_INITIAL_BALANCE))}</span>
+                            </div>
                             {isHostAsPlayer && onSwitchToHostGM && (
                                 <button
                                     type="button"
@@ -9565,7 +9563,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     if (st.phase === 'HOST_LOBBY' || st.phase === 'SETUP_DECK') {
                         const now = Date.now();
                         setLobbyMembers(prev => prev.filter(m => {
-                            if (m.isBot || m.isManual) return true;
+                            if (m.isBot || m.isManual || m.isHostMember || m.token === hostPlayerTokenRef.current) return true;
                             const last = lastSeenRef.current.get(m.token) || 0;
                             return (now - last) < 120000;
                         }));
@@ -9658,7 +9656,6 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 setHostLocalPrivateOverlay(null);
                 setHostInspectPlayerId(null);
                 ensureWalletForName(finalHostName);
-                setTxState(createInitialTxState());
                 setTxRigMode(null);
                 setLobbyMembers([{
                     token: hostPlayerToken,
@@ -10066,7 +10063,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
             const handleCleanOfflineMembers = () => {
                 const activeSet = new Set(getActiveOnlineTokens());
-                setLobbyMembers(prev => prev.filter(m => m.isBot || m.isManual || activeSet.has(m.token)));
+                setLobbyMembers(prev => prev.filter(m => m.isBot || m.isManual || m.isHostMember || m.token === hostPlayerToken || activeSet.has(m.token)));
             };
 
             const handleKickLobbyMember = (token) => {
@@ -12898,22 +12895,15 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             <h1 className="text-xl font-black text-red-500 tracking-[0.12em] drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">WOLF MASTER</h1>
                         </button>
                         <div className="flex gap-1.5 items-center">
-                            {appMode === 'HOST' && (() => {
-                                const hostSelf = lobbyMembers.find(m => m.token === hostPlayerToken);
-                                const hostKey = normalizeWalletKey(hostSelf?.name || '');
-                                const hostBal = hostKey && Object.prototype.hasOwnProperty.call(walletLedger, hostKey) ? walletLedger[hostKey] : WALLET_INITIAL_BALANCE;
-                                return (
-                                    <button
-                                        type="button"
-                                        onClick={() => setTxModalOpen(true)}
-                                        title="Mở Sới Tài Xỉu tiền ảo"
-                                        className="inline-flex items-center gap-1 text-xs px-2 py-1.5 rounded-lg bg-gradient-to-r from-amber-950/90 to-red-950/90 border border-amber-400/75 text-amber-200 font-black"
-                                    >
-                                        <DiceFaceSvg value={txState?.dice?.[0] || 6} rolling={txState?.stage === 'ROLLING'} size="w-3.5 h-3.5" />
-                                        <span className="font-mono">{formatMoneyVND(hostBal)}</span>
-                                    </button>
-                                );
-                            })()}
+                            {appMode === 'HOST' && (
+                                <div
+                                    title="Số dư ví tài khoản"
+                                    className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-black/75 border border-amber-400/60 text-amber-200 font-black select-none"
+                                >
+                                    <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24]" />
+                                    <span className="font-mono">{formatMoneyVND(typeof activeAccount?.balance === 'number' ? activeAccount.balance : WALLET_INITIAL_BALANCE)}</span>
+                                </div>
+                            )}
                             {appMode === 'HOST' && (
                                 <button
                                     type="button"
@@ -14203,22 +14193,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         )}
                                     </div>
                                     <div className="flex items-center gap-1 shrink-0">
-                                        {(() => {
-                                            const hostSelf = lobbyMembers.find(m => m.token === hostPlayerToken);
-                                            const hostKey = normalizeWalletKey(hostSelf?.name || '');
-                                            const hostBal = hostKey && Object.prototype.hasOwnProperty.call(walletLedger, hostKey) ? walletLedger[hostKey] : WALLET_INITIAL_BALANCE;
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setTxModalOpen(true)}
-                                                    title="Mở Sới Tài Xỉu tiền ảo"
-                                                    className="px-1.5 h-7 rounded-lg bg-gradient-to-r from-amber-950/90 to-red-950/90 border border-amber-400/75 text-amber-200 text-[10px] font-black inline-flex items-center gap-1 shrink-0"
-                                                >
-                                                    <DiceFaceSvg value={txState?.dice?.[0] || 6} rolling={txState?.stage === 'ROLLING'} size="w-3.5 h-3.5" />
-                                                    <span className="font-mono">{formatMoneyVND(hostBal)}</span>
-                                                </button>
-                                            );
-                                        })()}
+                                        <div
+                                            title="Số dư ví tài khoản"
+                                            className="px-2 h-7 rounded-lg bg-black/75 border border-amber-400/60 text-amber-200 text-[10px] font-black inline-flex items-center gap-1.5 shrink-0 select-none"
+                                        >
+                                            <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24]" />
+                                            <span className="font-mono">{formatMoneyVND(typeof activeAccount?.balance === 'number' ? activeAccount.balance : WALLET_INITIAL_BALANCE)}</span>
+                                        </div>
                                         {hostHasSeatedPlayer && (
                                             <button
                                                 type="button"
