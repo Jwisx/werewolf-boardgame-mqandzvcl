@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.9.11 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.9.12 - Ma Sói Online & Offline</title>
     <link rel="preload" as="image" href="assets/taixiu_board_bg.png">
     <link rel="preload" as="image" href="assets/taixiu_bubble_icon.png">
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
@@ -138,7 +138,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.9.11';
+        const APP_VERSION = '2.9.12';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -4212,6 +4212,14 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const beadTrackRef = useRef(null);
             const dragStartRef = useRef(null);
             const dishRef = useRef(null);
+            // V2.9.12: Khai báo hook kéo thả bàn Tài Xỉu ở đầu component (trước if (!isOpen) return null) để không vi phạm React Hooks order
+            const [modalOffset, setModalOffset] = useState({ x: 0, y: 0 });
+            const modalDragRef = useRef({ active: false, pointerId: null, startX: 0, startY: 0, origX: 0, origY: 0 });
+            const modalBoxRef = useRef(null);
+
+            useEffect(() => {
+                if (!isOpen) setModalOffset({ x: 0, y: 0 });
+            }, [isOpen]);
 
             const [showHouseLogin, setShowHouseLogin] = useState(false);
             const [houseUser, setHouseUser] = useState('');
@@ -4432,9 +4440,6 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
 
             // Kéo bát để nặn xúc xắc (KHÔNG tự bung khi mới hé 2 viên — kéo soi thoải mái cả 3 góc, chỉ bung khi kéo tuột >= 88% rồi thả tay!)
             // V2.9.11: Kéo thả toàn bộ bàn Tài Xỉu tự do khắp màn hình (đẩy khuất bớt ra mép vẫn thao tác Ma Sói phía sau được)
-            const [modalOffset, setModalOffset] = useState({ x: 0, y: 0 });
-            const modalDragRef = useRef({ active: false, pointerId: null, startX: 0, startY: 0, origX: 0, origY: 0 });
-            const modalBoxRef = useRef(null);
 
             const handleModalPointerDown = (e) => {
                 if (e.target && e.target.closest('button, input, textarea, select, a, [data-no-modal-drag="true"]')) return;
