@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.9.12 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.9.13 - Ma Sói Online & Offline</title>
     <link rel="preload" as="image" href="assets/taixiu_board_bg.png">
     <link rel="preload" as="image" href="assets/taixiu_bubble_icon.png">
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
@@ -138,7 +138,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.9.12';
+        const APP_VERSION = '2.9.13';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -5012,11 +5012,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         </button>
                                     </div>
                                 </div>
-                            ) : (
-                                <div className="py-1.5 text-center text-[11px] font-bold text-amber-200/85">
-                                    {isBetLocked5s ? 'Đang khóa cược (5 giây cuối)...' : st.stage === 'BETTING' ? 'Chạm vào ô ĐẶT CƯỢC bên TÀI / XỈU / BÃO để chọn tiền (1K → 50M)' : 'Đang mở bát phiên #' + st.roundId + '...'}
-                                </div>
-                            )}
+                            ) : null}
 
                             {/* Inline Đăng nhập Nhà Cái */}
                             {isHost && showHouseLogin && !txHouseAuthed && (
