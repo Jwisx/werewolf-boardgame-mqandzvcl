@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.8 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.9.11 - Ma Sói Online & Offline</title>
     <link rel="preload" as="image" href="assets/taixiu_board_bg.png">
     <link rel="preload" as="image" href="assets/taixiu_bubble_icon.png">
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
@@ -138,7 +138,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.8.0';
+        const APP_VERSION = '2.9.11';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -4431,8 +4431,48 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             };
 
             // Kéo bát để nặn xúc xắc (KHÔNG tự bung khi mới hé 2 viên — kéo soi thoải mái cả 3 góc, chỉ bung khi kéo tuột >= 88% rồi thả tay!)
+            // V2.9.11: Kéo thả toàn bộ bàn Tài Xỉu tự do khắp màn hình (đẩy khuất bớt ra mép vẫn thao tác Ma Sói phía sau được)
+            const [modalOffset, setModalOffset] = useState({ x: 0, y: 0 });
+            const modalDragRef = useRef({ active: false, pointerId: null, startX: 0, startY: 0, origX: 0, origY: 0 });
+            const modalBoxRef = useRef(null);
+
+            const handleModalPointerDown = (e) => {
+                if (e.target && e.target.closest('button, input, textarea, select, a, [data-no-modal-drag="true"]')) return;
+                if (e.button !== undefined && e.button !== 0) return;
+                modalDragRef.current = {
+                    active: true,
+                    pointerId: e.pointerId,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: modalOffset.x,
+                    origY: modalOffset.y
+                };
+                if (e.currentTarget.setPointerCapture) {
+                    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+                }
+            };
+            const handleModalPointerMove = (e) => {
+                if (!modalDragRef.current.active) return;
+                const dx = e.clientX - modalDragRef.current.startX;
+                const dy = e.clientY - modalDragRef.current.startY;
+                const vw = window.innerWidth || 390;
+                const vh = window.innerHeight || 780;
+                const rect = modalBoxRef.current ? modalBoxRef.current.getBoundingClientRect() : { width: Math.min(vw - 16, 540), height: 420 };
+                const keepVisible = 76;
+                const maxX = Math.max(80, Math.round((vw + rect.width) / 2 - keepVisible));
+                const maxY = Math.max(80, Math.round((vh + rect.height) / 2 - keepVisible));
+                const nx = Math.max(-maxX, Math.min(maxX, modalDragRef.current.origX + dx));
+                const ny = Math.max(-maxY, Math.min(maxY, modalDragRef.current.origY + dy));
+                setModalOffset({ x: nx, y: ny });
+            };
+            const handleModalPointerUp = () => {
+                modalDragRef.current.active = false;
+                modalDragRef.current.pointerId = null;
+            };
+
             const handleBowlPointerDown = (e) => {
                 if (st.stage !== 'RESULT' || isResultRevealed) return;
+                e.stopPropagation();
                 e.preventDefault();
                 if (e.currentTarget.setPointerCapture) {
                     try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
@@ -4472,9 +4512,18 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 : myBalance;
 
             return (
-                <div className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
+                <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-2 sm:p-4 overflow-hidden">
                     <div
-                        className="w-full max-w-[540px] max-h-[95vh] overflow-y-auto flex flex-col gap-2 select-none"
+                        ref={modalBoxRef}
+                        onPointerDown={handleModalPointerDown}
+                        onPointerMove={handleModalPointerMove}
+                        onPointerUp={handleModalPointerUp}
+                        onPointerCancel={handleModalPointerUp}
+                        style={{
+                            transform: `translate3d(${modalOffset.x}px, ${modalOffset.y}px, 0)`,
+                            touchAction: 'none'
+                        }}
+                        className="pointer-events-auto w-full max-w-[540px] max-h-[95vh] overflow-y-auto flex flex-col gap-2 select-none cursor-grab active:cursor-grabbing"
                         onClick={(e) => e.stopPropagation()}
                     >
                         {/* KHUNG BÀN GAME ART 3D NỔI TRONG SUỐT (TỶ LỆ CHUẨN 1080x616) */}
@@ -4700,6 +4749,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 {/* Bát úp kéo nặn bằng tay (khi bật chế độ Nặn) — trượt mở êm khi kéo đủ xa hoặc hết 10s */}
                                 {st.stage === 'RESULT' && squeezeMode && (
                                     <div
+                                        data-no-modal-drag="true"
                                         onPointerDown={handleBowlPointerDown}
                                         onPointerMove={handleBowlPointerMove}
                                         onPointerUp={handleBowlPointerUp}
