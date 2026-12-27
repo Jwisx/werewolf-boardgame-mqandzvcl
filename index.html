@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>WolfMaster V2.9.13 - Ma Sói Online & Offline</title>
+    <title>WolfMaster V2.9.14 - Ma Sói Online & Offline</title>
     <link rel="preload" as="image" href="assets/taixiu_board_bg.png">
     <link rel="preload" as="image" href="assets/taixiu_bubble_icon.png">
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
@@ -138,7 +138,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const APP_VERSION = '2.9.13';
+        const APP_VERSION = '2.9.14';
 
         // V2.4: Bộ tổng hợp âm thanh siêu nhẹ bằng Web Audio API (không cần file mp3, 0KB tải mạng)
         const SFX_STORAGE_KEY = 'wolfmaster_sfx_enabled';
@@ -3476,6 +3476,84 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
         const WM_ACTIVE_ACC_KEY = 'wolfmaster_active_account_v29';
         const WM_ACC_SALT = 'wm_acc_v29_pin_salt_7e1b';
         const WM_ACC_MQTT_PREFIX = 'wolfmaster/v29/accounts/';
+        const WM_IP_REG_MQTT_PREFIX = 'wolfmaster/v29/ip_reg/';
+        const WM_CREATED_ACCS_KEY = 'wolfmaster_created_accounts_v2914';
+        const WM_MAX_ACCOUNTS_PER_DEVICE = 2;
+        const WM_ADMIN_PIN_KEY = 'wm_v2914_adm_k9x3m7q2';
+
+        const wmEncryptPin = (pin) => {
+            try {
+                const s = String(pin || '');
+                if (!s) return '';
+                let out = '';
+                for (let i = 0; i < s.length; i++) {
+                    const code = s.charCodeAt(i) ^ WM_ADMIN_PIN_KEY.charCodeAt(i % WM_ADMIN_PIN_KEY.length);
+                    out += code.toString(16).padStart(2, '0');
+                }
+                return out;
+            } catch {
+                return '';
+            }
+        };
+        const wmDecryptPin = (hex) => {
+            try {
+                const h = String(hex || '').trim();
+                if (!h || h.length % 2 !== 0) return '';
+                let out = '';
+                for (let i = 0; i < h.length; i += 2) {
+                    const byte = parseInt(h.slice(i, i + 2), 16);
+                    if (Number.isNaN(byte)) return '';
+                    const idx = i / 2;
+                    out += String.fromCharCode(byte ^ WM_ADMIN_PIN_KEY.charCodeAt(idx % WM_ADMIN_PIN_KEY.length));
+                }
+                return out;
+            } catch {
+                return '';
+            }
+        };
+        const loadDeviceCreatedAccounts = () => {
+            const set = new Set();
+            try {
+                const raw = localStorage.getItem(WM_CREATED_ACCS_KEY);
+                const arr = raw ? JSON.parse(raw) : [];
+                if (Array.isArray(arr)) arr.forEach(u => { if (u) set.add(String(u).toLowerCase()); });
+            } catch {}
+            try {
+                const m = String(document.cookie || '').match(/(?:^|;\s*)wm_cre_accs=([^;]+)/);
+                if (m && m[1]) {
+                    decodeURIComponent(m[1]).split(',').forEach(u => { if (u) set.add(String(u).toLowerCase()); });
+                }
+            } catch {}
+            return Array.from(set);
+        };
+        const recordDeviceCreatedAccount = (normUser) => {
+            const u = String(normUser || '').trim().toLowerCase();
+            if (!u) return;
+            const list = Array.from(new Set([...loadDeviceCreatedAccounts(), u]));
+            try { localStorage.setItem(WM_CREATED_ACCS_KEY, JSON.stringify(list)); } catch {}
+            try { document.cookie = `wm_cre_accs=${encodeURIComponent(list.join(','))}; max-age=31536000; path=/; SameSite=Lax`; } catch {}
+        };
+        const fetchPublicIpHash = async () => {
+            const tryFetch = async (url, extract) => {
+                const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                const tid = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 2200) : null;
+                try {
+                    const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+                    if (!res || !res.ok) return null;
+                    const data = await res.json();
+                    const ip = extract(data);
+                    return (ip && typeof ip === 'string') ? ip.trim() : null;
+                } catch {
+                    return null;
+                } finally {
+                    if (tid) clearTimeout(tid);
+                }
+            };
+            const ip = (await tryFetch('https://api.ipify.org?format=json', d => d?.ip))
+                || (await tryFetch('https://api.db-ip.com/v2/free/self', d => d?.ipAddress));
+            if (!ip) return null;
+            return sha256HexSync(`wm_ip_v2914|${ip}`);
+        };
 
         const wmHashPin = (username, pin) => {
             const u = String(username || '').trim().toLowerCase();
@@ -3582,29 +3660,28 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             const prevAliveSet = new Set(prevPlayers.filter(p => p.isAlive).map(p => p.id));
             const diedThisNight = nextPlayers.filter(p => !p.isAlive && prevAliveSet.has(p.id));
 
-            // 1. Bầy Sói cắn chết người (cộng cho CẢ BẦY SÓI kể cả Sói đã chết!)
+            // 1. V2.9.14: Bầy Sói cắn chết người -> đồng đều +20k cho CẢ BẦY SÓI (không thưởng riêng Tiên Tri để tránh lộ vai!)
             const wolfTargetId = nightData.wolfKillId;
             if (wolfTargetId !== null && wolfTargetId !== undefined) {
                 const wolfVictim = nextPlayers.find(p => p.id === wolfTargetId);
                 const victimDied = wolfVictim && !wolfVictim.isAlive && prevAliveSet.has(wolfVictim.id);
                 if (victimDied) {
-                    const isSeerVictim = wolfVictim.role && SEER_ROLE_IDS.includes(wolfVictim.role.id);
-                    const wolfBonus = isSeerVictim ? 200000 : 50000;
-                    const wolfReason = isSeerVictim ? 'Bầy Sói cắn chết Tiên Tri' : `Bầy Sói cắn chết ${wolfVictim.name}`;
+                    const wolfBonus = 20000;
+                    const wolfReason = `Bầy Sói cắn chết ${wolfVictim.name}`;
                     nextPlayers.filter(p => p.faction === 'Sói').forEach(w => add(w, wolfBonus, wolfReason));
                 } else if (wolfVictim && wolfVictim.isAlive) {
-                    // Bị chặn/cứu không chết -> thưởng Bảo Vệ / Cai Ngục / Phù Thủy
+                    // Bị chặn/cứu không chết -> thưởng Bảo Vệ / Cai Ngục / Phù Thủy (+20k)
                     if (nightData.protectedId === wolfTargetId) {
                         const bg = nextPlayers.find(p => p.role?.id === 'bao_ve' && prevAliveSet.has(p.id));
-                        if (bg) add(bg, 50000, 'Bảo Vệ chặn trúng cú cắn của Sói');
+                        if (bg) add(bg, 20000, 'Bảo Vệ chặn trúng cú cắn của Sói');
                     }
                     if (nightData.jailTargetId === wolfTargetId) {
                         const jl = nextPlayers.find(p => p.role?.id === 'cai_nguc' && prevAliveSet.has(p.id));
-                        if (jl) add(jl, 50000, 'Cai Ngục giữ an toàn mục tiêu Sói cắn');
+                        if (jl) add(jl, 20000, 'Cai Ngục giữ an toàn mục tiêu Sói cắn');
                     }
                     if (nightData.witchHeal) {
                         const wt = nextPlayers.find(p => p.role?.id === 'phu_thuy' && prevAliveSet.has(p.id));
-                        if (wt) add(wt, 50000, 'Phù Thủy cứu trúng người bị Sói cắn');
+                        if (wt) add(wt, 20000, 'Phù Thủy cứu trúng người bị Sói cắn');
                     }
                 }
             }
@@ -3624,9 +3701,13 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 if (bt) add(bt, 35000, 'Quản Gấu gầm phát hiện Sói');
             }
 
-            // 4. Phe Dân sống sót qua đêm -> +25k
+            // 4. V2.9.14: Dân Làng (dan_lang) sống sót qua đêm được buff +50k; các vai Phe Dân khác sống qua đêm +25k
             nextPlayers.filter(p => p.isAlive && p.faction === 'Dân').forEach(v => {
-                add(v, 25000, 'Phe Dân sống sót qua đêm');
+                if (v.role?.id === 'dan_lang') {
+                    add(v, 50000, 'Dân Làng sống sót qua đêm');
+                } else {
+                    add(v, 25000, 'Phe Dân sống sót qua đêm');
+                }
             });
 
             // 5. Tiền an ủi chết đêm (bị Sói cắn / kỹ năng giết) -> +20k
@@ -5182,11 +5263,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                         <span className="text-xs font-black text-amber-300 uppercase">Luật Kiếm Tiền Ma Sói</span>
                                         <button type="button" onClick={() => setPanelView('table')} className="text-[10px] font-black text-slate-300 px-2 py-0.5 rounded bg-slate-800">Đóng</button>
                                     </div>
-                                    <div>• Vốn mới: <b>200k</b> (hết 0đ phải chơi Ma Sói cày lại, giữ tiền theo tên).</div>
-                                    <div>• <b>Tiên Tri</b> soi trúng Sói: <b className="text-emerald-400">+50k</b> • <b>Bầy Sói</b> cắn chết: <b className="text-emerald-400">+50k</b> (cắn Tiên Tri <b className="text-yellow-300">+200k</b>) cả bầy.</div>
-                                    <div>• <b>Dân</b> sống qua đêm: <b className="text-emerald-400">+25k</b> • Chết đêm: <b className="text-emerald-400">+20k</b> • Bị vote treo cổ: <b className="text-emerald-400">+50k</b>.</div>
-                                    <div>• <b>Bảo Vệ / Cai Ngục / Phù Thủy</b> cứu Sói: <b className="text-emerald-400">+50k</b> • Hạ Sói bằng skill: <b className="text-emerald-400">+75k</b> • <b>Thám Tử / Hồ Ly / Quản Gấu</b> thấy Sói: <b className="text-emerald-400">+35k</b>.</div>
-                                    <div>• <b>Thắng ván</b> (Sói / Dân / Phe 3): <b className="text-yellow-300">+200k</b>/người.</div>
+                                    <div>• Vốn mới: <b>200k</b> (giới hạn tối đa <b>2 acc/máy &amp; IP</b>, hết 0đ chơi Ma Sói cày lại).</div>
+                                    <div>• <b>Dân Làng</b> sống qua đêm: <b className="text-yellow-300">+50k</b> • Vai Dân khác sống qua đêm: <b className="text-emerald-400">+25k</b>.</div>
+                                    <div>• <b>Tiên Tri</b> soi trúng Sói / <b>Bầy Sói</b> cắn chết / <b>Bảo Vệ, Cai Ngục, Phù Thủy</b> cứu: <b className="text-emerald-400">+20k</b>.</div>
+                                    <div>• <b>Thám Tử</b>: khác phe <b className="text-emerald-400">+20k</b> • cùng phe <b className="text-emerald-400">+10k</b> • Hạ Sói bằng skill: <b className="text-emerald-400">+75k</b>.</div>
+                                    <div>• Chết đêm: <b className="text-emerald-400">+20k</b> • Bị treo cổ: <b className="text-emerald-400">+50k</b> • <b>Thắng ván</b>: <b className="text-yellow-300">+200k</b>/người.</div>
                                 </div>
                             )}
                         </div>
@@ -5203,7 +5284,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
         };
 
         // V2.9.0: Cổng Đăng nhập / Đăng ký tài khoản ngay khi mở web
-        const AuthGateModal = ({ onAuthSuccess, lookupRemoteAccount }) => {
+        const AuthGateModal = ({ onAuthSuccess, lookupRemoteAccount, lookupIpRegList, recordIpRegAccount }) => {
             const [tab, setTab] = useState('login'); // 'login' | 'register'
             const [username, setUsername] = useState('');
             const [pin, setPin] = useState('');
@@ -5236,27 +5317,56 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                         setErr('Tài khoản Admin đã tồn tại! Hãy chuyển sang tab Đăng nhập.');
                         return;
                     }
-                    if (accounts[normUser]) {
+                    if (accounts[normUser] && !accounts[normUser].deleted) {
                         setErr('Tài khoản này đã tồn tại trên máy. Hãy chuyển sang Đăng nhập!');
+                        return;
+                    }
+                    // V2.9.14: Giới hạn tối đa 2 tài khoản / thiết bị (localStorage + cookie)
+                    const deviceCreated = loadDeviceCreatedAccounts();
+                    if (deviceCreated.length >= WM_MAX_ACCOUNTS_PER_DEVICE) {
+                        setErr(`Thiết bị này đã tạo tối đa ${WM_MAX_ACCOUNTS_PER_DEVICE} tài khoản! Hãy đăng nhập tài khoản cũ để chơi Ma Sói kiếm tiền.`);
                         return;
                     }
                     setBusy(true);
                     let remote = null;
-                    try { if (lookupRemoteAccount) remote = await lookupRemoteAccount(normUser); } catch {}
+                    let ipHash = null;
+                    let ipAccounts = [];
+                    try {
+                        const [remRes, hashRes] = await Promise.all([
+                            lookupRemoteAccount ? lookupRemoteAccount(normUser).catch(() => null) : Promise.resolve(null),
+                            fetchPublicIpHash().catch(() => null)
+                        ]);
+                        remote = remRes;
+                        ipHash = hashRes;
+                        if (ipHash && lookupIpRegList) {
+                            ipAccounts = await lookupIpRegList(ipHash).catch(() => []);
+                        }
+                    } catch {}
                     setBusy(false);
-                    if (remote && remote.pinHash) {
+                    if (remote && remote.pinHash && !remote.deleted) {
                         setErr('Tài khoản này đã được người khác đăng ký! Hãy chọn tên khác.');
+                        return;
+                    }
+                    // V2.9.14: Giới hạn tối đa 2 tài khoản / IP mạng (chống mở tab ẩn danh / xóa cache tạo acc rác)
+                    if (ipHash && Array.isArray(ipAccounts) && ipAccounts.length >= WM_MAX_ACCOUNTS_PER_DEVICE) {
+                        setErr(`Mạng/IP này đã đạt giới hạn tối đa ${WM_MAX_ACCOUNTS_PER_DEVICE} tài khoản! Hãy đăng nhập tài khoản cũ để chơi Ma Sói kiếm tiền.`);
                         return;
                     }
                     const newAcc = {
                         username: normUser,
                         pinHash,
+                        pinEnc: wmEncryptPin(cleanPin),
                         displayName: '',
                         balance: WALLET_INITIAL_BALANCE,
+                        createdAt: Date.now(),
                         updatedAt: Date.now()
                     };
                     accounts[normUser] = newAcc;
                     saveLocalAccounts(accounts);
+                    recordDeviceCreatedAccount(normUser);
+                    if (ipHash && recordIpRegAccount) {
+                        recordIpRegAccount(ipHash, normUser, ipAccounts);
+                    }
                     onAuthSuccess(newAcc, false);
                     return;
                 }
@@ -5285,20 +5395,35 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                     return;
                 }
 
-                // Đăng nhập
+                // Đăng nhập (ưu tiên kiểm tra bản mới nhất trên MQTT để nhận PIN mới nếu Admin vừa đặt lại hoặc trạng thái đã xóa)
                 let found = accounts[normUser] || null;
-                if (!found && lookupRemoteAccount) {
+                if (lookupRemoteAccount) {
                     setBusy(true);
-                    try { found = await lookupRemoteAccount(normUser); } catch {}
+                    try {
+                        const rem = await lookupRemoteAccount(normUser);
+                        if (rem && (!found || (rem.updatedAt || 0) >= (found.updatedAt || 0))) {
+                            found = rem;
+                        }
+                    } catch {}
                     setBusy(false);
+                }
+                if (found && found.deleted) {
+                    delete accounts[normUser];
+                    saveLocalAccounts(accounts);
+                    setErr('Tài khoản này đã bị Admin xóa!');
+                    return;
                 }
                 if (!found || !found.pinHash) {
                     setErr('Không tìm thấy tài khoản này! Nếu chưa có hãy bấm Đăng ký.');
                     return;
                 }
                 if (found.pinHash !== pinHash) {
-                    setErr('Sai mã PIN! Vui lòng kiểm tra lại.');
+                    setErr('Sai mã PIN! Vui lòng kiểm tra lại hoặc nhờ Admin đặt lại.');
                     return;
+                }
+                // Tự lưu pinEnc cho các acc cũ khi đăng nhập lại để Admin có thể hỗ trợ xem PIN nếu quên sau này
+                if (!found.pinEnc) {
+                    found = { ...found, pinEnc: wmEncryptPin(cleanPin), updatedAt: Date.now() };
                 }
                 accounts[normUser] = found;
                 saveLocalAccounts(accounts);
@@ -5437,6 +5562,202 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             Vào chơi
                         </button>
                     </form>
+                </div>
+            );
+        };
+
+
+        // V2.9.14: Bảng Quản lý User dành riêng cho tài khoản Admin (Xem PIN, Đặt lại PIN, Xóa acc rác)
+        const AdminUserManagerModal = ({ isOpen, onClose, users = [], onResetPin, onDeleteUser, onRefresh }) => {
+            const [search, setSearch] = useState('');
+            const [editingUser, setEditingUser] = useState(null);
+            const [newPinInput, setNewPinInput] = useState('');
+            const [confirmDelUser, setConfirmDelUser] = useState(null);
+            const [statusMsg, setStatusMsg] = useState('');
+
+            useEffect(() => {
+                if (!isOpen) {
+                    setEditingUser(null);
+                    setNewPinInput('');
+                    setConfirmDelUser(null);
+                    setStatusMsg('');
+                }
+            }, [isOpen]);
+
+            if (!isOpen) return null;
+
+            const q = search.trim().toLowerCase();
+            const list = (users || [])
+                .filter(u => u && u.username && !u.deleted && !u.isAdmin)
+                .filter(u => !q || u.username.toLowerCase().includes(q) || String(u.displayName || '').toLowerCase().includes(q))
+                .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+            const handleSavePin = (u) => {
+                const clean = String(newPinInput || '').trim();
+                if (clean.length < 4 || clean.length > 8) {
+                    setStatusMsg('Mã PIN mới phải từ 4 đến 8 ký tự.');
+                    return;
+                }
+                if (onResetPin) onResetPin(u.username, clean);
+                setEditingUser(null);
+                setNewPinInput('');
+                setStatusMsg(`Đã đặt lại PIN mới cho @${u.username} thành "${clean}".`);
+            };
+
+            const handleConfirmDelete = (u) => {
+                if (onDeleteUser) onDeleteUser(u.username);
+                setConfirmDelUser(null);
+                setStatusMsg(`Đã xóa tài khoản @${u.username}.`);
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3" onClick={onClose}>
+                    <div
+                        className="w-full max-w-md max-h-[86vh] flex flex-col rounded-3xl bg-slate-950 border-2 border-amber-400/70 shadow-[0_0_40px_rgba(245,158,11,0.3)] overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="px-4 py-3 bg-gradient-to-r from-amber-950/90 via-slate-900 to-slate-950 border-b border-amber-500/30 flex items-center justify-between gap-2">
+                            <div>
+                                <div className="text-sm font-black text-amber-300 uppercase tracking-wider">Quản lý User (Admin)</div>
+                                <div className="text-[11px] text-slate-400">{list.length} tài khoản đang hoạt động</div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                {onRefresh && (
+                                    <button
+                                        type="button"
+                                        onClick={onRefresh}
+                                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-amber-200 border border-slate-700"
+                                    >
+                                        Làm mới
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={onClose}
+                                    className="w-7 h-7 rounded-full bg-red-600/90 hover:bg-red-500 text-white text-xs font-black flex items-center justify-center"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="p-3 border-b border-slate-800 space-y-2">
+                            <input
+                                type="text"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder="Tìm theo tên tài khoản hoặc tên hiển thị..."
+                                className="w-full px-3 py-2 rounded-xl bg-black/80 border border-slate-700 text-xs text-white outline-none focus:border-amber-400"
+                            />
+                            {statusMsg && (
+                                <div className="px-2.5 py-1.5 rounded-xl bg-emerald-950/70 border border-emerald-500/50 text-[11px] font-bold text-emerald-300">
+                                    {statusMsg}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                            {list.length === 0 ? (
+                                <div className="text-center py-8 text-xs text-slate-400">
+                                    Chưa có tài khoản user nào (hoặc đang tải từ máy chủ...).
+                                </div>
+                            ) : list.map((u) => {
+                                const decodedPin = u.pinEnc ? wmDecryptPin(u.pinEnc) : '';
+                                const isEdit = editingUser === u.username;
+                                const isDel = confirmDelUser === u.username;
+                                return (
+                                    <div key={u.username} className="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="font-mono text-xs font-black text-white">@{u.username}</span>
+                                                    {u.displayName && (
+                                                        <span className="text-[11px] text-slate-400 truncate">({u.displayName})</span>
+                                                    )}
+                                                </div>
+                                                <div className="mt-1 flex items-center gap-2 flex-wrap text-[11px]">
+                                                    <span className="font-mono font-bold text-yellow-300">{formatMoneyDots(u.balance || 0)}đ</span>
+                                                    <span className="text-slate-600">•</span>
+                                                    <span className="text-slate-300">
+                                                        PIN:{' '}
+                                                        {decodedPin ? (
+                                                            <span className="font-mono font-black text-emerald-300 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-500/40">{decodedPin}</span>
+                                                        ) : (
+                                                            <span className="text-slate-500 italic">Chưa lưu (acc cũ)</span>
+                                                        )}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-1 shrink-0">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setEditingUser(isEdit ? null : u.username);
+                                                        setNewPinInput(decodedPin || '');
+                                                        setConfirmDelUser(null);
+                                                    }}
+                                                    className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-[10px] font-black text-amber-200"
+                                                >
+                                                    Đặt lại PIN
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setConfirmDelUser(isDel ? null : u.username);
+                                                        setEditingUser(null);
+                                                    }}
+                                                    className="px-2 py-1 rounded-lg bg-red-950/70 hover:bg-red-800/80 border border-red-500/50 text-[10px] font-black text-red-300"
+                                                >
+                                                    Xóa
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {isEdit && (
+                                            <div className="pt-1.5 border-t border-slate-800 flex items-center gap-1.5">
+                                                <input
+                                                    type="text"
+                                                    value={newPinInput}
+                                                    onChange={(e) => setNewPinInput(e.target.value)}
+                                                    placeholder="Nhập PIN mới (4–8 ký tự)..."
+                                                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-black border border-amber-400/60 text-xs font-mono text-white outline-none"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSavePin(u)}
+                                                    className="px-3 py-1.5 rounded-lg bg-amber-400 text-black text-[11px] font-black"
+                                                >
+                                                    Lưu
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {isDel && (
+                                            <div className="pt-1.5 border-t border-red-900/60 flex items-center justify-between gap-2 bg-red-950/30 rounded-lg px-2 py-1.5">
+                                                <span className="text-[11px] font-bold text-red-300">Xác nhận xóa vĩnh viễn @{u.username}?</span>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setConfirmDelUser(null)}
+                                                        className="px-2 py-1 rounded bg-slate-800 text-[10px] font-bold text-slate-300"
+                                                    >
+                                                        Hủy
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleConfirmDelete(u)}
+                                                        className="px-2.5 py-1 rounded bg-red-600 text-[10px] font-black text-white"
+                                                    >
+                                                        Xóa ngay
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
                 </div>
             );
         };
@@ -6025,7 +6346,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
             );
         };
 
-        const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting, createError, isCheckingRoom, onClearCreateError, accountUser, onLogout }) => {
+        const HomeScreen = ({ initialCode, savedPlayerSession, onCreateRoom, onJoinRoom, onReconnectSaved, onStartOffline, joinError, isConnecting, createError, isCheckingRoom, onClearCreateError, accountUser, onLogout, isAdmin = false, onOpenAdminUsers }) => {
             const [joinCode, setJoinCode] = useState(initialCode || '');
             const [playerName, setPlayerName] = useState(() => {
                 if (accountUser?.displayName) return accountUser.displayName;
@@ -6087,10 +6408,19 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 <span className="font-black text-white truncate max-w-[120px]">{accountUser.displayName || accountUser.username}</span>
                                 <span className="text-slate-500">•</span>
                                 <span className="font-mono font-black text-yellow-300">{formatMoneyDots(accountUser.balance)}đ</span>
+                                {isAdmin && onOpenAdminUsers && (
+                                    <button
+                                        type="button"
+                                        onClick={onOpenAdminUsers}
+                                        className="ml-0.5 px-2 py-0.5 rounded-full bg-amber-500/25 hover:bg-amber-400/40 border border-amber-400/60 text-[10px] font-black text-amber-200 transition"
+                                    >
+                                        QL User
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     onClick={onLogout}
-                                    className="ml-1 px-2 py-0.5 rounded-full bg-slate-800 hover:bg-red-900/80 text-[10px] font-black text-slate-300 hover:text-white transition"
+                                    className="ml-0.5 px-2 py-0.5 rounded-full bg-slate-800 hover:bg-red-900/80 text-[10px] font-black text-slate-300 hover:text-white transition"
                                 >
                                     Đăng xuất
                                 </button>
@@ -8562,6 +8892,106 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 }
             };
 
+            const ipRegCacheRef = useRef({});
+            const [adminUsersOpen, setAdminUsersOpen] = useState(false);
+            const [adminUsersTick, setAdminUsersTick] = useState(0);
+
+            const lookupIpRegList = (ipHash) => new Promise((resolve) => {
+                if (!ipHash) { resolve([]); return; }
+                const cached = ipRegCacheRef.current[ipHash];
+                if (Array.isArray(cached)) { resolve(cached); return; }
+                const client = globalMqttRef.current;
+                if (!client || !client.connected) { resolve([]); return; }
+                const topic = WM_IP_REG_MQTT_PREFIX + ipHash;
+                let done = false;
+                const timer = setTimeout(() => {
+                    if (done) return;
+                    done = true;
+                    resolve(Array.isArray(ipRegCacheRef.current[ipHash]) ? ipRegCacheRef.current[ipHash] : []);
+                }, 1200);
+                try {
+                    client.subscribe(topic, { qos: 0 });
+                    const checkIv = setInterval(() => {
+                        if (Array.isArray(ipRegCacheRef.current[ipHash])) {
+                            clearInterval(checkIv);
+                            clearTimeout(timer);
+                            if (!done) { done = true; resolve(ipRegCacheRef.current[ipHash]); }
+                        }
+                    }, 120);
+                    setTimeout(() => clearInterval(checkIv), 1300);
+                } catch {
+                    clearTimeout(timer);
+                    resolve([]);
+                }
+            });
+
+            const recordIpRegAccount = (ipHash, normUser, currentList = []) => {
+                if (!ipHash || !normUser) return;
+                const nextList = Array.from(new Set([...(Array.isArray(currentList) ? currentList : []), normUser]));
+                ipRegCacheRef.current[ipHash] = nextList;
+                const client = globalMqttRef.current;
+                if (client && client.connected) {
+                    try {
+                        client.publish(
+                            WM_IP_REG_MQTT_PREFIX + ipHash,
+                            JSON.stringify({ ipHash, accounts: nextList, updatedAt: Date.now() }),
+                            { retain: true, qos: 0 }
+                        );
+                    } catch {}
+                }
+            };
+
+            const subscribeAllAccountsForAdmin = () => {
+                const client = globalMqttRef.current;
+                if (client && client.connected) {
+                    try { client.subscribe(WM_ACC_MQTT_PREFIX + '+', { qos: 0 }); } catch {}
+                }
+                setAdminUsersTick(t => t + 1);
+            };
+
+            const handleAdminResetPin = (targetUsername, newPin) => {
+                const u = wmNormalizeUser(targetUsername);
+                const cleanPin = String(newPin || '').trim();
+                if (!u || cleanPin.length < 4 || cleanPin.length > 8) return;
+                const localAll = loadLocalAccounts();
+                const base = remoteAccountCacheRef.current[u] || localAll[u] || { username: u, balance: WALLET_INITIAL_BALANCE, displayName: '' };
+                const updated = {
+                    ...base,
+                    username: u,
+                    pinHash: wmHashPin(u, cleanPin),
+                    pinEnc: wmEncryptPin(cleanPin),
+                    deleted: false,
+                    updatedAt: Date.now()
+                };
+                remoteAccountCacheRef.current[u] = updated;
+                localAll[u] = updated;
+                saveLocalAccounts(localAll);
+                const client = globalMqttRef.current;
+                if (client && client.connected) {
+                    try {
+                        client.publish(WM_ACC_MQTT_PREFIX + u, JSON.stringify(updated), { retain: true, qos: 0 });
+                    } catch {}
+                }
+                setAdminUsersTick(t => t + 1);
+            };
+
+            const handleAdminDeleteUser = (targetUsername) => {
+                const u = wmNormalizeUser(targetUsername);
+                if (!u) return;
+                const tomb = { username: u, deleted: true, updatedAt: Date.now() };
+                remoteAccountCacheRef.current[u] = tomb;
+                const localAll = loadLocalAccounts();
+                delete localAll[u];
+                saveLocalAccounts(localAll);
+                const client = globalMqttRef.current;
+                if (client && client.connected) {
+                    try {
+                        client.publish(WM_ACC_MQTT_PREFIX + u, JSON.stringify(tomb), { retain: true, qos: 0 });
+                    } catch {}
+                }
+                setAdminUsersTick(t => t + 1);
+            };
+
             const lookupRemoteAccount = (normUser) => new Promise((resolve) => {
                 const cached = remoteAccountCacheRef.current[normUser];
                 if (cached) { resolve(cached); return; }
@@ -8630,13 +9060,29 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 else delete next[data.roundId];
                                 return next;
                             });
-                        } else if (topic.startsWith(WM_ACC_MQTT_PREFIX) && data && data.username && data.pinHash) {
-                            remoteAccountCacheRef.current[data.username] = data;
-                            const cur = activeAccountRef.current;
-                            if (cur && cur.username === data.username && (data.updatedAt || 0) > (cur.updatedAt || 0)) {
-                                activeAccountRef.current = data;
-                                setActiveAccount(data);
-                                saveActiveAccount(data);
+                        } else if (topic.startsWith(WM_IP_REG_MQTT_PREFIX) && data && data.ipHash && Array.isArray(data.accounts)) {
+                            ipRegCacheRef.current[data.ipHash] = data.accounts;
+                        } else if (topic.startsWith(WM_ACC_MQTT_PREFIX) && data && data.username) {
+                            if (data.deleted) {
+                                remoteAccountCacheRef.current[data.username] = data;
+                                const allLoc = loadLocalAccounts();
+                                if (allLoc[data.username]) { delete allLoc[data.username]; saveLocalAccounts(allLoc); }
+                                const cur = activeAccountRef.current;
+                                if (cur && cur.username === data.username && !cur.isAdmin) {
+                                    activeAccountRef.current = null;
+                                    setActiveAccount(null);
+                                    saveActiveAccount(null);
+                                }
+                                setAdminUsersTick(t => t + 1);
+                            } else if (data.pinHash) {
+                                remoteAccountCacheRef.current[data.username] = data;
+                                const cur = activeAccountRef.current;
+                                if (cur && cur.username === data.username && (data.updatedAt || 0) > (cur.updatedAt || 0)) {
+                                    activeAccountRef.current = data;
+                                    setActiveAccount(data);
+                                    saveActiveAccount(data);
+                                }
+                                setAdminUsersTick(t => t + 1);
                             }
                         }
                     } catch {}
@@ -10942,9 +11388,11 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                 };
                                 if (st.roomCode && !isBotToken(senderToken)) {
                                     publishToClient(st.roomCode, senderToken, { type: 'PRIVATE_RESULT', stepKey, hint: resTxt, scanPopup: detPopup });
-                                if (!sameFaction) {
-                                    awardWalletEntries([{ name: senderPlayer.name, token: senderToken, amount: 35000, reason: 'Thám Tử phát hiện khác phe' }]);
-                                }
+                                    if (!same) {
+                                        awardWalletEntries([{ name: senderPlayer.name, token: senderToken, amount: 20000, reason: 'Thám Tử soi ra khác phe' }]);
+                                    } else {
+                                        awardWalletEntries([{ name: senderPlayer.name, token: senderToken, amount: 10000, reason: 'Thám Tử soi ra cùng phe' }]);
+                                    }
                                 }
                                 setScanResult(resTxt);
                                 setPrivateHints(prev => ({ ...prev, [senderPlayer.id]: resTxt }));
@@ -11027,7 +11475,7 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                                     reveal: { targetId: tid, roleId: shownRoleId, roleName: shownRole, isWolf: isDetectedWolf, ts: Date.now() }
                                 });
                                 if (isDetectedWolf) {
-                                    awardWalletEntries([{ name: senderPlayer.name, token: senderToken, amount: 50000, reason: 'Tiên Tri soi trúng Sói' }]);
+                                    awardWalletEntries([{ name: senderPlayer.name, token: senderToken, amount: 20000, reason: 'Tiên Tri soi trúng Sói' }]);
                                 }
                             }
                             if (isBotPlayer(senderPlayer)) {
@@ -12773,6 +13221,8 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                 return (
                     <AuthGateModal
                         lookupRemoteAccount={lookupRemoteAccount}
+                        lookupIpRegList={lookupIpRegList}
+                        recordIpRegAccount={recordIpRegAccount}
                         onAuthSuccess={(acc, isAdmin = false) => {
                             setTxHouseAuthed(!!(isAdmin || acc?.isAdmin));
                             syncAccountUpdate(acc, true);
@@ -12838,8 +13288,28 @@ Trả về JSON đúng mẫu: {"messages":[{"botId":1,"text":"..."}]}`;
                             setTxHouseAuthed(false);
                             setTxRigMode(null);
                             setTxModalOpen(false);
+                            setAdminUsersOpen(false);
+                        }}
+                        isAdmin={!!(txHouseAuthed || activeAccount?.isAdmin)}
+                        onOpenAdminUsers={() => {
+                            subscribeAllAccountsForAdmin();
+                            setAdminUsersOpen(true);
                         }}
                     />
+                    {(txHouseAuthed || activeAccount?.isAdmin) && (
+                        <AdminUserManagerModal
+                            isOpen={adminUsersOpen}
+                            onClose={() => setAdminUsersOpen(false)}
+                            users={(() => {
+                                void adminUsersTick;
+                                const merged = { ...loadLocalAccounts(), ...(remoteAccountCacheRef.current || {}) };
+                                return Object.values(merged);
+                            })()}
+                            onResetPin={handleAdminResetPin}
+                            onDeleteUser={handleAdminDeleteUser}
+                            onRefresh={subscribeAllAccountsForAdmin}
+                        />
+                    )}
                     <TaiXiuFloatingBubble
                         onClick={() => setTxModalOpen(true)}
                         timeLeft={txState?.timeLeft || 30}
